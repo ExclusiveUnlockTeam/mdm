@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudDone
@@ -21,7 +20,6 @@ import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EnhancedEncryption
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -49,7 +47,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,9 +85,7 @@ fun EnrollmentCard(
     val enrollmentManager = remember(context) { EnrollmentManager(context) }
 
     val initialExtras = remember { ProvisioningExtrasStore.load(context) }
-    var serverInput by remember(record?.serverUrl) {
-        mutableStateOf(record?.serverUrl ?: initialExtras?.serverUrl.orEmpty())
-    }
+    var parsedQrServerUrl by remember { mutableStateOf<String?>(null) }
     var tokenInput by remember { mutableStateOf(initialExtras?.enrollmentToken.orEmpty()) }
     var showToken by remember { mutableStateOf(false) }
     var isEnrolling by remember { mutableStateOf(false) }
@@ -258,25 +253,9 @@ fun EnrollmentCard(
 
             if (showReenrollForm) {
                 Text(
-                    text = "Ingresa la URL del servidor MDM-EU y tu token de enrolamiento, o pega el JSON del código QR.",
+                    text = "Ingresa tu token de enrolamiento o pega el JSON del código QR.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                OutlinedTextField(
-                    value = serverInput,
-                    onValueChange = { serverInput = it },
-                    label = { Text("URL del servidor") },
-                    placeholder = { Text("https://mdm.tuempresa.com") },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.Language, contentDescription = null)
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("enroll_server_input")
                 )
 
                 OutlinedTextField(
@@ -284,9 +263,10 @@ fun EnrollmentCard(
                     onValueChange = { raw ->
                         val (parsedServer, parsedToken) = EnrollmentManager.parseProvisioningPayload(raw)
                         if (parsedToken != null) {
-                            if (!parsedServer.isNullOrBlank()) serverInput = parsedServer
+                            parsedQrServerUrl = parsedServer
                             tokenInput = parsedToken
                         } else {
+                            parsedQrServerUrl = null
                             tokenInput = raw
                         }
                     },
@@ -332,7 +312,7 @@ fun EnrollmentCard(
                             scope.launch {
                                 val res = withContext(Dispatchers.IO) {
                                     enrollmentManager.enrollWithToken(
-                                        rawServerUrl = serverInput,
+                                        rawServerUrl = parsedQrServerUrl ?: EnrollmentManager.DEFAULT_SERVER_URL,
                                         rawTokenOrPayload = tokenInput
                                     )
                                 }
@@ -340,6 +320,7 @@ fun EnrollmentCard(
                                 when (res) {
                                     is EnrollmentResult.Success -> {
                                         resultBanner = true to res.message
+                                        parsedQrServerUrl = null
                                         tokenInput = ""
                                         showReenrollForm = false
                                         onEnrollmentChanged()

@@ -46,9 +46,10 @@ object ProvisioningExtrasStore {
 
     fun load(context: Context): ProvisioningExtras? {
         val prefs = context.deviceProtected().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val serverUrl = prefs.getString(SERVER_URL, null)
+        val serverUrl = prefs.getString(SERVER_URL, null)?.takeIf { it.isNotBlank() }
+            ?: com.mdm.agent.enrollment.EnrollmentManager.DEFAULT_SERVER_URL
         val token = prefs.getString(ENROLLMENT_TOKEN, null)
-        return if (!serverUrl.isNullOrBlank() && !token.isNullOrBlank()) ProvisioningExtras(serverUrl, token) else null
+        return if (!token.isNullOrBlank()) ProvisioningExtras(serverUrl, token) else null
     }
 
     fun clear(context: Context) {
@@ -56,15 +57,17 @@ object ProvisioningExtrasStore {
     }
 
     private fun fromBundle(bundle: Bundle): ProvisioningExtras? {
-        val serverUrl = bundle.getString(SERVER_URL)
+        val serverUrl = bundle.getString(SERVER_URL)?.takeIf { it.isNotBlank() }
+            ?: com.mdm.agent.enrollment.EnrollmentManager.DEFAULT_SERVER_URL
         val token = bundle.getString(ENROLLMENT_TOKEN)
-        return if (!serverUrl.isNullOrBlank() && !token.isNullOrBlank()) ProvisioningExtras(serverUrl, token) else null
+        return if (!token.isNullOrBlank()) ProvisioningExtras(serverUrl, token) else null
     }
 
     private fun fromPersistableBundle(bundle: PersistableBundle): ProvisioningExtras? {
-        val serverUrl = bundle.getString(SERVER_URL)
+        val serverUrl = bundle.getString(SERVER_URL)?.takeIf { it.isNotBlank() }
+            ?: com.mdm.agent.enrollment.EnrollmentManager.DEFAULT_SERVER_URL
         val token = bundle.getString(ENROLLMENT_TOKEN)
-        return if (!serverUrl.isNullOrBlank() && !token.isNullOrBlank()) ProvisioningExtras(serverUrl, token) else null
+        return if (!token.isNullOrBlank()) ProvisioningExtras(serverUrl, token) else null
     }
 
     private fun Context.deviceProtected(): Context = createDeviceProtectedStorageContext()

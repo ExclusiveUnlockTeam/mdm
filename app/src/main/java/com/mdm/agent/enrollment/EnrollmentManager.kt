@@ -41,13 +41,18 @@ class EnrollmentManager(private val context: Context) {
         return policy
     }
 
-    fun enrollWithToken(rawServerUrl: String, rawTokenOrPayload: String): EnrollmentResult {
+    fun enrollWithToken(
+        rawServerUrl: String = DEFAULT_SERVER_URL,
+        rawTokenOrPayload: String
+    ): EnrollmentResult {
         val parsed = parseProvisioningPayload(rawTokenOrPayload)
-        val effectiveServer = parsed.first?.takeIf { it.isNotBlank() } ?: rawServerUrl
+        val effectiveServer = parsed.first?.takeIf { it.isNotBlank() }
+            ?: rawServerUrl.takeIf { it.isNotBlank() }
+            ?: DEFAULT_SERVER_URL
         val effectiveToken = parsed.second?.takeIf { it.isNotBlank() } ?: rawTokenOrPayload.trim()
 
         val normalizedUrl = normalizeServerUrl(effectiveServer)
-            ?: return EnrollmentResult.Failure("Ingresa una URL de servidor válida (ej. https://mdm.tuempresa.com).")
+            ?: return EnrollmentResult.Failure("URL de servidor inválida.")
         if (effectiveToken.isBlank()) {
             return EnrollmentResult.Failure("Ingresa un token de enrolamiento válido.")
         }
@@ -102,6 +107,8 @@ class EnrollmentManager(private val context: Context) {
     }
 
     companion object {
+        const val DEFAULT_SERVER_URL = "https://exclusiveunlock.xyz"
+
         fun normalizeServerUrl(raw: String): String? {
             val trimmed = raw.trim().trimEnd('/')
             if (trimmed.isBlank()) return null
