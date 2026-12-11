@@ -3,9 +3,14 @@
      <string name="app_name">mdmeu</string>
     
     <string name="device_admin_description">Lets this organisation manage the device: apply policies, manage apps, and run remote support.</string>
+    <string name="screen_capture_accessibility_description">Allows MyMDM administrators to capture the current kiosk screen during remote support.</string>
     <string name="checkin_notification_channel">Device management</string>
     <string name="checkin_notification_title">Device management active</string>
     <string name="checkin_notification_text">Keeping this device in sync with your organisation.</string>
+    <string name="sync_notification_channel">Device management</string>
+    <string name="sync_notification_title">Device management active</string>
+    <string name="sync_notification_text">Keeping this device in sync with your organisation.</string>
+    <string name="location_notification_text">Keeping this device in sync and reporting location.</string>
 
     <!-- Shared -->
     <string name="brand_name" translatable="false">MDM-EU</string>

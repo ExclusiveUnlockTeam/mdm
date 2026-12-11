@@ -1,0 +1,131 @@
+package com.mdm.agent.vpn
+
+import android.content.Context
+
+enum class VpnMode(val label: String, val description: String) {
+    DNS_GUARD(
+        "Guardián DNS",
+        "Filtra anuncios, rastreadores, adultos y dominios personalizados en todas las apps."
+    ),
+    APP_FIREWALL(
+        "Firewall Apps (Wi-Fi / Datos)",
+        "Corta el acceso a Wi-Fi y/o Datos móviles de apps elegidas sin necesidad de Admin."
+    )
+}
+
+class Prefs(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("mdmeu_local_policy", Context.MODE_PRIVATE)
+
+    var vpnEnabled: Boolean
+        get() = prefs.getBoolean("vpn_enabled", false)
+        set(value) = prefs.edit().putBoolean("vpn_enabled", value).apply()
+
+    var vpnMode: VpnMode
+        get() = runCatching { VpnMode.valueOf(prefs.getString("vpn_mode", VpnMode.DNS_GUARD.name)!!) }
+            .getOrDefault(VpnMode.DNS_GUARD)
+        set(value) = prefs.edit().putString("vpn_mode", value.name).apply()
+
+    var listAds: Boolean
+        get() = prefs.getBoolean("list_ads", true)
+        set(value) = prefs.edit().putBoolean("list_ads", value).apply()
+
+    var listTrackers: Boolean
+        get() = prefs.getBoolean("list_trackers", true)
+        set(value) = prefs.edit().putBoolean("list_trackers", value).apply()
+
+    var listAdult: Boolean
+        get() = prefs.getBoolean("list_adult", false)
+        set(value) = prefs.edit().putBoolean("list_adult", value).apply()
+
+    var interceptHardcodedDns: Boolean
+        get() = prefs.getBoolean("intercept_hardcoded_dns", true)
+        set(value) = prefs.edit().putBoolean("intercept_hardcoded_dns", value).apply()
+
+    var upstreamDnsPrimary: String
+        get() = prefs.getString("upstream_dns_primary", "1.1.1.1") ?: "1.1.1.1"
+        set(value) = prefs.edit().putString("upstream_dns_primary", value.trim().ifBlank { "1.1.1.1" }).apply()
+
+    var upstreamDnsSecondary: String
+        get() = prefs.getString("upstream_dns_secondary", "9.9.9.9") ?: "9.9.9.9"
+        set(value) = prefs.edit().putString("upstream_dns_secondary", value.trim().ifBlank { "9.9.9.9" }).apply()
+
+    fun upstreamServers(): List<String> =
+        listOf(upstreamDnsPrimary, upstreamDnsSecondary).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
+    fun wifiBlockedPackages(): Set<String> =
+        prefs.getStringSet("wifi_blocked_pkgs", emptySet())?.toSet().orEmpty()
+
+    fun setWifiBlocked(packageName: String, blocked: Boolean) {
+        val next = wifiBlockedPackages().toMutableSet()
+        if (blocked) next.add(packageName) else next.remove(packageName)
+        prefs.edit().putStringSet("wifi_blocked_pkgs", next).apply()
+    }
+
+    fun mobileBlockedPackages(): Set<String> =
+        prefs.getStringSet("mobile_blocked_pkgs", emptySet())?.toSet().orEmpty()
+
+    fun setMobileBlocked(packageName: String, blocked: Boolean) {
+        val next = mobileBlockedPackages().toMutableSet()
+        if (blocked) next.add(packageName) else next.remove(packageName)
+        prefs.edit().putStringSet("mobile_blocked_pkgs", next).apply()
+    }
+
+    fun isRestrictionEnabled(key: String): Boolean =
+        prefs.getBoolean("restriction_$key", false)
+
+    fun setRestrictionEnabled(key: String, enabled: Boolean) {
+        prefs.edit().putBoolean("restriction_$key", enabled).apply()
+    }
+
+    fun suspendedPackages(): Set<String> =
+        prefs.getStringSet("blacklist_suspended_pkgs", emptySet())?.toSet().orEmpty()
+
+    fun hiddenPackages(): Set<String> =
+        prefs.getStringSet("blacklist_hidden_pkgs", emptySet())?.toSet().orEmpty()
+
+    fun setPackageBlacklistState(packageName: String, state: String) {
+        val suspended = suspendedPackages().toMutableSet()
+        val hidden = hiddenPackages().toMutableSet()
+        suspended.remove(packageName)
+        hidden.remove(packageName)
+        when (state) {
+            "SUSPEND" -> suspended.add(packageName)
+            "HIDE" -> hidden.add(packageName)
+        }
+        prefs.edit()
+            .putStringSet("blacklist_suspended_pkgs", suspended)
+            .putStringSet("blacklist_hidden_pkgs", hidden)
+            .apply()
+    }
+
+    fun manualBlacklistPackages(): Set<String> =
+        prefs.getStringSet("manual_blacklist_pkgs", emptySet())?.toSet().orEmpty()
+
+    fun addManualBlacklistPackage(packageName: String) {
+        val next = manualBlacklistPackages().toMutableSet()
+        next.add(packageName)
+        prefs.edit().putStringSet("manual_blacklist_pkgs", next).apply()
+    }
+
+    fun removeManualBlacklistPackage(packageName: String) {
+        val next = manualBlacklistPackages().toMutableSet()
+        next.remove(packageName)
+        prefs.edit().putStringSet("manual_blacklist_pkgs", next).apply()
+    }
+
+    var privateDnsModeName: String
+        get() = prefs.getString("private_dns_mode", "OFF") ?: "OFF"
+        set(value) = prefs.edit().putString("private_dns_mode", value).apply()
+
+    var privateDnsHost: String
+        get() = prefs.getString("private_dns_host", "security.cloudflare-dns.com") ?: "security.cloudflare-dns.com"
+        set(value) = prefs.edit().putString("private_dns_host", value.trim()).apply()
+
+    var alwaysOnVpnPackage: String
+        get() = prefs.getString("always_on_vpn_pkg", "") ?: ""
+        set(value) = prefs.edit().putString("always_on_vpn_pkg", value.trim()).apply()
+
+    var alwaysOnVpnLockdown: Boolean
+        get() = prefs.getBoolean("always_on_vpn_lockdown", false)
+        set(value) = prefs.edit().putBoolean("always_on_vpn_lockdown", value).apply()
+}

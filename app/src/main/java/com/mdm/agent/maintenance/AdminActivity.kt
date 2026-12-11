@@ -1,53 +1,151 @@
 package com.mdm.agent.maintenance
 
 import android.Manifest
-import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
-import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.text.InputType
-import android.view.Gravity
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
 import com.mdm.agent.BuildConfig
+import com.mdm.agent.admin.LocalPolicyController
 import com.mdm.agent.admin.PolicyManager
+import com.mdm.agent.enrollment.EnrollmentManager
 import com.mdm.agent.kiosk.KioskActivity
 import com.mdm.agent.kiosk.ManagedScreenCaptureService
 import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.sync.DeviceSyncManager
+import com.mdm.agent.ui.components.EnrollmentCard
+import com.mdm.agent.ui.screens.AppNetworkFirewallTab
+import com.mdm.agent.ui.screens.RestrictionsTab
+import com.mdm.agent.ui.screens.VpnDnsTab
+import com.mdm.agent.ui.theme.JetBrainsMonoFamily
+import com.mdm.agent.ui.theme.MdmeuTheme
+import com.mdm.agent.ui.theme.PgAccent
+import com.mdm.agent.ui.theme.PgAccentSoft
+import com.mdm.agent.ui.theme.PgBg
+import com.mdm.agent.ui.theme.PgDanger
+import com.mdm.agent.ui.theme.PgLine
+import com.mdm.agent.ui.theme.PgOk
+import com.mdm.agent.ui.theme.PgOkSoft
+import com.mdm.agent.ui.theme.PgOnAccent
+import com.mdm.agent.ui.theme.PgOnAccentMuted
+import com.mdm.agent.ui.theme.PgSurface
+import com.mdm.agent.ui.theme.PgWarn
+import com.mdm.agent.ui.theme.PgWarnSoft
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.concurrent.thread
 
-class AdminActivity : Activity() {
+class AdminActivity : ComponentActivity() {
     private lateinit var storage: SecureStorage
     private lateinit var policyManager: PolicyManager
-    private var maintenanceUnlocked = false
+    private lateinit var enrollmentManager: EnrollmentManager
+    private lateinit var localController: LocalPolicyController
+
+    private var maintenanceUnlocked by mutableStateOf(false)
     private var activeSettingsRequest = REQUEST_NONE
+    private var refreshTick by mutableIntStateOf(0)
+    private var isSyncing by mutableStateOf(false)
+    private var selectedAdminTab by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         storage = SecureStorage(this)
         policyManager = PolicyManager(this)
-        renderPin()
+        enrollmentManager = EnrollmentManager(this)
+        localController = LocalPolicyController(this)
+        if (storage.policy()?.adminPinHash.isNullOrBlank()) {
+            maintenanceUnlocked = true
+        }
+        setContent {
+            MdmeuTheme {
+                AdminRootScreen()
+            }
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        refreshTick++
         if (maintenanceUnlocked && activeSettingsRequest != REQUEST_NONE) {
             val completedRequest = activeSettingsRequest
             activeSettingsRequest = REQUEST_NONE
             policyManager.restoreKioskPolicy(storage.policy())
             policyManager.enterLockTask(this)
-            renderMaintenance()
             when (completedRequest) {
                 REQUEST_ACCESSIBILITY -> if (!ManagedScreenCaptureService.isEnabled(this)) showRestrictedSettingsGuide()
                 REQUEST_APP_DETAILS -> if (!ManagedScreenCaptureService.isEnabled(this)) showAccessibilityRetry()
@@ -55,138 +153,529 @@ class AdminActivity : Activity() {
         }
     }
 
-    private fun renderPin() {
-        val pin = EditText(this).apply {
-            hint = "Code de maintenance"
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-        }
-        val error = TextView(this)
-        val submit = Button(this).apply {
-            text = "Ouvrir la maintenance"
-            setOnClickListener {
-                val stored = storage.policy()?.adminPinHash
-                val enteredPin = pin.text.toString()
-                isEnabled = false
-                thread {
-                    val valid = stored.isNullOrBlank() || PinVerifier.verify(enteredPin, stored)
-                    runOnUiThread {
-                        if (!isFinishing && !isDestroyed) {
-                            isEnabled = true
-                            if (valid) {
-                                maintenanceUnlocked = true
-                                renderMaintenance()
-                            } else {
-                                error.text = "Code incorrect"
-                            }
+    @Composable
+    private fun AdminRootScreen() {
+        val tick = refreshTick
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(PgBg)
+        ) {
+            Surface(
+                color = Color.Transparent,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color(0xFF0E1620), Color(0xFF0A3A82))
+                        )
+                    )
+                    .windowInsetsPadding(WindowInsets.statusBars)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { finish() },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Volver",
+                            tint = PgOnAccent
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Mantenimiento MDM-EU",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = PgOnAccent
+                        )
+                        Text(
+                            text = "Agente ${BuildConfig.VERSION_NAME} · build ${BuildConfig.VERSION_CODE}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PgOnAccentMuted
+                        )
+                    }
+                }
+            }
+
+            if (!maintenanceUnlocked) {
+                PinGateScreen()
+            } else {
+                Column(modifier = Modifier.weight(1f)) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        when (selectedAdminTab) {
+                            0 -> MaintenanceDashboardScreen(tick)
+                            1 -> VpnDnsTab(controller = localController)
+                            2 -> AppNetworkFirewallTab(controller = localController)
+                            else -> RestrictionsTab(controller = localController)
+                        }
+                    }
+                    NavigationBar(
+                        containerColor = PgSurface,
+                        windowInsets = WindowInsets.navigationBars
+                    ) {
+                        val tabs = listOf(
+                            "General" to Icons.Rounded.Home,
+                            "VPN / DNS" to Icons.Rounded.Dns,
+                            "Apps / Red" to Icons.Rounded.Apps,
+                            "Restricciones" to Icons.Rounded.Security
+                        )
+                        tabs.forEachIndexed { idx, (label, icon) ->
+                            NavigationBarItem(
+                                selected = selectedAdminTab == idx,
+                                onClick = { selectedAdminTab = idx },
+                                icon = { Icon(icon, contentDescription = label) },
+                                label = { Text(label, maxLines = 1) }
+                            )
                         }
                     }
                 }
             }
         }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(32), dp(32), dp(32), dp(32))
-            addView(pin)
-            addView(submit)
-            addView(error)
-        })
     }
 
-    private fun renderMaintenance() {
+    @Composable
+    private fun PinGateScreen() {
+        var pinInput by remember { mutableStateOf("") }
+        var showPin by remember { mutableStateOf(false) }
+        var errorText by remember { mutableStateOf<String?>(null) }
+        var checking by remember { mutableStateOf(false) }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = PgSurface),
+                border = BorderStroke(1.dp, PgLine),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 460.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Surface(
+                        color = PgAccentSoft,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.size(52.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = PgAccent,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                    }
+                    Text("Acceso de mantenimiento", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        text = "Ingresa el código PIN configurado en tu consola MDM-EU.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = pinInput,
+                        onValueChange = {
+                            pinInput = it
+                            errorText = null
+                        },
+                        label = { Text("Código de mantenimiento") },
+                        singleLine = true,
+                        isError = errorText != null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showPin = !showPin }) {
+                                Icon(
+                                    imageVector = if (showPin) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = "Mostrar u ocultar PIN"
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_pin_input")
+                    )
+                    if (errorText != null) {
+                        Text(
+                            text = errorText!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PgDanger
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            val stored = storage.policy()?.adminPinHash
+                            val entered = pinInput
+                            checking = true
+                            thread {
+                                val valid = stored.isNullOrBlank() || PinVerifier.verify(entered, stored)
+                                runOnUiThread {
+                                    if (!isFinishing && !isDestroyed) {
+                                        checking = false
+                                        if (valid) {
+                                            maintenanceUnlocked = true
+                                        } else {
+                                            errorText = "Código incorrecto"
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !checking,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("admin_pin_submit")
+                    ) {
+                        Text(if (checking) "Verificando…" else "Abrir mantenimiento")
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun MaintenanceDashboardScreen(@Suppress("UNUSED_PARAMETER") tick: Int) {
         val policy = storage.policy()
-        val runtimePermissions = managedRuntimePermissions()
+        val record = enrollmentManager.currentRecord()
+        val runtimePermissions = remember { managedRuntimePermissions() }
         val allRuntimePermissionsGranted = runtimePermissions.all { isPermissionGranted(it.second) }
         val installSourceAllowed = packageManager.canRequestPackageInstalls()
         val backgroundCaptureAllowed = ManagedScreenCaptureService.isEnabled(this)
+        val isDeviceOwner = policyManager.isDeviceOwner()
 
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(24), dp(24), dp(32))
-            addSectionTitle("Informations et maintenance")
-            addView(TextView(context).apply {
-                text = """
-                    Identifiant : ${storage.deviceId() ?: ""}
-                    Serveur : ${storage.serverUrl() ?: ""}
-                    Android : ${Build.VERSION.RELEASE} / SDK ${Build.VERSION.SDK_INT}
-                    Agent : ${BuildConfig.VERSION_NAME} / build ${BuildConfig.VERSION_CODE}
-                    Organisation : ${storage.policy()?.organizationName?.takeIf { it.isNotBlank() } ?: "Organisation non configurée"}
-                    Device Owner : ${if (policyManager.isDeviceOwner()) "Oui" else "Non"}
-                    Kiosque actif : ${if (policy?.kioskEnabled == true) "Oui" else "Non"}
-                    Révision de la configuration : ${policy?.revision ?: 0}
-                    Dernière synchronisation : ${storage.lastSync()}
-                """.trimIndent()
-                setLineSpacing(0f, 1.25f)
-            })
-
-            addSectionTitle("Autorisations de MyMDM")
-            addPermissionStatus(
-                "Administration de l’appareil",
-                "Nécessaire à la gestion silencieuse de l’appareil.",
-                policyManager.isDeviceOwner(),
-            )
-            runtimePermissions.forEach { (label, permission) ->
-                addPermissionStatus(label, "Autorisation Android gérée par MyMDM.", isPermissionGranted(permission))
-            }
-            if (!allRuntimePermissionsGranted) {
-                addButton("Réactiver les autorisations Android") {
-                    policyManager.prepareAgentPermissions()
-                    Toast.makeText(this@AdminActivity, "Autorisations Android vérifiées.", Toast.LENGTH_SHORT).show()
-                    renderMaintenance()
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = PgAccent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(0xFF0A58CA), Color(0xFF063278))
+                                )
+                            )
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = policy?.organizationName?.takeIf { it.isNotBlank() } ?: "Organización no configurada",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = PgOnAccent
+                                )
+                                Text(
+                                    text = "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = PgOnAccentMuted
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Shield,
+                                contentDescription = null,
+                                tint = PgOnAccent,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                        val lastSyncStr = storage.lastSync().let { ts ->
+                            if (ts > 0L) SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(ts))
+                            else "Sin sincronizar"
+                        }
+                        Text(
+                            text = "Device Owner: ${if (isDeviceOwner) "Sí" else "No"} · Kiosco: ${if (policy?.kioskEnabled == true) "Activo" else "Inactivo"} · Sync: $lastSyncStr",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PgOnAccentMuted
+                        )
+                    }
                 }
             }
 
-            addPermissionStatus(
-                "Installation d’applications gérées",
-                "Autorise MyMDM à installer les APK de la bibliothèque et les mises à jour.",
-                installSourceAllowed,
-            )
-            if (!installSourceAllowed) {
-                addButton("Autoriser l’installation d’APK") { openInstallSourceSettings() }
+            item {
+                EnrollmentCard(
+                    record = record,
+                    onEnrollmentChanged = {
+                        refreshTick++
+                        KioskActivity.refreshCurrent()
+                    },
+                    modifier = Modifier.widthIn(max = 640.dp)
+                )
             }
 
-            addPermissionStatus(
-                "Capture d’écran en arrière-plan",
-                "Service d’accessibilité utilisé uniquement pour la capture synchronisée.",
-                backgroundCaptureAllowed,
-            )
-            if (!backgroundCaptureAllowed) {
-                addButton("1. Activer la capture en arrière-plan") { openAccessibilitySettings() }
-                addView(TextView(context).apply {
-                    text = "Si Android affiche « Paramètre restreint », ouvrez la fiche MyMDM, utilisez le menu ⋮ puis « Autoriser les paramètres restreints », et relancez l’activation."
-                    setTextColor(Color.rgb(103, 117, 125))
-                    textSize = 13f
-                    setPadding(0, dp(4), 0, 0)
-                })
-                addButton("2. Autoriser les paramètres restreints") { openApplicationDetails() }
+            item {
+                Text(
+                    text = "Permisos del sistema",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp)
+                        .padding(top = 4.dp)
+                )
             }
 
-            addSectionTitle("Actions")
-            addButton("Synchroniser maintenant") {
-                DeviceSyncManager(this@AdminActivity).syncOnce()
-                Toast.makeText(this@AdminActivity, "Synchronisation lancée.", Toast.LENGTH_SHORT).show()
+            item {
+                PermissionStatusCard(
+                    title = "Administración del dispositivo",
+                    description = "Necesaria para la gestión silenciosa y modo kiosco.",
+                    granted = isDeviceOwner
+                )
             }
-            addButton("Recharger le kiosque") { startActivity(Intent(this@AdminActivity, KioskActivity::class.java)) }
-            addButton("Quitter temporairement le kiosque") {
-                startActivity(Intent(this@AdminActivity, KioskActivity::class.java).putExtra("request_exit", true))
-                finish()
+
+            items(runtimePermissions, key = { it.second }) { (label, permission) ->
+                PermissionStatusCard(
+                    title = label,
+                    description = permission,
+                    granted = isPermissionGranted(permission)
+                )
             }
-            addButton("Retourner au kiosque") { startActivity(Intent(this@AdminActivity, KioskActivity::class.java)) }
+
+            if (!allRuntimePermissionsGranted) {
+                item {
+                    OutlinedButton(
+                        onClick = {
+                            policyManager.prepareAgentPermissions()
+                            Toast.makeText(this@AdminActivity, "Permisos verificados.", Toast.LENGTH_SHORT).show()
+                            refreshTick++
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 640.dp)
+                            .height(48.dp)
+                    ) {
+                        Text("Reactivar permisos Android")
+                    }
+                }
+            }
+
+            item {
+                PermissionStatusCard(
+                    title = "Instalación de aplicaciones gestionadas",
+                    description = "Autoriza a MDM-EU a instalar APK de la biblioteca y actualizaciones.",
+                    granted = installSourceAllowed,
+                    actionLabel = if (!installSourceAllowed) "Autorizar instalación APK" else null,
+                    onAction = { openInstallSourceSettings() }
+                )
+            }
+
+            item {
+                PermissionStatusCard(
+                    title = "Captura de pantalla en segundo plano",
+                    description = "Servicio de accesibilidad usado únicamente para captura remota.",
+                    granted = backgroundCaptureAllowed,
+                    actionLabel = if (!backgroundCaptureAllowed) "1. Activar captura" else null,
+                    onAction = { openAccessibilitySettings() },
+                    secondaryLabel = if (!backgroundCaptureAllowed) "2. Permitir ajustes restringidos" else null,
+                    onSecondaryAction = { openApplicationDetails() }
+                )
+            }
+
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = PgSurface),
+                    border = BorderStroke(1.dp, PgLine),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("Acciones rápidas", style = MaterialTheme.typography.titleMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    if (!isSyncing) {
+                                        isSyncing = true
+                                        Toast.makeText(this@AdminActivity, "Sincronización iniciada…", Toast.LENGTH_SHORT).show()
+                                        thread {
+                                            val result = DeviceSyncManager(this@AdminActivity).syncOnce()
+                                            runOnUiThread {
+                                                if (!isFinishing && !isDestroyed) {
+                                                    isSyncing = false
+                                                    refreshTick++
+                                                    KioskActivity.refreshCurrent()
+                                                    Toast.makeText(
+                                                        this@AdminActivity,
+                                                        result.error ?: "Sincronización completada",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = !isSyncing && storage.hasEnrollment(),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (isSyncing) "Sincronizando…" else "Sincronizar")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    startActivity(Intent(this@AdminActivity, KioskActivity::class.java))
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                            ) {
+                                Text("Ir al kiosco")
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                startActivity(Intent(this@AdminActivity, KioskActivity::class.java).putExtra("request_exit", true))
+                                finish()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PgWarnSoft,
+                                contentColor = PgWarn
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                        ) {
+                            Text("Salir temporalmente del kiosco")
+                        }
+                    }
+                }
+            }
         }
+    }
 
-        setContentView(ScrollView(this).apply { addView(content) })
+    @Composable
+    private fun PermissionStatusCard(
+        title: String,
+        description: String,
+        granted: Boolean,
+        actionLabel: String? = null,
+        onAction: (() -> Unit)? = null,
+        secondaryLabel: String? = null,
+        onSecondaryAction: (() -> Unit)? = null
+    ) {
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = PgSurface),
+            border = BorderStroke(1.dp, if (granted) PgOk.copy(alpha = 0.35f) else PgLine),
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 640.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        color = if (granted) PgOkSoft else PgWarnSoft,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (granted) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                contentDescription = null,
+                                tint = if (granted) PgOk else PgWarn,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(title, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = description,
+                            fontFamily = if (description.startsWith("android.")) JetBrainsMonoFamily else MaterialTheme.typography.bodySmall.fontFamily,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Surface(
+                        color = if (granted) PgOkSoft else PgWarnSoft,
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = if (granted) "Activo" else "Pendiente",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (granted) PgOk else PgWarn,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                if (actionLabel != null && onAction != null) {
+                    Button(
+                        onClick = onAction,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(actionLabel)
+                    }
+                }
+                if (secondaryLabel != null && onSecondaryAction != null) {
+                    OutlinedButton(
+                        onClick = onSecondaryAction,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(secondaryLabel)
+                    }
+                }
+            }
+        }
     }
 
     private fun managedRuntimePermissions(): List<Pair<String, String>> = buildList {
-        add("Position approximative" to Manifest.permission.ACCESS_COARSE_LOCATION)
-        add("Position précise" to Manifest.permission.ACCESS_FINE_LOCATION)
-        add("État de l’appareil" to Manifest.permission.READ_PHONE_STATE)
+        add("Ubicación aproximada" to Manifest.permission.ACCESS_COARSE_LOCATION)
+        add("Ubicación precisa" to Manifest.permission.ACCESS_FINE_LOCATION)
+        add("Estado del dispositivo" to Manifest.permission.READ_PHONE_STATE)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            add("Position en arrière-plan" to Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            add("Ubicación en segundo plano" to Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            add("Appareils Wi-Fi à proximité" to Manifest.permission.NEARBY_WIFI_DEVICES)
-            add("Notifications de service" to Manifest.permission.POST_NOTIFICATIONS)
+            add("Dispositivos Wi-Fi cercanos" to Manifest.permission.NEARBY_WIFI_DEVICES)
+            add("Notificaciones de servicio" to Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
@@ -197,11 +686,11 @@ class AdminActivity : Activity() {
         val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
         val component = intent.resolveActivity(packageManager)
         if (component == null) {
-            showUnavailable("Réglage d’installation d’applications indisponible")
+            showUnavailable("Ajuste de instalación no disponible")
             return
         }
         if (!policyManager.beginInstallSourceConfiguration(component.packageName)) {
-            showUnavailable("MyMDM doit être Device Owner")
+            showUnavailable("MDM-EU debe ser Device Owner")
             return
         }
         openProtectedSettings(intent, REQUEST_INSTALL_SOURCE)
@@ -209,7 +698,7 @@ class AdminActivity : Activity() {
 
     private fun openAccessibilitySettings() {
         if (!policyManager.permitManagedAccessibilityService()) {
-            showUnavailable("MyMDM doit être autorisé par la politique d’accessibilité")
+            showUnavailable("MDM-EU debe estar autorizado por la política de accesibilidad")
             return
         }
         openProtectedSettings(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), REQUEST_ACCESSIBILITY)
@@ -225,89 +714,49 @@ class AdminActivity : Activity() {
     private fun openProtectedSettings(intent: Intent, requestCode: Int) {
         val component = intent.resolveActivity(packageManager)
         if (component == null) {
-            showUnavailable("Réglage Android indisponible sur cet appareil")
+            showUnavailable("Ajuste de Android no disponible")
             return
         }
         if (!policyManager.allowTemporaryPackage(component.packageName)) {
-            showUnavailable("MyMDM doit être Device Owner")
+            showUnavailable("MDM-EU debe ser Device Owner")
             return
         }
         policyManager.exitLockTask(this)
         activeSettingsRequest = requestCode
         try {
+            @Suppress("DEPRECATION")
             startActivityForResult(intent, requestCode)
         } catch (error: Exception) {
             activeSettingsRequest = REQUEST_NONE
             policyManager.restoreKioskPolicy(storage.policy())
             policyManager.enterLockTask(this)
-            showUnavailable("Ouverture du réglage impossible : ${error.message}")
+            showUnavailable("No se pudo abrir el ajuste: ${error.message}")
         }
     }
 
     private fun showRestrictedSettingsGuide() {
         AlertDialog.Builder(this)
-            .setTitle("Paramètre restreint par Android")
+            .setTitle("Ajuste restringido por Android")
             .setMessage(
-                "La tentative d’activation a préparé l’autorisation. Ouvrez maintenant la fiche MyMDM, " +
-                    "touchez le menu ⋮ en haut à droite puis « Autoriser les paramètres restreints ».",
+                "Abre la ficha de MDM-EU, toca el menú ⋮ arriba a la derecha y selecciona « Permitir ajustes restringidos »."
             )
-            .setNegativeButton("Plus tard", null)
-            .setPositiveButton("Ouvrir la fiche MyMDM") { _, _ -> openApplicationDetails() }
+            .setNegativeButton("Más tarde", null)
+            .setPositiveButton("Abrir ficha MDM-EU") { _, _ -> openApplicationDetails() }
             .show()
     }
 
     private fun showAccessibilityRetry() {
         AlertDialog.Builder(this)
-            .setTitle("Dernière étape")
-            .setMessage("Retournez dans Accessibilité et activez « MyMDM — capture gérée ».")
-            .setNegativeButton("Plus tard", null)
-            .setPositiveButton("Retourner à Accessibilité") { _, _ -> openAccessibilitySettings() }
+            .setTitle("Último paso")
+            .setMessage("Vuelve a Accesibilidad y activa « MyMDM — capture gérée ».")
+            .setNegativeButton("Más tarde", null)
+            .setPositiveButton("Volver a Accesibilidad") { _, _ -> openAccessibilitySettings() }
             .show()
     }
 
     private fun showUnavailable(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
-
-    private fun LinearLayout.addSectionTitle(label: String) {
-        addView(TextView(context).apply {
-            text = label
-            textSize = 20f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.rgb(36, 107, 95))
-            setPadding(0, dp(24), 0, dp(10))
-        })
-    }
-
-    private fun LinearLayout.addPermissionStatus(label: String, description: String, granted: Boolean) {
-        addView(LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            setBackgroundColor(if (granted) Color.rgb(232, 244, 241) else Color.rgb(253, 235, 222))
-            addView(TextView(context).apply {
-                text = "${if (granted) "✓" else "○"} $label"
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(if (granted) Color.rgb(20, 96, 82) else Color.rgb(162, 63, 50))
-            })
-            addView(TextView(context).apply {
-                text = description
-                textSize = 13f
-                setPadding(0, dp(3), 0, 0)
-            })
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(7)
-        })
-    }
-
-    private fun LinearLayout.addButton(label: String, action: () -> Unit) {
-        addView(Button(context).apply {
-            text = label
-            isAllCaps = false
-            setOnClickListener { action() }
-        })
-    }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
         private const val REQUEST_NONE = 0

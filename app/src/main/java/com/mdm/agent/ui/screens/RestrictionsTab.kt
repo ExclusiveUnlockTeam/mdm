@@ -1,0 +1,254 @@
+package com.mdm.agent.ui.screens
+
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.mdm.agent.admin.LocalPolicyController
+import com.mdm.agent.admin.RestrictionState
+import com.mdm.agent.ui.theme.JetBrainsMonoFamily
+import com.mdm.agent.ui.theme.PgAccent
+import com.mdm.agent.ui.theme.PgAccentSoft
+import com.mdm.agent.ui.theme.PgLine
+import com.mdm.agent.ui.theme.PgOk
+import com.mdm.agent.ui.theme.PgOkSoft
+import com.mdm.agent.ui.theme.PgOnAccent
+import com.mdm.agent.ui.theme.PgOnAccentMuted
+import com.mdm.agent.ui.theme.PgSurface
+import com.mdm.agent.ui.theme.PgWarn
+import com.mdm.agent.ui.theme.PgWarnSoft
+
+@Composable
+fun RestrictionsTab(
+    controller: LocalPolicyController,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var tick by remember { mutableIntStateOf(0) }
+    val restrictions = remember(tick) { controller.loadRestrictions() }
+    val isDeviceOwner = controller.isDeviceOwner()
+    var feedbackMsg by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    val enabledCount = restrictions.count { it.enabled }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = PgAccent),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 640.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF0E1620), Color(0xFF0A3A82))
+                            )
+                        )
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Restricciones del Sistema",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = PgOnAccent
+                            )
+                            Text(
+                                text = "$enabledCount activas · ${if (isDeviceOwner) "Aplicadas vía Device Owner" else "Perfil local (Sin Admin)"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PgOnAccentMuted
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Security,
+                            contentDescription = null,
+                            tint = PgOnAccent,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    Text(
+                        text = if (isDeviceOwner) {
+                            "Cada interruptor aplica directamente la restricción UserManager en Android."
+                        } else {
+                            "Configura y guarda tus políticas libremente sin permisos de Admin. Si el dispositivo pasa a Device Owner, se aplicarán al instante."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PgOnAccentMuted
+                    )
+                    Button(
+                        onClick = {
+                            val res = controller.applyAllSavedRestrictions()
+                            feedbackMsg = res
+                            tick++
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .testTag("sync_restrictions_button")
+                    ) {
+                        Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Aplicar Perfil de Restricciones")
+                    }
+                }
+            }
+        }
+
+        if (feedbackMsg != null) {
+            item {
+                val (ok, msg) = feedbackMsg!!
+                Surface(
+                    color = if (ok) PgOkSoft else PgWarnSoft,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp)
+                ) {
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (ok) PgOk else PgWarn,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+        }
+
+        items(restrictions, key = { it.restriction.key }) { item ->
+            RestrictionCard(
+                item = item,
+                isDeviceOwner = isDeviceOwner,
+                onToggle = { enabled ->
+                    val (ok, msg) = controller.setRestriction(item.restriction, enabled)
+                    feedbackMsg = ok to msg
+                    tick++
+                    if (!ok) {
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun RestrictionCard(
+    item: RestrictionState,
+    isDeviceOwner: Boolean,
+    onToggle: (Boolean) -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = PgSurface),
+        border = BorderStroke(1.dp, if (item.enabled) PgAccent.copy(alpha = 0.4f) else PgLine),
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 640.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = if (item.enabled) PgAccentSoft else PgLine.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = if (item.enabled) PgAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(8.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(item.restriction.label, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = item.restriction.detail,
+                        fontFamily = JetBrainsMonoFamily,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PgAccent
+                    )
+                    val badgeText = when {
+                        item.enforcedBySystem -> "Bloqueado por sistema"
+                        item.enabled && !isDeviceOwner -> "Guardado en perfil local"
+                        else -> "Desactivado"
+                    }
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (item.enforcedBySystem) PgOk else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Switch(
+                checked = item.enabled,
+                onCheckedChange = onToggle,
+                modifier = Modifier.testTag("restriction_switch_${item.restriction.name}")
+            )
+        }
+    }
+}
