@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -91,6 +92,7 @@ import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.sync.DeviceSyncManager
 import com.mdm.agent.ui.components.EnrollmentCard
 import com.mdm.agent.ui.screens.AppNetworkFirewallTab
+import com.mdm.agent.ui.screens.RemoteOtaTab
 import com.mdm.agent.ui.screens.RestrictionsTab
 import com.mdm.agent.ui.screens.VpnDnsTab
 import com.mdm.agent.ui.theme.JetBrainsMonoFamily
@@ -248,7 +250,8 @@ class AdminActivity : ComponentActivity() {
                             0 -> MaintenanceDashboardScreen(tick)
                             1 -> VpnDnsTab(controller = localController)
                             2 -> AppNetworkFirewallTab(controller = localController)
-                            else -> RestrictionsTab(controller = localController)
+                            3 -> RestrictionsTab(controller = localController)
+                            else -> RemoteOtaTab()
                         }
                     }
                     NavigationBar(
@@ -259,7 +262,8 @@ class AdminActivity : ComponentActivity() {
                             "General" to Icons.Rounded.Home,
                             "VPN / DNS" to Icons.Rounded.Dns,
                             "Apps / Red" to Icons.Rounded.Apps,
-                            "Restricciones" to Icons.Rounded.Security
+                            "Restricciones" to Icons.Rounded.Security,
+                            "OTA / ZIP" to Icons.Rounded.SystemUpdate
                         )
                         tabs.forEachIndexed { idx, (label, icon) ->
                             NavigationBarItem(

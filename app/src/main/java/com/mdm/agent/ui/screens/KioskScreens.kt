@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Wifi
@@ -315,7 +316,8 @@ private enum class DashboardTab(
     HOME("Inicio", Icons.Rounded.Home),
     VPN_DNS("VPN / DNS", Icons.Rounded.Dns),
     APPS_FIREWALL("Apps / Red", Icons.Rounded.Apps),
-    RESTRICTIONS("Restricciones", Icons.Rounded.Security)
+    RESTRICTIONS("Restricciones", Icons.Rounded.Security),
+    OTA_ZIP("OTA / ZIP", Icons.Rounded.SystemUpdate)
 }
 
 @Composable
@@ -546,6 +548,7 @@ fun AgentDashboardScreen(
                 DashboardTab.VPN_DNS -> VpnDnsTab(controller = controller, modifier = contentModifier)
                 DashboardTab.APPS_FIREWALL -> AppNetworkFirewallTab(controller = controller, modifier = contentModifier)
                 DashboardTab.RESTRICTIONS -> RestrictionsTab(controller = controller, modifier = contentModifier)
+                DashboardTab.OTA_ZIP -> RemoteOtaTab(modifier = contentModifier)
             }
         }
 
