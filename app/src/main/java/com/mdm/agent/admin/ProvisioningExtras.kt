@@ -13,6 +13,10 @@ object ProvisioningExtrasStore {
     private const val SERVER_URL = "server_url"
     private const val ENROLLMENT_TOKEN = "enrollment_token"
 
+    // Claves que llegan en el QR de aprovisionamiento (más las antiguas por compatibilidad).
+    private val SERVER_URL_KEYS = listOf("com.mdmeu.agent.SERVER_URL", "server_url")
+    private val TOKEN_KEYS = listOf("com.mdmeu.agent.ENROLL_TOKEN", "enrollment_token")
+
     fun fromIntent(intent: Intent): ProvisioningExtras? {
         val persistable = persistableFromIntent(intent)
         if (persistable != null) fromPersistableBundle(persistable)?.let { return it }
@@ -24,7 +28,10 @@ object ProvisioningExtrasStore {
         for (bundle in bundles) {
             val direct = fromBundle(bundle)
             if (direct != null) return direct
-            val directPersistable = bundle.getParcelable(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE) as? PersistableBundle
+            @Suppress("DEPRECATION")
+            val directPersistable = bundle.getParcelable<android.os.Parcelable>(
+                DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE
+            ) as? PersistableBundle
             if (directPersistable != null) fromPersistableBundle(directPersistable)?.let { return it }
             val nested = bundle.getBundle(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE)
             if (nested != null) fromBundle(nested)?.let { return it }
@@ -57,16 +64,22 @@ object ProvisioningExtrasStore {
     }
 
     private fun fromBundle(bundle: Bundle): ProvisioningExtras? {
-        val serverUrl = bundle.getString(SERVER_URL)?.takeIf { it.isNotBlank() }
-            ?: com.mdm.agent.enrollment.EnrollmentManager.DEFAULT_SERVER_URL
-        val token = bundle.getString(ENROLLMENT_TOKEN)
+        val serverUrl = SERVER_URL_KEYS.firstNotNullOfOrNull { key ->
+            bundle.getString(key)?.takeIf { it.isNotBlank() }
+        } ?: com.mdm.agent.enrollment.EnrollmentManager.DEFAULT_SERVER_URL
+        val token = TOKEN_KEYS.firstNotNullOfOrNull { key ->
+            bundle.getString(key)?.takeIf { it.isNotBlank() }
+        }
         return if (!token.isNullOrBlank()) ProvisioningExtras(serverUrl, token) else null
     }
 
     private fun fromPersistableBundle(bundle: PersistableBundle): ProvisioningExtras? {
-        val serverUrl = bundle.getString(SERVER_URL)?.takeIf { it.isNotBlank() }
-            ?: com.mdm.agent.enrollment.EnrollmentManager.DEFAULT_SERVER_URL
-        val token = bundle.getString(ENROLLMENT_TOKEN)
+        val serverUrl = SERVER_URL_KEYS.firstNotNullOfOrNull { key ->
+            bundle.getString(key)?.takeIf { it.isNotBlank() }
+        } ?: com.mdm.agent.enrollment.EnrollmentManager.DEFAULT_SERVER_URL
+        val token = TOKEN_KEYS.firstNotNullOfOrNull { key ->
+            bundle.getString(key)?.takeIf { it.isNotBlank() }
+        }
         return if (!token.isNullOrBlank()) ProvisioningExtras(serverUrl, token) else null
     }
 

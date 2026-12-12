@@ -18,7 +18,11 @@ object ProvisioningRunner {
             storage.policy() ?: error("Device enrolled but local policy is missing")
         } else {
             val extras = ProvisioningExtrasStore.load(appContext) ?: error("Missing provisioning extras")
-            EnrollmentManager(appContext).enroll(extras.serverUrl, extras.enrollmentToken)
+            EnrollmentManager(appContext).enroll(
+                serverUrl = extras.serverUrl,
+                token = extras.enrollmentToken,
+                fromProvisioning = true
+            )
         }
         policyManager.apply(policy, launchKiosk = activateKiosk)
         ProvisioningExtrasStore.clear(appContext)

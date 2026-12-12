@@ -30,7 +30,11 @@ class EnrollmentManager(private val context: Context) {
     private val appContext = context.applicationContext
     private val storage = SecureStorage(appContext)
 
-    fun enroll(serverUrl: String, token: String): Policy {
+    fun enroll(
+        serverUrl: String,
+        token: String,
+        @Suppress("UNUSED_PARAMETER") fromProvisioning: Boolean = false
+    ): Policy {
         val normalizedUrl = normalizeServerUrl(serverUrl)
             ?: throw IllegalArgumentException("URL de servidor inválida")
         val cleanToken = token.trim()
@@ -144,8 +148,12 @@ class EnrollmentManager(private val context: Context) {
             return runCatching {
                 val json = JSONObject(trimmed)
                 val extras = json.optJSONObject(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE) ?: json
-                val server = extras.optString("server_url").takeIf { it.isNotBlank() && it != "null" }
-                val token = extras.optString("enrollment_token").takeIf { it.isNotBlank() && it != "null" }
+                val server = listOf("com.mdmeu.agent.SERVER_URL", "server_url").firstNotNullOfOrNull { key ->
+                    extras.optString(key).takeIf { it.isNotBlank() && it != "null" }
+                }
+                val token = listOf("com.mdmeu.agent.ENROLL_TOKEN", "enrollment_token").firstNotNullOfOrNull { key ->
+                    extras.optString(key).takeIf { it.isNotBlank() && it != "null" }
+                }
                 server to token
             }.getOrDefault(null to null)
         }
