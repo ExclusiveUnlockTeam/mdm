@@ -2,7 +2,6 @@ package com.mdm.agent.kiosk
 
 import android.Manifest
 import android.app.ActivityOptions
-import android.app.AlertDialog
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -76,6 +75,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
 import com.google.android.gms.common.api.ResolvableApiException
 import com.mdm.agent.admin.PermissionHelper
+import com.mdm.agent.admin.PermissionStep
 import com.mdm.agent.admin.PolicyManager
 import com.mdm.agent.admin.ProvisioningExtrasStore
 import com.mdm.agent.admin.ProvisioningRunner
@@ -89,6 +89,7 @@ import com.mdm.agent.maintenance.PinVerifier
 import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.sync.DeviceSyncManager
 import com.mdm.agent.sync.DeviceSyncService
+import com.mdm.agent.ui.components.UnifiedPermissionsDialog
 import com.mdm.agent.ui.screens.AgentDashboardScreen
 import com.mdm.agent.ui.screens.KioskAppEntry
 import com.mdm.agent.ui.screens.KioskAppsListScreen
@@ -99,6 +100,9 @@ import com.mdm.agent.ui.theme.MdmeuTheme
 import com.mdm.agent.ui.theme.PgBg
 import com.mdm.agent.ui.theme.PgDanger
 import com.mdm.agent.ui.theme.PgSurface
+import com.mdm.agent.vpn.BlocklistRepository
+import com.mdm.agent.vpn.MdmVpnService
+import com.mdm.agent.vpn.Prefs
 import java.io.File
 import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
@@ -133,32 +137,30 @@ class KioskActivity : ComponentActivity() {
     private var exitVerifying by mutableStateOf(false)
     private var showMissingPinDialog by mutableStateOf(false)
 
-    private var adminSetupChecklist by mutableStateOf<AdminSetupPrompt?>(null)
-    private var showBackgroundLocationDialog by mutableStateOf(false)
-    private var manualPermissionsChecklist by mutableStateOf<ManualSetupPrompt?>(null)
+    private var showUnifiedPermissionsDialog by mutableStateOf(false)
+    private var permissionBatchQueue by mutableStateOf<List<PermissionStep>>(emptyList())
+    private var isBatchPermissionFlow by mutableStateOf(false)
     private var startupPermissionsRequested = false
 
     private val foregroundPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         refreshTick++
-        continueManualPermissionSetupAfterForeground()
+        onPermissionStepFinished()
     }
 
     private val backgroundLocationLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) {
         refreshTick++
-        showManualSpecialPermissionsIfNeeded()
+        onPermissionStepFinished()
     }
 
     private val vpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) { res ->
+    ) {
         refreshTick++
-        if (res.resultCode == RESULT_OK && !policyManager.isDeviceOwner()) {
-            showManualSpecialPermissionsIfNeeded()
-        }
+        onPermissionStepFinished()
     }
 
     private var batteryReceiverRegistered = false
@@ -202,7 +204,7 @@ class KioskActivity : ComponentActivity() {
                     runOnUiThread {
                         isProvisioningState = false
                         render()
-                        scheduleAdminPermissionSetup()
+                        scheduleStartupPermissionCheck()
                     }
                 } catch (e: Exception) {
                     runOnUiThread {
@@ -216,11 +218,21 @@ class KioskActivity : ComponentActivity() {
         }
 
         DeviceSyncService.start(this)
+        prefetchRemoteDnsBlacklist()
         render()
-        if (policyManager.isDeviceOwner()) {
-            scheduleAdminPermissionSetup()
-        } else {
-            scheduleManualPermissionSetup()
+        scheduleStartupPermissionCheck()
+    }
+
+    private fun prefetchRemoteDnsBlacklist() {
+        val prefs = Prefs(this)
+        if (!prefs.remoteDnsEnabled) return
+        val elapsed = System.currentTimeMillis() - prefs.remoteDnsLastSyncAt
+        if (prefs.remoteDnsLastSyncAt > 0L && elapsed < 30 * 60 * 1000L) return
+        thread {
+            val res = BlocklistRepository(applicationContext).syncRemoteJson(prefs.remoteDnsUrl)
+            if (res.ok) {
+                MdmVpnService.rebuildIfActive(applicationContext)
+            }
         }
     }
 
@@ -506,113 +518,27 @@ class KioskActivity : ComponentActivity() {
             )
         }
 
-        adminSetupChecklist?.let { prompt ->
-            ComposeAlertDialog(
-                onDismissRequest = { adminSetupChecklist = null },
-                title = { Text("Configuración de administrador") },
-                text = {
-                    Text(
-                        text = "Verifica estos permisos antes de entregar el dispositivo:\n\n${prompt.checklist}",
-                        style = MaterialTheme.typography.bodySmall
-                    )
+        if (showUnifiedPermissionsDialog) {
+            val permissionItems = PermissionHelper.collectPermissionStatuses(this@KioskActivity, isDeviceOwner)
+            UnifiedPermissionsDialog(
+                items = permissionItems,
+                isDeviceOwner = isDeviceOwner,
+                onAuthorizeAll = {
+                    showUnifiedPermissionsDialog = false
+                    startAllPermissionsFlow()
                 },
-                dismissButton = {
-                    TextButton(onClick = { adminSetupChecklist = null }) {
-                        Text("Más tarde")
-                    }
+                onAuthorizeSingle = { step ->
+                    showUnifiedPermissionsDialog = false
+                    startSinglePermissionStep(step)
                 },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            adminSetupChecklist = null
-                            if (!prompt.backgroundCaptureAllowed) {
-                                openBackgroundScreenCaptureSettings()
-                            } else {
-                                openInstallSourceSettings()
-                            }
-                        }
-                    ) {
-                        Text(if (!prompt.backgroundCaptureAllowed) "Autorizar captura" else "Autorizar instalación")
-                    }
-                }
-            )
-        }
-
-        if (showBackgroundLocationDialog) {
-            ComposeAlertDialog(
-                onDismissRequest = {
-                    showBackgroundLocationDialog = false
-                    showManualSpecialPermissionsIfNeeded()
+                onOpenRestrictedSettings = {
+                    showUnifiedPermissionsDialog = false
+                    openRestrictedApplicationDetails()
                 },
-                title = { Text("Ubicación en segundo plano") },
-                text = {
-                    Text(
-                        text = "Para reportar telemetría y ubicación del dispositivo cuando la app no está abierta, selecciona « Permitir todo el tiempo » en la siguiente pantalla.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = {
-                            showBackgroundLocationDialog = false
-                            showManualSpecialPermissionsIfNeeded()
-                        }
-                    ) {
-                        Text("Omitir")
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            showBackgroundLocationDialog = false
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-                            }
-                        }
-                    ) {
-                        Text("Continuar")
-                    }
-                }
-            )
-        }
-
-        manualPermissionsChecklist?.let { prompt ->
-            ComposeAlertDialog(
-                onDismissRequest = { manualPermissionsChecklist = null },
-                title = { Text("Permisos de instalación manual") },
-                text = {
-                    Text(
-                        text = "Completa estos permisos especiales para usar todas las funciones sin Device Owner:\n\n${prompt.checklist}",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                },
-                dismissButton = {
-                    TextButton(onClick = { manualPermissionsChecklist = null }) {
-                        Text("Más tarde")
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            manualPermissionsChecklist = null
-                            when {
-                                !prompt.installSourceAllowed -> openInstallSourceSettings()
-                                !prompt.backgroundCaptureAllowed -> openBackgroundScreenCaptureSettings()
-                                !prompt.vpnPrepared -> {
-                                    VpnService.prepare(this@KioskActivity)?.let { vpnIntent ->
-                                        vpnPermissionLauncher.launch(vpnIntent)
-                                    }
-                                }
-                            }
-                        }
-                    ) {
-                        val actionText = when {
-                            !prompt.installSourceAllowed -> "Autorizar APK"
-                            !prompt.backgroundCaptureAllowed -> "Activar accesibilidad"
-                            else -> "Autorizar VPN"
-                        }
-                        Text(actionText)
-                    }
+                onDismiss = {
+                    showUnifiedPermissionsDialog = false
+                    permissionBatchQueue = emptyList()
+                    isBatchPermissionFlow = false
                 }
             )
         }
@@ -803,41 +729,25 @@ class KioskActivity : ComponentActivity() {
         }
         if (requestCode == REQUEST_INSTALL_SOURCE_SETTINGS) {
             policyManager.restoreKioskPolicy(storage.policy())
-            val granted = packageManager.canRequestPackageInstalls()
-            val message = if (granted) {
-                "Instalación de aplicaciones gestionadas autorizada."
-            } else {
-                "Permiso de instalación desde MDM-EU no activado."
-            }
-            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-            if (policyManager.isDeviceOwner()) {
-                if (!ManagedScreenCaptureService.isEnabled(this)) scheduleAdminPermissionSetup()
-            } else if (granted) {
-                showManualSpecialPermissionsIfNeeded()
-            }
+            refreshTick++
+            onPermissionStepFinished()
         }
         if (requestCode == REQUEST_SCREEN_CAPTURE_SETTINGS) {
             policyManager.restoreKioskPolicy(storage.policy())
-            val enabled = ManagedScreenCaptureService.isEnabled(this)
-            if (enabled) {
-                Toast.makeText(this, "Captura de pantalla en segundo plano activada.", Toast.LENGTH_LONG).show()
-                if (policyManager.isDeviceOwner()) {
-                    if (!packageManager.canRequestPackageInstalls()) scheduleAdminPermissionSetup()
-                } else {
-                    showManualSpecialPermissionsIfNeeded()
-                }
-            } else {
-                showRestrictedSettingsRecovery()
+            refreshTick++
+            if (!ManagedScreenCaptureService.isEnabled(this)) {
+                Toast.makeText(
+                    this,
+                    "Si Android bloqueó Accesibilidad, usa «Permitir ajustes restringidos» en la ventana de permisos.",
+                    Toast.LENGTH_LONG
+                ).show()
             }
+            onPermissionStepFinished()
         }
         if (requestCode == REQUEST_RESTRICTED_APP_DETAILS) {
             policyManager.restoreKioskPolicy(storage.policy())
-            AlertDialog.Builder(this)
-                .setTitle("Último paso")
-                .setMessage("Vuelve a Accesibilidad, selecciona « MDM-EU — captura gestionada » y activa el servicio.")
-                .setNegativeButton("Más tarde", null)
-                .setPositiveButton("Volver a Accesibilidad") { _, _ -> openBackgroundScreenCaptureSettings() }
-                .show()
+            refreshTick++
+            openBackgroundScreenCaptureSettings()
         }
     }
 
@@ -1050,75 +960,97 @@ class KioskActivity : ComponentActivity() {
         }
     }
 
-    private fun scheduleManualPermissionSetup() {
+    private fun scheduleStartupPermissionCheck() {
         if (startupPermissionsRequested) return
         startupPermissionsRequested = true
-        clockHandler.postDelayed({ requestManualPermissionsOnStartup() }, 350L)
+        val delay = if (policyManager.isDeviceOwner()) ADMIN_SETUP_DELAY_MS else 350L
+        clockHandler.postDelayed({ showUnifiedPermissionsIfNeeded() }, delay)
     }
 
-    private fun requestManualPermissionsOnStartup() {
-        if (isFinishing || isDestroyed || policyManager.isDeviceOwner()) return
-        val missing = PermissionHelper.missingForegroundRuntimePermissions(this)
-        if (missing.isNotEmpty()) {
-            foregroundPermissionsLauncher.launch(missing.toTypedArray())
+    private fun showUnifiedPermissionsIfNeeded() {
+        if (isFinishing || isDestroyed) return
+        val isOwner = policyManager.isDeviceOwner()
+        if (isOwner && !storage.hasEnrollment()) return
+        if (PermissionHelper.pendingStepsForBatch(this, isOwner).isNotEmpty()) {
+            showUnifiedPermissionsDialog = true
+        }
+    }
+
+    private fun startAllPermissionsFlow() {
+        val isOwner = policyManager.isDeviceOwner()
+        val queue = PermissionHelper.pendingStepsForBatch(this, isOwner)
+        if (queue.isEmpty()) {
+            Toast.makeText(this, "Todos los permisos autorizados.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        isBatchPermissionFlow = true
+        permissionBatchQueue = queue
+        launchNextBatchStep()
+    }
+
+    private fun startSinglePermissionStep(step: PermissionStep) {
+        isBatchPermissionFlow = false
+        permissionBatchQueue = listOf(step)
+        launchNextBatchStep()
+    }
+
+    private fun onPermissionStepFinished() {
+        if (permissionBatchQueue.isNotEmpty()) {
+            launchNextBatchStep()
+            return
+        }
+        val wasBatch = isBatchPermissionFlow
+        isBatchPermissionFlow = false
+        val remaining = PermissionHelper.pendingStepsForBatch(this, policyManager.isDeviceOwner())
+        if (remaining.isEmpty()) {
+            if (wasBatch) {
+                Toast.makeText(this, "Todos los permisos autorizados.", Toast.LENGTH_SHORT).show()
+            }
         } else {
-            continueManualPermissionSetupAfterForeground()
+            showUnifiedPermissionsDialog = true
         }
     }
 
-    private fun continueManualPermissionSetupAfterForeground() {
-        if (isFinishing || isDestroyed || policyManager.isDeviceOwner()) return
-        if (PermissionHelper.needsBackgroundLocation(this)) {
-            showBackgroundLocationDialog = true
-        } else {
-            showManualSpecialPermissionsIfNeeded()
+    private fun launchNextBatchStep() {
+        while (permissionBatchQueue.isNotEmpty()) {
+            val next = permissionBatchQueue.first()
+            permissionBatchQueue = permissionBatchQueue.drop(1)
+            when (next) {
+                PermissionStep.FOREGROUND_RUNTIME -> {
+                    val missing = PermissionHelper.missingForegroundRuntimePermissions(this)
+                    if (missing.isNotEmpty()) {
+                        foregroundPermissionsLauncher.launch(missing.toTypedArray())
+                        return
+                    }
+                }
+                PermissionStep.BACKGROUND_LOCATION -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && PermissionHelper.needsBackgroundLocation(this)) {
+                        backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                        return
+                    }
+                }
+                PermissionStep.VPN -> {
+                    val vpnIntent = VpnService.prepare(this)
+                    if (vpnIntent != null) {
+                        vpnPermissionLauncher.launch(vpnIntent)
+                        return
+                    }
+                }
+                PermissionStep.INSTALL_PACKAGES -> {
+                    if (!PermissionHelper.isInstallPackagesGranted(this)) {
+                        openInstallSourceSettings()
+                        return
+                    }
+                }
+                PermissionStep.ACCESSIBILITY -> {
+                    if (!PermissionHelper.isAccessibilityCaptureGranted(this)) {
+                        openBackgroundScreenCaptureSettings()
+                        return
+                    }
+                }
+            }
         }
-    }
-
-    private fun showManualSpecialPermissionsIfNeeded() {
-        if (isFinishing || isDestroyed || policyManager.isDeviceOwner()) return
-        val installAllowed = PermissionHelper.isInstallPackagesGranted(this)
-        val captureAllowed = PermissionHelper.isAccessibilityCaptureGranted(this)
-        val vpnPrepared = PermissionHelper.isVpnPrepared(this)
-        if (installAllowed && captureAllowed && vpnPrepared) return
-
-        val checklist = buildString {
-            appendLine(if (installAllowed) "✓ Instalación de APK: autorizada" else "○ Instalación de APK: pendiente")
-            appendLine(if (captureAllowed) "✓ Accesibilidad / Captura: autorizada" else "○ Accesibilidad / Captura: pendiente")
-            append(if (vpnPrepared) "✓ VPN local y Firewall de red: autorizados" else "○ VPN local y Firewall de red: pendiente")
-        }
-        manualPermissionsChecklist = ManualSetupPrompt(
-            checklist = checklist,
-            installSourceAllowed = installAllowed,
-            backgroundCaptureAllowed = captureAllowed,
-            vpnPrepared = vpnPrepared
-        )
-    }
-
-    private fun scheduleAdminPermissionSetup() {
-        clockHandler.postDelayed({ showAdminPermissionSetup() }, ADMIN_SETUP_DELAY_MS)
-    }
-
-    private fun showAdminPermissionSetup() {
-        if (!storage.hasEnrollment() || !policyManager.isDeviceOwner() || adminSetupChecklist != null || isFinishing || isDestroyed) return
-        val installSourceAllowed = packageManager.canRequestPackageInstalls()
-        val backgroundCaptureAllowed = ManagedScreenCaptureService.isEnabled(this)
-        if (installSourceAllowed && backgroundCaptureAllowed) return
-        val appPermissions = if (storage.policy()?.launcherAutoGrantPermissions != false) {
-            "✓ Permisos de aplicaciones: concedidos por MDM-EU"
-        } else {
-            "○ Permisos de aplicaciones: el usuario decide en cada app"
-        }
-        val checklist = buildString {
-            appendLine("✓ Menú de apagado: pulsación larga permitida")
-            appendLine(appPermissions)
-            appendLine(if (installSourceAllowed) "✓ Instalación de APK desde MDM-EU: autorizada" else "○ Instalación de APK desde MDM-EU: requiere permiso")
-            append(if (backgroundCaptureAllowed) "✓ Captura de pantalla en segundo plano: autorizada" else "○ Captura de pantalla en segundo plano: requiere permiso")
-        }
-        adminSetupChecklist = AdminSetupPrompt(
-            checklist = checklist,
-            backgroundCaptureAllowed = backgroundCaptureAllowed
-        )
+        onPermissionStepFinished()
     }
 
     private fun openInstallSourceSettings() {
@@ -1126,11 +1058,13 @@ class KioskActivity : ComponentActivity() {
         val component = intent.resolveActivity(packageManager)
         if (component == null) {
             Toast.makeText(this, "Ajuste de instalación no disponible", Toast.LENGTH_LONG).show()
+            onPermissionStepFinished()
             return
         }
         if (policyManager.isDeviceOwner()) {
             if (!policyManager.beginInstallSourceConfiguration(component.packageName)) {
                 Toast.makeText(this, "Kiosco pausado o sin permisos de administrador", Toast.LENGTH_LONG).show()
+                onPermissionStepFinished()
                 return
             }
             policyManager.exitLockTask(this)
@@ -1141,23 +1075,27 @@ class KioskActivity : ComponentActivity() {
         } catch (error: Exception) {
             policyManager.restoreKioskPolicy(storage.policy())
             Toast.makeText(this, "No se pudo abrir el ajuste: ${error.message}", Toast.LENGTH_LONG).show()
+            onPermissionStepFinished()
         }
     }
 
     private fun openBackgroundScreenCaptureSettings() {
         if (policyManager.isDeviceOwner() && !policyManager.permitManagedAccessibilityService()) {
             Toast.makeText(this, "MDM-EU debe estar autorizado por la política de accesibilidad.", Toast.LENGTH_LONG).show()
+            onPermissionStepFinished()
             return
         }
         val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         val component = intent.resolveActivity(packageManager)
         if (component == null) {
             Toast.makeText(this, "Ajuste de captura de pantalla no disponible", Toast.LENGTH_LONG).show()
+            onPermissionStepFinished()
             return
         }
         if (policyManager.isDeviceOwner()) {
             if (!policyManager.allowTemporaryPackage(component.packageName)) {
                 Toast.makeText(this, "No se pudo autorizar Ajustes en modo kiosco", Toast.LENGTH_LONG).show()
+                onPermissionStepFinished()
                 return
             }
             policyManager.exitLockTask(this)
@@ -1168,19 +1106,8 @@ class KioskActivity : ComponentActivity() {
         } catch (error: Exception) {
             policyManager.restoreKioskPolicy(storage.policy())
             Toast.makeText(this, "No se pudo abrir el ajuste: ${error.message}", Toast.LENGTH_LONG).show()
+            onPermissionStepFinished()
         }
-    }
-
-    private fun showRestrictedSettingsRecovery() {
-        AlertDialog.Builder(this)
-            .setTitle("Ajuste restringido por Android")
-            .setMessage(
-                "Android protege los servicios de accesibilidad instalados fuera de la tienda. " +
-                    "Abre la ficha de MDM-EU, toca el menú ⋮ arriba a la derecha y selecciona « Permitir ajustes restringidos »."
-            )
-            .setNegativeButton("Más tarde", null)
-            .setPositiveButton("Abrir ficha MDM-EU") { _, _ -> openRestrictedApplicationDetails() }
-            .show()
     }
 
     private fun openRestrictedApplicationDetails() {
@@ -1188,11 +1115,13 @@ class KioskActivity : ComponentActivity() {
         val component = intent.resolveActivity(packageManager)
         if (component == null) {
             Toast.makeText(this, "Ficha MDM-EU no disponible", Toast.LENGTH_LONG).show()
+            showUnifiedPermissionsDialog = true
             return
         }
         if (policyManager.isDeviceOwner()) {
             if (!policyManager.allowTemporaryPackage(component.packageName)) {
                 Toast.makeText(this, "Ficha MDM-EU bloqueada en kiosco", Toast.LENGTH_LONG).show()
+                showUnifiedPermissionsDialog = true
                 return
             }
             policyManager.exitLockTask(this)
@@ -1203,20 +1132,9 @@ class KioskActivity : ComponentActivity() {
         } catch (error: Exception) {
             policyManager.restoreKioskPolicy(storage.policy())
             Toast.makeText(this, "No se pudo abrir la ficha: ${error.message}", Toast.LENGTH_LONG).show()
+            showUnifiedPermissionsDialog = true
         }
     }
-
-    private data class AdminSetupPrompt(
-        val checklist: String,
-        val backgroundCaptureAllowed: Boolean
-    )
-
-    private data class ManualSetupPrompt(
-        val checklist: String,
-        val installSourceAllowed: Boolean,
-        val backgroundCaptureAllowed: Boolean,
-        val vpnPrepared: Boolean
-    )
 
     companion object {
         private const val CLOCK_REFRESH_MS = 30_000L

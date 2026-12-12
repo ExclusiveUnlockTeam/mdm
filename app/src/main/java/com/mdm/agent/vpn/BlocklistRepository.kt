@@ -3,6 +3,16 @@ package com.mdm.agent.vpn
 import android.content.Context
 import android.net.Uri
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+data class RemoteDnsSyncResult(
+    val ok: Boolean,
+    val blockedCount: Int,
+    val allowedCount: Int,
+    val packagesCount: Int = 0,
+    val error: String? = null
+)
 
 class BlocklistRepository(private val context: Context) {
 
@@ -11,20 +21,26 @@ class BlocklistRepository(private val context: Context) {
 
     private val customFile = File(context.filesDir, "custom_blocked.txt")
     private val allowFile = File(context.filesDir, "allowlist.txt")
+    private val remoteBlockedFile = File(context.filesDir, "remote_dns_blocked.txt")
+    private val remoteAllowFile = File(context.filesDir, "remote_dns_allowlist.txt")
+    private val remoteRawJsonFile = File(context.filesDir, "remote_dns_cache.json")
 
     @Volatile var adsCount = 0; private set
     @Volatile var trackersCount = 0; private set
     @Volatile var adultCount = 0; private set
     @Volatile var customCount = 0; private set
+    @Volatile var remoteCount = 0; private set
     @Volatile var allowCount = 0; private set
     @Volatile var totalCount = 0; private set
 
     @Synchronized
     fun reload() {
         val blocked = HashSet<String>(4096)
+        val allow = HashSet<String>()
         var ads = 0
         var trackers = 0
         var adult = 0
+        var remote = 0
 
         if (prefs.listAds) {
             val set = readAsset("blocklists/ads.txt")
@@ -41,15 +57,23 @@ class BlocklistRepository(private val context: Context) {
             adult = set.size
             blocked.addAll(set)
         }
+        if (prefs.remoteDnsEnabled) {
+            val remoteBlocked = readDomains(remoteBlockedFile)
+            val remoteAllowed = readDomains(remoteAllowFile)
+            remote = remoteBlocked.size
+            blocked.addAll(remoteBlocked)
+            allow.addAll(remoteAllowed)
+        }
 
         val custom = readDomains(customFile)
         blocked.addAll(custom)
-        val allow = readDomains(allowFile)
+        allow.addAll(readDomains(allowFile))
 
         adsCount = ads
         trackersCount = trackers
         adultCount = adult
         customCount = custom.size
+        remoteCount = remote
         allowCount = allow.size
         totalCount = blocked.size
         matcher.load(blocked, allow)
@@ -61,26 +85,129 @@ class BlocklistRepository(private val context: Context) {
 
     fun customDomains(): List<String> = readDomains(customFile).sorted()
 
-    fun allowDomains(): List<String> = readDomains(allowFile).sorted()
+    fun remoteDomains(): List<String> = readDomains(remoteBlockedFile).sorted()
+
+    fun blacklistDomains(): List<String> {
+        val all = HashSet<String>(readDomains(customFile))
+        if (prefs.remoteDnsEnabled) {
+            all.addAll(readDomains(remoteBlockedFile))
+        }
+        return all.sorted()
+    }
+
+    fun allowDomains(): List<String> {
+        val all = HashSet<String>(readDomains(allowFile))
+        if (prefs.remoteDnsEnabled) {
+            all.addAll(readDomains(remoteAllowFile))
+        }
+        return all.sorted()
+    }
+
+    fun syncRemoteJson(url: String = prefs.remoteDnsUrl): RemoteDnsSyncResult {
+        val targetUrl = url.trim().ifBlank { Prefs.DEFAULT_REMOTE_DNS_URL }
+        if (!targetUrl.startsWith("https://", ignoreCase = true) &&
+            !targetUrl.startsWith("http://", ignoreCase = true)
+        ) {
+            val err = "URL inválida (usa https:// o http://)"
+            prefs.remoteDnsLastError = err
+            return RemoteDnsSyncResult(false, remoteCount, 0, 0, err)
+        }
+        prefs.remoteDnsUrl = targetUrl
+
+        return runCatching {
+            val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 20_000
+                instanceFollowRedirects = true
+                setRequestProperty("Accept", "application/json, text/plain;q=0.9")
+                setRequestProperty("Cache-Control", "no-cache")
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                error("HTTP $code al consultar $targetUrl")
+            }
+            val parsed = RemoteDnsJson.parse(body)
+            writeTextFile(remoteRawJsonFile, body)
+            writeDomains(remoteBlockedFile, parsed.blocked)
+            writeDomains(remoteAllowFile, parsed.allowed)
+
+            parsed.blockedPackages.forEach { prefs.addManualBlacklistPackage(it) }
+            parsed.wifiBlockedPackages.forEach { prefs.setWifiBlocked(it, true) }
+            parsed.mobileBlockedPackages.forEach { prefs.setMobileBlocked(it, true) }
+
+            prefs.remoteDnsEnabled = true
+            prefs.remoteDnsLastSyncAt = System.currentTimeMillis()
+            prefs.remoteDnsLastError = null
+            prefs.remoteDnsCount = parsed.blocked.size
+            reload()
+            RemoteDnsSyncResult(
+                ok = true,
+                blockedCount = parsed.blocked.size,
+                allowedCount = parsed.allowed.size,
+                packagesCount = (parsed.blockedPackages + parsed.wifiBlockedPackages + parsed.mobileBlockedPackages).size,
+                error = null
+            )
+        }.getOrElse { error ->
+            val msg = error.message ?: "Error al sincronizar JSON remoto"
+            prefs.remoteDnsLastError = msg
+            RemoteDnsSyncResult(false, remoteCount, 0, 0, msg)
+        }
+    }
+
+    fun exportDnsJson(): String {
+        val trackers = readAsset("blocklists/trackers.txt").sorted()
+        val custom = readDomains(customFile).sorted()
+        val remote = readDomains(remoteBlockedFile).sorted()
+        val combinedBlocked = (trackers + custom + remote).distinct().sorted()
+        val combinedAllow = (readDomains(allowFile) + readDomains(remoteAllowFile)).distinct().sorted()
+        val categories = linkedMapOf<String, Collection<String>>(
+            "trackers" to trackers,
+            "custom" to custom,
+            "remote" to remote
+        )
+        return RemoteDnsJson.buildJson(
+            blocked = combinedBlocked,
+            allowed = combinedAllow,
+            categories = categories,
+            packages = prefs.manualBlacklistPackages().sorted(),
+            wifiBlocked = prefs.wifiBlockedPackages().sorted(),
+            mobileBlocked = prefs.mobileBlockedPackages().sorted(),
+            endpoint = prefs.remoteDnsUrl
+        )
+    }
 
     fun addCustom(raw: String): Boolean {
         val d = DomainMatcher.normalize(raw) ?: return false
         val current = readDomains(customFile)
-        if (current.contains(d)) return false
+        val alreadyInRemote = prefs.remoteDnsEnabled && readDomains(remoteBlockedFile).contains(d)
+        if (current.contains(d) || alreadyInRemote) return false
         current.add(d)
         writeDomains(customFile, current)
         reload()
         return true
     }
 
-    fun removeCustom(raw: String) {
+    fun removeFromBlacklist(raw: String) {
         val d = DomainMatcher.normalize(raw) ?: return
-        val current = readDomains(customFile)
-        if (current.remove(d)) {
-            writeDomains(customFile, current)
-            reload()
+        var changed = false
+        val custom = readDomains(customFile)
+        if (custom.remove(d)) {
+            writeDomains(customFile, custom)
+            changed = true
         }
+        val remote = readDomains(remoteBlockedFile)
+        if (remote.remove(d)) {
+            writeDomains(remoteBlockedFile, remote)
+            prefs.remoteDnsCount = remote.size
+            changed = true
+        }
+        if (changed) reload()
     }
+
+    fun removeCustom(raw: String) = removeFromBlacklist(raw)
 
     fun addAllowed(raw: String): Boolean {
         val d = DomainMatcher.normalize(raw) ?: return false
@@ -94,41 +221,70 @@ class BlocklistRepository(private val context: Context) {
 
     fun removeAllowed(raw: String) {
         val d = DomainMatcher.normalize(raw) ?: return
+        var changed = false
         val current = readDomains(allowFile)
         if (current.remove(d)) {
             writeDomains(allowFile, current)
-            reload()
+            changed = true
         }
+        val remoteAllow = readDomains(remoteAllowFile)
+        if (remoteAllow.remove(d)) {
+            writeDomains(remoteAllowFile, remoteAllow)
+            changed = true
+        }
+        if (changed) reload()
     }
 
     fun importFrom(uri: Uri): Int {
+        val rawText = context.contentResolver.openInputStream(uri)?.use { input ->
+            input.bufferedReader().readText()
+        }.orEmpty()
+        val trimmed = rawText.trim()
         val added = HashSet<String>()
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            input.bufferedReader().useLines { lines ->
-                for (raw in lines) {
-                    if (added.size > MAX_IMPORT) break
-                    var line = raw.trim()
-                    if (line.isEmpty() || line.startsWith("#") || line.startsWith("!")) continue
-                    val parts = line.split(Regex("\\s+"))
-                    if (parts.size >= 2 && (parts[0] == "0.0.0.0" || parts[0] == "127.0.0.1" || parts[0] == "::1")) {
-                        line = parts[1]
-                    }
-                    val d = DomainMatcher.normalize(line) ?: continue
-                    if (d == "localhost" || d.endsWith(".local")) continue
-                    added.add(d)
+        val addedAllow = HashSet<String>()
+
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+            runCatching { RemoteDnsJson.parse(trimmed) }.getOrNull()?.let { parsed ->
+                added.addAll(parsed.blocked.take(MAX_IMPORT))
+                addedAllow.addAll(parsed.allowed.take(MAX_IMPORT))
+                parsed.blockedPackages.forEach { prefs.addManualBlacklistPackage(it) }
+                parsed.wifiBlockedPackages.forEach { prefs.setWifiBlocked(it, true) }
+                parsed.mobileBlockedPackages.forEach { prefs.setMobileBlocked(it, true) }
+            }
+        } else {
+            for (raw in rawText.lineSequence()) {
+                if (added.size > MAX_IMPORT) break
+                var line = raw.trim()
+                if (line.isEmpty() || line.startsWith("#") || line.startsWith("!")) continue
+                val parts = line.split(Regex("\\s+"))
+                if (parts.size >= 2 && (parts[0] == "0.0.0.0" || parts[0] == "127.0.0.1" || parts[0] == "::1")) {
+                    line = parts[1]
                 }
+                val d = DomainMatcher.normalize(line) ?: continue
+                if (d == "localhost" || d.endsWith(".local")) continue
+                added.add(d)
             }
         }
+
         val current = readDomains(customFile)
         var count = 0
         for (d in added) if (current.add(d)) count++
         writeDomains(customFile, current)
+
+        if (addedAllow.isNotEmpty()) {
+            val currentAllow = readDomains(allowFile)
+            currentAllow.addAll(addedAllow)
+            writeDomains(allowFile, currentAllow)
+        }
+
         reload()
         return count
     }
 
     fun clearCustom() {
         writeDomains(customFile, HashSet())
+        writeDomains(remoteBlockedFile, HashSet())
+        prefs.remoteDnsCount = 0
         reload()
     }
 
@@ -160,9 +316,13 @@ class BlocklistRepository(private val context: Context) {
     }
 
     private fun writeDomains(file: File, domains: Set<String>) {
+        writeTextFile(file, domains.sorted().joinToString("\n"))
+    }
+
+    private fun writeTextFile(file: File, content: String) {
         runCatching {
             val tmp = File(file.parentFile, file.name + ".tmp")
-            tmp.writeText(domains.sorted().joinToString("\n"))
+            tmp.writeText(content)
             tmp.renameTo(file)
         }
     }

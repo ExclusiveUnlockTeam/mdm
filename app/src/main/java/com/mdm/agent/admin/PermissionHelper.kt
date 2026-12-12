@@ -8,6 +8,21 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import com.mdm.agent.kiosk.ManagedScreenCaptureService
 
+enum class PermissionStep {
+    FOREGROUND_RUNTIME,
+    BACKGROUND_LOCATION,
+    VPN,
+    INSTALL_PACKAGES,
+    ACCESSIBILITY
+}
+
+data class PermissionItemStatus(
+    val step: PermissionStep,
+    val title: String,
+    val subtitle: String,
+    val granted: Boolean
+)
+
 object PermissionHelper {
 
     fun foregroundRuntimePermissions(): List<String> = buildList {
@@ -43,13 +58,17 @@ object PermissionHelper {
         isGranted(context, Manifest.permission.ACCESS_FINE_LOCATION) ||
             isGranted(context, Manifest.permission.ACCESS_COARSE_LOCATION)
 
+    fun isBackgroundLocationGranted(context: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            isGranted(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+
     fun needsBackgroundLocation(context: Context): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
             hasAnyLocationPermission(context) &&
             !isGranted(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
 
     fun allRuntimePermissionsGranted(context: Context): Boolean =
-        missingForegroundRuntimePermissions(context).isEmpty() && !needsBackgroundLocation(context)
+        missingForegroundRuntimePermissions(context).isEmpty() && isBackgroundLocationGranted(context)
 
     fun isInstallPackagesGranted(context: Context): Boolean =
         context.packageManager.canRequestPackageInstalls()
@@ -59,4 +78,93 @@ object PermissionHelper {
 
     fun isVpnPrepared(context: Context): Boolean =
         VpnService.prepare(context) == null
+
+    fun collectPermissionStatuses(context: Context, isDeviceOwner: Boolean): List<PermissionItemStatus> =
+        collectPermissionStatuses(
+            isDeviceOwner = isDeviceOwner,
+            supportsBackgroundLocation = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q,
+            foregroundRuntimeGranted = missingForegroundRuntimePermissions(context).isEmpty(),
+            backgroundLocationGranted = isBackgroundLocationGranted(context),
+            vpnPrepared = isVpnPrepared(context),
+            installPackagesGranted = isInstallPackagesGranted(context),
+            accessibilityGranted = isAccessibilityCaptureGranted(context)
+        )
+
+    internal fun collectPermissionStatuses(
+        isDeviceOwner: Boolean,
+        supportsBackgroundLocation: Boolean,
+        foregroundRuntimeGranted: Boolean,
+        backgroundLocationGranted: Boolean,
+        vpnPrepared: Boolean,
+        installPackagesGranted: Boolean,
+        accessibilityGranted: Boolean
+    ): List<PermissionItemStatus> = buildList {
+        if (!isDeviceOwner) {
+            add(
+                PermissionItemStatus(
+                    step = PermissionStep.FOREGROUND_RUNTIME,
+                    title = "Permisos de la app",
+                    subtitle = "Ubicación, teléfono, Wi-Fi cercano y notificaciones.",
+                    granted = foregroundRuntimeGranted
+                )
+            )
+            if (supportsBackgroundLocation) {
+                add(
+                    PermissionItemStatus(
+                        step = PermissionStep.BACKGROUND_LOCATION,
+                        title = "Ubicación en segundo plano",
+                        subtitle = "Selecciona «Permitir todo el tiempo» para telemetría continua.",
+                        granted = backgroundLocationGranted
+                    )
+                )
+            }
+        }
+        add(
+            PermissionItemStatus(
+                step = PermissionStep.VPN,
+                title = "VPN local y Firewall por app",
+                subtitle = "Filtrado DNS y bloqueo de Wi-Fi/datos sin modo Admin.",
+                granted = vpnPrepared
+            )
+        )
+        add(
+            PermissionItemStatus(
+                step = PermissionStep.INSTALL_PACKAGES,
+                title = "Instalación de aplicaciones (APK)",
+                subtitle = "Permite instalar apps y actualizaciones enviadas por MDM-EU.",
+                granted = installPackagesGranted
+            )
+        )
+        add(
+            PermissionItemStatus(
+                step = PermissionStep.ACCESSIBILITY,
+                title = "Captura / Accesibilidad remota",
+                subtitle = "Necesaria para soporte remoto en segundo plano.",
+                granted = accessibilityGranted
+            )
+        )
+    }
+
+    fun pendingStepsForBatch(context: Context, isDeviceOwner: Boolean): List<PermissionStep> =
+        collectPermissionStatuses(context, isDeviceOwner)
+            .filter { !it.granted }
+            .map { it.step }
+
+    internal fun pendingStepsForBatch(
+        isDeviceOwner: Boolean,
+        supportsBackgroundLocation: Boolean,
+        foregroundRuntimeGranted: Boolean,
+        backgroundLocationGranted: Boolean,
+        vpnPrepared: Boolean,
+        installPackagesGranted: Boolean,
+        accessibilityGranted: Boolean
+    ): List<PermissionStep> = collectPermissionStatuses(
+        isDeviceOwner = isDeviceOwner,
+        supportsBackgroundLocation = supportsBackgroundLocation,
+        foregroundRuntimeGranted = foregroundRuntimeGranted,
+        backgroundLocationGranted = backgroundLocationGranted,
+        vpnPrepared = vpnPrepared,
+        installPackagesGranted = installPackagesGranted,
+        accessibilityGranted = accessibilityGranted
+    ).filter { !it.granted }.map { it.step }
 }

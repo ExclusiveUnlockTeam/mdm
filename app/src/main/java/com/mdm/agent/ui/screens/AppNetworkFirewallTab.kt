@@ -91,6 +91,7 @@ fun AppNetworkFirewallTab(
 ) {
     val context = LocalContext.current
     val guardSnapshot by GuardState.snapshot.collectAsStateWithLifecycle()
+    val isDeviceOwner = controller.isDeviceOwner()
 
     var query by remember { mutableStateOf("") }
     var manualPkgInput by remember { mutableStateOf("") }
@@ -342,12 +343,19 @@ fun AppNetworkFirewallTab(
         items(filtered, key = { it.packageName }) { app ->
             AppNetworkRuleCard(
                 app = app,
+                isDeviceOwner = isDeviceOwner,
                 onToggleWifi = { blockWifi ->
                     controller.setAppNetworkRule(app.packageName, blockWifi, app.blockMobile)
+                    if (blockWifi && !(guardSnapshot.active && guardSnapshot.mode == VpnMode.APP_FIREWALL)) {
+                        activateFirewallVpn()
+                    }
                     refreshTick++
                 },
                 onToggleMobile = { blockMobile ->
                     controller.setAppNetworkRule(app.packageName, app.blockWifi, blockMobile)
+                    if (blockMobile && !(guardSnapshot.active && guardSnapshot.mode == VpnMode.APP_FIREWALL)) {
+                        activateFirewallVpn()
+                    }
                     refreshTick++
                 },
                 onBlacklistActionChange = { action ->
@@ -363,6 +371,7 @@ fun AppNetworkFirewallTab(
 @Composable
 private fun AppNetworkRuleCard(
     app: ManagedAppRule,
+    isDeviceOwner: Boolean,
     onToggleWifi: (Boolean) -> Unit,
     onToggleMobile: (Boolean) -> Unit,
     onBlacklistActionChange: (BlacklistAction) -> Unit
@@ -437,25 +446,33 @@ private fun AppNetworkRuleCard(
                 )
             }
 
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                val options = listOf(
-                    BlacklistAction.NONE to "Normal",
-                    BlacklistAction.SUSPEND to "Suspender",
-                    BlacklistAction.HIDE to "Ocultar"
-                )
-                options.forEachIndexed { idx, (action, title) ->
-                    SegmentedButton(
-                        selected = app.blacklistAction == action,
-                        onClick = { onBlacklistActionChange(action) },
-                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = options.size),
-                        colors = SegmentedButtonDefaults.colors(
-                            activeContainerColor = if (action == BlacklistAction.NONE) PgAccentSoft else PgDangerSoft,
-                            activeContentColor = if (action == BlacklistAction.NONE) PgAccent else PgDanger
-                        )
-                    ) {
-                        Text(title, maxLines = 1)
+            if (isDeviceOwner) {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    val options = listOf(
+                        BlacklistAction.NONE to "Normal",
+                        BlacklistAction.SUSPEND to "Suspender",
+                        BlacklistAction.HIDE to "Ocultar"
+                    )
+                    options.forEachIndexed { idx, (action, title) ->
+                        SegmentedButton(
+                            selected = app.blacklistAction == action,
+                            onClick = { onBlacklistActionChange(action) },
+                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = options.size),
+                            colors = SegmentedButtonDefaults.colors(
+                                activeContainerColor = if (action == BlacklistAction.NONE) PgAccentSoft else PgDangerSoft,
+                                activeContentColor = if (action == BlacklistAction.NONE) PgAccent else PgDanger
+                            )
+                        ) {
+                            Text(title, maxLines = 1)
+                        }
                     }
                 }
+            } else {
+                Text(
+                    text = "Corte de Wi-Fi y Datos activo vía VPN local sin permisos de Admin.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PgOk
+                )
             }
         }
     }

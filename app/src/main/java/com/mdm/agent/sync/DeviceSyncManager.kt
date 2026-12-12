@@ -15,6 +15,9 @@ import com.mdm.agent.api.models.Policy
 import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.kiosk.KioskScreenSnapshot
 import com.mdm.agent.library.DeviceLibraryManager
+import com.mdm.agent.vpn.BlocklistRepository
+import com.mdm.agent.vpn.MdmVpnService
+import com.mdm.agent.vpn.Prefs
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -75,6 +78,7 @@ class DeviceSyncManager(private val context: Context) {
             if (!KioskScreenSnapshot.captureCurrent()) {
                 Log.w("MDM-EU", "screen capture skipped because managed screen capture is unavailable")
             }
+            refreshRemoteDnsIfDue(appContext)
             val telemetry = DeviceTelemetry.collect(appContext)
             val heartbeat = api.heartbeat(
                 current?.revision ?: 0,
@@ -132,9 +136,26 @@ class DeviceSyncManager(private val context: Context) {
         }
     }
 
+    private fun refreshRemoteDnsIfDue(appContext: Context) {
+        val prefs = Prefs(appContext)
+        if (!prefs.remoteDnsEnabled) return
+        val elapsed = System.currentTimeMillis() - prefs.remoteDnsLastSyncAt
+        if (prefs.remoteDnsLastSyncAt > 0L && elapsed < REMOTE_DNS_SYNC_INTERVAL_MS) return
+        runCatching {
+            val res = BlocklistRepository(appContext).syncRemoteJson(prefs.remoteDnsUrl)
+            if (res.ok) {
+                MdmVpnService.rebuildIfActive(appContext)
+                Log.i("MDM-EU", "remote dns.json synced (${res.blockedCount} blocked, ${res.allowedCount} allowed)")
+            } else {
+                Log.w("MDM-EU", "remote dns.json sync skipped: ${res.error}")
+            }
+        }
+    }
+
     companion object {
         private const val DEFAULT_SYNC_INTERVAL_MINUTES = 5L
         private const val MAX_SYNC_INTERVAL_MINUTES = 1440L
+        private const val REMOTE_DNS_SYNC_INTERVAL_MS = 30 * 60 * 1000L
         private val lock = Any()
         private val syncExecutionLock = Any()
         private var started = false

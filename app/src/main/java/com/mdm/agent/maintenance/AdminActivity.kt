@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import com.mdm.agent.BuildConfig
 import com.mdm.agent.admin.LocalPolicyController
 import com.mdm.agent.admin.PermissionHelper
+import com.mdm.agent.admin.PermissionStep
 import com.mdm.agent.admin.PolicyManager
 import com.mdm.agent.enrollment.EnrollmentManager
 import com.mdm.agent.kiosk.KioskActivity
@@ -122,12 +123,16 @@ class AdminActivity : ComponentActivity() {
     private var refreshTick by mutableIntStateOf(0)
     private var isSyncing by mutableStateOf(false)
     private var selectedAdminTab by mutableIntStateOf(0)
+    private var permissionBatchQueue by mutableStateOf<List<PermissionStep>>(emptyList())
+    private var isBatchPermissionFlow by mutableStateOf(false)
 
     private val foregroundPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         refreshTick++
-        if (PermissionHelper.needsBackgroundLocation(this)) {
+        if (isBatchPermissionFlow) {
+            onPermissionStepFinished()
+        } else if (PermissionHelper.needsBackgroundLocation(this)) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
             }
@@ -138,12 +143,14 @@ class AdminActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) {
         refreshTick++
+        if (isBatchPermissionFlow) onPermissionStepFinished()
     }
 
     private val vpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
         refreshTick++
+        if (isBatchPermissionFlow) onPermissionStepFinished()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -171,9 +178,13 @@ class AdminActivity : ComponentActivity() {
             activeSettingsRequest = REQUEST_NONE
             policyManager.restoreKioskPolicy(storage.policy())
             policyManager.enterLockTask(this)
-            when (completedRequest) {
-                REQUEST_ACCESSIBILITY -> if (!ManagedScreenCaptureService.isEnabled(this)) showRestrictedSettingsGuide()
-                REQUEST_APP_DETAILS -> if (!ManagedScreenCaptureService.isEnabled(this)) showAccessibilityRetry()
+            if (isBatchPermissionFlow) {
+                onPermissionStepFinished()
+            } else {
+                when (completedRequest) {
+                    REQUEST_ACCESSIBILITY -> if (!ManagedScreenCaptureService.isEnabled(this)) showRestrictedSettingsGuide()
+                    REQUEST_APP_DETAILS -> if (!ManagedScreenCaptureService.isEnabled(this)) showAccessibilityRetry()
+                }
             }
         }
     }
@@ -459,14 +470,31 @@ class AdminActivity : ComponentActivity() {
             }
 
             item {
-                Text(
-                    text = "Permisos del sistema",
-                    style = MaterialTheme.typography.titleMedium,
+                val pendingCount = PermissionHelper.pendingStepsForBatch(this@AdminActivity, isDeviceOwner).size
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 640.dp)
-                        .padding(top = 4.dp)
-                )
+                        .padding(top = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Permisos del sistema",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    if (pendingCount > 0) {
+                        Button(
+                            onClick = { startAllPermissionsFlow() },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("admin_authorize_all_permissions_button")
+                        ) {
+                            Text("Autorizar todos los permisos ($pendingCount pendientes)")
+                        }
+                    }
+                }
             }
 
             item {
@@ -791,6 +819,78 @@ class AdminActivity : ComponentActivity() {
             .setNegativeButton("Más tarde", null)
             .setPositiveButton("Volver a Accesibilidad") { _, _ -> openAccessibilitySettings() }
             .show()
+    }
+
+    private fun startAllPermissionsFlow() {
+        val isOwner = policyManager.isDeviceOwner()
+        if (isOwner) {
+            policyManager.prepareAgentPermissions()
+        }
+        val queue = PermissionHelper.pendingStepsForBatch(this, isOwner)
+        if (queue.isEmpty()) {
+            Toast.makeText(this, "Todos los permisos autorizados.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        isBatchPermissionFlow = true
+        permissionBatchQueue = queue
+        launchNextBatchStep()
+    }
+
+    private fun onPermissionStepFinished() {
+        if (permissionBatchQueue.isNotEmpty()) {
+            launchNextBatchStep()
+            return
+        }
+        isBatchPermissionFlow = false
+        val remaining = PermissionHelper.pendingStepsForBatch(this, policyManager.isDeviceOwner())
+        val msg = if (remaining.isEmpty()) {
+            "Todos los permisos autorizados."
+        } else {
+            "Quedan ${remaining.size} permisos pendientes por activar."
+        }
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun launchNextBatchStep() {
+        while (permissionBatchQueue.isNotEmpty()) {
+            val next = permissionBatchQueue.first()
+            permissionBatchQueue = permissionBatchQueue.drop(1)
+            when (next) {
+                PermissionStep.FOREGROUND_RUNTIME -> {
+                    val missing = PermissionHelper.missingForegroundRuntimePermissions(this)
+                    if (missing.isNotEmpty()) {
+                        foregroundPermissionsLauncher.launch(missing.toTypedArray())
+                        return
+                    }
+                }
+                PermissionStep.BACKGROUND_LOCATION -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && PermissionHelper.needsBackgroundLocation(this)) {
+                        backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                        return
+                    }
+                }
+                PermissionStep.VPN -> {
+                    val vpnIntent = VpnService.prepare(this)
+                    if (vpnIntent != null) {
+                        vpnPermissionLauncher.launch(vpnIntent)
+                        return
+                    }
+                }
+                PermissionStep.INSTALL_PACKAGES -> {
+                    if (!PermissionHelper.isInstallPackagesGranted(this)) {
+                        openInstallSourceSettings()
+                        return
+                    }
+                }
+                PermissionStep.ACCESSIBILITY -> {
+                    if (!PermissionHelper.isAccessibilityCaptureGranted(this)) {
+                        openAccessibilitySettings()
+                        return
+                    }
+                }
+            }
+        }
+        onPermissionStepFinished()
     }
 
     private fun showUnavailable(message: String) {

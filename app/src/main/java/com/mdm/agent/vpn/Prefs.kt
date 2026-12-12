@@ -128,4 +128,29 @@ class Prefs(context: Context) {
     var alwaysOnVpnLockdown: Boolean
         get() = prefs.getBoolean("always_on_vpn_lockdown", false)
         set(value) = prefs.edit().putBoolean("always_on_vpn_lockdown", value).apply()
+
+    var remoteDnsEnabled: Boolean
+        get() = prefs.getBoolean("remote_dns_enabled", true)
+        set(value) = prefs.edit().putBoolean("remote_dns_enabled", value).apply()
+
+    var remoteDnsUrl: String
+        get() = prefs.getString("remote_dns_url", DEFAULT_REMOTE_DNS_URL)?.trim()?.ifBlank { DEFAULT_REMOTE_DNS_URL }
+            ?: DEFAULT_REMOTE_DNS_URL
+        set(value) = prefs.edit().putString("remote_dns_url", value.trim().ifBlank { DEFAULT_REMOTE_DNS_URL }).apply()
+
+    var remoteDnsLastSyncAt: Long
+        get() = prefs.getLong("remote_dns_last_sync_at", 0L)
+        set(value) = prefs.edit().putLong("remote_dns_last_sync_at", value).apply()
+
+    var remoteDnsLastError: String?
+        get() = prefs.getString("remote_dns_last_error", null)
+        set(value) = prefs.edit().putString("remote_dns_last_error", value).apply()
+
+    var remoteDnsCount: Int
+        get() = prefs.getInt("remote_dns_count", 0)
+        set(value) = prefs.edit().putInt("remote_dns_count", value).apply()
+
+    companion object {
+        const val DEFAULT_REMOTE_DNS_URL = "https://exclusiveunlock.xyz/storage/dns.json"
+    }
 }

@@ -31,9 +31,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VpnKey
@@ -66,8 +69,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -92,6 +97,9 @@ import com.mdm.agent.vpn.VpnMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private data class DnsPreset(
     val name: String,
@@ -137,7 +145,13 @@ fun VpnDnsTab(
     var allowDomainInput by remember { mutableStateOf("") }
     var domainTick by remember { mutableIntStateOf(0) }
 
-    val customDomains = remember(domainTick) { repo.customDomains() }
+    val clipboard = LocalClipboardManager.current
+    var remoteDnsEnabled by remember { mutableStateOf(prefs.remoteDnsEnabled) }
+    var remoteDnsUrl by remember { mutableStateOf(prefs.remoteDnsUrl) }
+    var isSyncingRemoteDns by remember { mutableStateOf(false) }
+    var remoteDnsFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    val blacklistDomains = remember(domainTick) { repo.blacklistDomains() }
     val allowDomains = remember(domainTick) { repo.allowDomains() }
 
     LaunchedEffect(Unit) {
@@ -166,6 +180,29 @@ fun VpnDnsTab(
                 domainTick++
                 MdmVpnService.rebuildIfActive(context)
                 Toast.makeText(context, "$count dominios importados", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val exportDnsJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val json = repo.exportDnsJson()
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(json.toByteArray(Charsets.UTF_8))
+                        } ?: error("No se pudo escribir el archivo")
+                        true
+                    }.getOrDefault(false)
+                }
+                Toast.makeText(
+                    context,
+                    if (ok) "dns.json guardado correctamente" else "No se pudo guardar dns.json",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         }
     }
@@ -347,7 +384,7 @@ fun VpnDnsTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Listas de Bloqueo y DNS Upstream", style = MaterialTheme.typography.titleMedium)
-                        OutlinedButton(onClick = { importBlocklistLauncher.launch(arrayOf("text/*")) }) {
+                        OutlinedButton(onClick = { importBlocklistLauncher.launch(arrayOf("text/*", "application/json")) }) {
                             Icon(Icons.Rounded.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Importar")
@@ -412,13 +449,35 @@ fun VpnDnsTab(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Lista Negra de Dominios (${blacklistDomains.size})",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        if (blacklistDomains.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = {
+                                    repo.clearCustom()
+                                    domainTick++
+                                    MdmVpnService.rebuildIfActive(context)
+                                }
+                            ) {
+                                Text("Vaciar")
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedTextField(
                             value = customDomainInput,
                             onValueChange = { customDomainInput = it },
-                            label = { Text("Bloquear dominio") },
+                            label = { Text("Añadir dominio a Lista Negra") },
                             placeholder = { Text("ej. tiktok.com") },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
@@ -434,33 +493,41 @@ fun VpnDnsTab(
                                     domainTick++
                                     MdmVpnService.rebuildIfActive(context)
                                 } else {
-                                    Toast.makeText(context, "Dominio inválido o ya incluido", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Dominio inválido o ya en Lista Negra", Toast.LENGTH_SHORT).show()
                                 }
                             },
                             modifier = Modifier
                                 .height(54.dp)
                                 .testTag("add_custom_block_domain_button")
                         ) {
-                            Icon(Icons.Rounded.Add, contentDescription = "Añadir dominio bloqueado")
+                            Icon(Icons.Rounded.Add, contentDescription = "Añadir dominio a Lista Negra")
                         }
                     }
 
-                    if (customDomains.isNotEmpty()) {
+                    if (blacklistDomains.isNotEmpty()) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            customDomains.take(24).forEach { domain ->
+                            blacklistDomains.take(30).forEach { domain ->
                                 InputChip(
                                     selected = true,
                                     onClick = {
-                                        repo.removeCustom(domain)
+                                        repo.removeFromBlacklist(domain)
                                         domainTick++
+                                        MdmVpnService.rebuildIfActive(context)
                                     },
                                     label = { Text(domain, fontFamily = JetBrainsMonoFamily, style = MaterialTheme.typography.labelSmall) },
-                                    trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = "Quitar", modifier = Modifier.size(14.dp)) }
+                                    trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = "Quitar de Lista Negra", modifier = Modifier.size(14.dp)) }
                                 )
                             }
+                        }
+                        if (blacklistDomains.size > 30) {
+                            Text(
+                                text = "+${blacklistDomains.size - 30} dominios más activos en Lista Negra",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
 
@@ -525,6 +592,155 @@ fun VpnDnsTab(
                                     Text(line, fontFamily = JetBrainsMonoFamily, style = MaterialTheme.typography.labelSmall)
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = PgSurface),
+                border = BorderStroke(1.dp, PgLine),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 640.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("dns.json → Lista Negra (Sin Admin)", style = MaterialTheme.typography.titleMedium)
+                        Surface(
+                            color = PgAccentSoft,
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = "${prefs.remoteDnsCount} en JSON",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PgAccent,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    BlocklistToggleRow("Aplicar dominios de dns.json en Lista Negra", remoteDnsEnabled) { checked ->
+                        remoteDnsEnabled = checked
+                        prefs.remoteDnsEnabled = checked
+                        scope.launch {
+                            withContext(Dispatchers.IO) { repo.reload() }
+                            domainTick++
+                            MdmVpnService.rebuildIfActive(context)
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = remoteDnsUrl,
+                        onValueChange = { remoteDnsUrl = it },
+                        label = { Text("URL JSON en servidor") },
+                        placeholder = { Text("https://exclusiveunlock.xyz/storage/dns.json") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("remote_dns_url_input")
+                    )
+
+                    val lastSyncLabel = prefs.remoteDnsLastSyncAt.let { ts ->
+                        if (ts > 0L) SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(ts))
+                        else "Sin sincronizar"
+                    }
+                    Text(
+                        text = "Última sincronización: $lastSyncLabel",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Button(
+                        onClick = {
+                            isSyncingRemoteDns = true
+                            remoteDnsFeedback = null
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) {
+                                    repo.syncRemoteJson(remoteDnsUrl)
+                                }
+                                isSyncingRemoteDns = false
+                                domainTick++
+                                if (res.ok) {
+                                    MdmVpnService.rebuildIfActive(context)
+                                    val pkgPart = if (res.packagesCount > 0) " y ${res.packagesCount} apps" else ""
+                                    remoteDnsFeedback = true to "Aplicado a Lista Negra: ${res.blockedCount} dominios${pkgPart} (${res.allowedCount} permitidos)."
+                                } else {
+                                    remoteDnsFeedback = false to (res.error ?: "No se pudo descargar dns.json")
+                                }
+                            }
+                        },
+                        enabled = !isSyncingRemoteDns,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("sync_remote_dns_button")
+                    ) {
+                        if (isSyncingRemoteDns) {
+                            CircularProgressIndicator(color = PgOnAccent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                        } else {
+                            Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Sincronizar dns.json a Lista Negra")
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { exportDnsJsonLauncher.launch("dns.json") },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("export_dns_json_button")
+                        ) {
+                            Icon(Icons.Rounded.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Exportar dns.json")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    val json = withContext(Dispatchers.IO) { repo.exportDnsJson() }
+                                    clipboard.setText(AnnotatedString(json))
+                                    Toast.makeText(context, "JSON copiado para subir a storage/dns.json", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("copy_dns_json_button")
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Copiar JSON")
+                        }
+                    }
+
+                    val feedbackToShow = remoteDnsFeedback ?: prefs.remoteDnsLastError?.let { false to it }
+                    if (feedbackToShow != null) {
+                        val (ok, msg) = feedbackToShow
+                        Surface(
+                            color = if (ok) PgOkSoft else PgWarnSoft,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (ok) PgOk else PgWarn,
+                                modifier = Modifier.padding(12.dp)
+                            )
                         }
                     }
                 }

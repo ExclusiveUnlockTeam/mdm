@@ -77,4 +77,62 @@ class VpnAndRestrictionTest {
         assertTrue(UserManager.DISALLOW_CONFIG_VPN in keys)
         assertTrue(UserManager.DISALLOW_CONFIG_WIFI in keys)
     }
+
+    @Test
+    fun remoteDnsJson_parsesCategorizedAndArrayFormatsAndIgnoresMetadata() {
+        val raw = """
+            {
+              "version": 1,
+              "url": "https://exclusiveunlock.xyz/storage/dns.json",
+              "categories": {
+                "mdm": ["mdm.example.com", "https://enroll.vendor.net/checkin"],
+                "knox": ["*.knox.example.org"],
+                "it_admin": ["0.0.0.0 telemetry.itadmin.io"]
+              },
+              "trackers": ["metrics.tracker.com"],
+              "allow": ["safe.knox.example.org"]
+            }
+        """.trimIndent()
+
+        val rules = RemoteDnsJson.parse(raw)
+        assertTrue("mdm.example.com" in rules.blocked)
+        assertTrue("enroll.vendor.net" in rules.blocked)
+        assertTrue("knox.example.org" in rules.blocked)
+        assertTrue("telemetry.itadmin.io" in rules.blocked)
+        assertTrue("metrics.tracker.com" in rules.blocked)
+        assertFalse("exclusiveunlock.xyz" in rules.blocked)
+        assertEquals(setOf("safe.knox.example.org"), rules.allowed)
+    }
+
+    @Test
+    fun remoteDnsJson_buildJsonRoundTripsCleanly() {
+        val json = RemoteDnsJson.buildJson(
+            blocked = listOf("tracker.example.com", "telemetry.example.org"),
+            allowed = listOf("ok.example.com"),
+            categories = mapOf("trackers" to listOf("tracker.example.com"))
+        )
+        val reparsed = RemoteDnsJson.parse(json)
+        assertTrue("tracker.example.com" in reparsed.blocked)
+        assertTrue("telemetry.example.org" in reparsed.blocked)
+        assertTrue("ok.example.com" in reparsed.allowed)
+        assertFalse("exclusiveunlock.xyz" in reparsed.blocked)
+    }
+
+    @Test
+    fun remoteDnsJson_parsesOptionalPackageAndNetworkBlockLists() {
+        val raw = """
+            {
+              "blacklist": ["tracker.example.net"],
+              "packages": ["com.example.trackerapp"],
+              "wifi_blocked": ["com.example.nowifi"],
+              "mobile_blocked": ["com.example.nodata"]
+            }
+        """.trimIndent()
+
+        val rules = RemoteDnsJson.parse(raw)
+        assertEquals(setOf("tracker.example.net"), rules.blocked)
+        assertEquals(setOf("com.example.trackerapp"), rules.blockedPackages)
+        assertEquals(setOf("com.example.nowifi"), rules.wifiBlockedPackages)
+        assertEquals(setOf("com.example.nodata"), rules.mobileBlockedPackages)
+    }
 }
