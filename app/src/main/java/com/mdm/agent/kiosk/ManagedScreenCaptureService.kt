@@ -19,7 +19,7 @@ class ManagedScreenCaptureService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         current = WeakReference(this)
-        Log.i("MyMDM", "managed screen capture connected")
+        Log.i("MDM-EU", "managed screen capture connected")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
@@ -66,7 +66,7 @@ class ManagedScreenCaptureService : AccessibilityService() {
                                     softwareBitmap.recycle()
                                 }
                             } catch (error: Exception) {
-                                Log.w("MyMDM", "managed screen capture failed: ${error.message}")
+                                Log.w("MDM-EU", "managed screen capture failed: ${error.message}")
                             } finally {
                                 buffer.close()
                                 completed.countDown()
@@ -74,14 +74,14 @@ class ManagedScreenCaptureService : AccessibilityService() {
                         }
 
                         override fun onFailure(errorCode: Int) {
-                            Log.w("MyMDM", "managed screen capture rejected with code $errorCode")
+                            Log.w("MDM-EU", "managed screen capture rejected with code $errorCode")
                             completed.countDown()
                         }
                     },
                 )
                 completed.await(CAPTURE_TIMEOUT_SECONDS, TimeUnit.SECONDS) && captured
             } catch (error: Exception) {
-                Log.w("MyMDM", "managed screen capture unavailable: ${error.message}")
+                Log.w("MDM-EU", "managed screen capture unavailable: ${error.message}")
                 false
             }
         }

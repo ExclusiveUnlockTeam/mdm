@@ -12,6 +12,6 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "MyMDM"
+rootProject.name = "MDM-EU"
 include(":app")
 

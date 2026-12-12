@@ -5,7 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.media.AudioManager
 import android.provider.Settings
-import com.mdm.agent.admin.MyMDMDeviceAdminReceiver
+import com.mdm.agent.admin.AdminReceiver
 import com.mdm.agent.api.MyMDMApi
 import com.mdm.agent.update.AgentUpdateManager
 import com.mdm.agent.kiosk.KioskScreenSnapshot
@@ -30,8 +30,8 @@ class DeviceCommandExecutor(private val context: Context) {
                 }
                 "set_brightness" -> {
                     val dpm = context.getSystemService(DevicePolicyManager::class.java)
-                    val admin = ComponentName(context, MyMDMDeviceAdminReceiver::class.java)
-                    check(dpm.isDeviceOwnerApp(context.packageName)) { "MyMDM n'est pas Device Owner" }
+                    val admin = ComponentName(context, AdminReceiver::class.java)
+                    check(dpm.isDeviceOwnerApp(context.packageName)) { "MDM-EU no es Device Owner" }
                     val percent = command.getJSONObject("payload").getInt("value").coerceIn(0, 100)
                     val target = DeviceControlValues.brightness(percent)
                     dpm.setSystemSetting(admin, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL.toString())
@@ -40,7 +40,7 @@ class DeviceCommandExecutor(private val context: Context) {
                 }
                 "capture_screen" -> {
                     api.commandStatus(id, "dispatched")
-                    check(KioskScreenSnapshot.captureCurrent()) { "MyMDM doit être visible pour capturer le kiosque" }
+                    check(KioskScreenSnapshot.captureCurrent()) { "MDM-EU debe estar visible para capturar el kiosco" }
                     KioskScreenSnapshot.uploadPending(context, api)
                     api.commandStatus(id, "applied")
                 }

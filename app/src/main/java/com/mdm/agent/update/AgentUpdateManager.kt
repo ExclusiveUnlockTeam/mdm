@@ -9,7 +9,7 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
-import com.mdm.agent.admin.MyMDMDeviceAdminReceiver
+import com.mdm.agent.admin.AdminReceiver
 import com.mdm.agent.admin.PolicyManager
 import com.mdm.agent.api.MyMDMApi
 import com.mdm.agent.storage.SecureStorage
@@ -33,9 +33,9 @@ class AgentUpdateManager(private val context: Context) {
         }
 
         val dpm = context.getSystemService(DevicePolicyManager::class.java)
-        val admin = ComponentName(context, MyMDMDeviceAdminReceiver::class.java)
+        val admin = ComponentName(context, AdminReceiver::class.java)
         if (!dpm.isDeviceOwnerApp(admin.packageName)) {
-            Log.w("MyMDM", "agent update skipped: app is not device owner")
+            Log.w("MDM-EU", "agent update skipped: app is not device owner")
             return false
         }
 
@@ -82,7 +82,7 @@ class AgentUpdateManager(private val context: Context) {
 
     private fun commit(apk: File, sha256: String, interactive: Boolean) {
         val policyManager = PolicyManager(context)
-        check(policyManager.beginAgentUpdate()) { "MyMDM doit être Device Owner pour installer la mise à jour" }
+        check(policyManager.beginAgentUpdate()) { "MDM-EU debe ser Device Owner para instalar la actualización" }
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
@@ -104,7 +104,7 @@ class AgentUpdateManager(private val context: Context) {
         val sessionId = installer.createSession(params)
         try {
             installer.openSession(sessionId).use { session ->
-                session.openWrite("mymdm-agent.apk", 0, apk.length()).use { output ->
+                session.openWrite("mdm-eu-agent.apk", 0, apk.length()).use { output ->
                     FileInputStream(apk).use { it.copyTo(output) }
                     session.fsync(output)
                 }
@@ -131,7 +131,7 @@ class AgentUpdateManager(private val context: Context) {
             runCatching { installer.abandonSession(sessionId) }
             throw error
         }
-        Log.i("MyMDM", "agent update session committed id=$sessionId interactive=$interactive")
+        Log.i("MDM-EU", "agent update session committed id=$sessionId interactive=$interactive")
     }
 
     private fun isPending(sha256: String): Boolean {
@@ -144,7 +144,7 @@ class AgentUpdateManager(private val context: Context) {
 
     private fun updateFile(sha256: String): File {
         val directory = File(context.filesDir, "agent-updates").apply { check(mkdirs() || isDirectory) }
-        return File(directory, "mymdm-agent-${sha256.take(16)}.apk")
+        return File(directory, "mdm-eu-agent-${sha256.take(16)}.apk")
     }
 
     private fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")

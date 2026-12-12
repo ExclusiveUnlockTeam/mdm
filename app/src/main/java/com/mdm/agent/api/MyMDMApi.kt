@@ -52,7 +52,7 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
     }
 
     fun uploadScreenshot(bytes: ByteArray) {
-        val boundary = "MyMDM-${System.currentTimeMillis()}"
+        val boundary = "MDM-EU-${System.currentTimeMillis()}"
         val conn = URL(serverUrl.trimEnd('/') + "/api/v1/device/screenshot").openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
         conn.connectTimeout = 10000
@@ -70,7 +70,7 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         }
         val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
         val text = stream.bufferedReader().use { it.readText() }
-        if (conn.responseCode !in 200..299) error("MyMDM screenshot HTTP ${conn.responseCode}: $text")
+        if (conn.responseCode !in 200..299) error("MDM-EU screenshot HTTP ${conn.responseCode}: $text")
     }
 
     fun updateLocation(location: Map<String, Any?>) {
@@ -122,7 +122,7 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
         if (conn.responseCode !in 200..299) {
             val text = stream.bufferedReader().use { it.readText() }
-            error("MyMDM download HTTP ${conn.responseCode}: $text")
+            error("MDM-EU download HTTP ${conn.responseCode}: $text")
         }
         val buffer = ByteArrayOutputStream()
         stream.use { input -> input.copyTo(buffer) }
@@ -139,7 +139,7 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
         if (conn.responseCode !in 200..299) {
             val text = stream.bufferedReader().use { it.readText() }
-            error("MyMDM library HTTP ${conn.responseCode}: $text")
+            error("MDM-EU library HTTP ${conn.responseCode}: $text")
         }
         destination.parentFile?.mkdirs()
         val temporary = File(destination.parentFile, destination.name + ".part")
@@ -179,7 +179,7 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         }
         val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
         val text = stream.bufferedReader().use { it.readText() }
-        if (conn.responseCode !in 200..299) error("MyMDM HTTP ${conn.responseCode}: $text")
+        if (conn.responseCode !in 200..299) error("MDM-EU HTTP ${conn.responseCode}: $text")
         return JSONObject(text)
     }
 

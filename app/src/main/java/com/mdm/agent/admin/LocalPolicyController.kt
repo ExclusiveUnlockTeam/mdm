@@ -99,7 +99,7 @@ data class ManagedAppRule(
 class LocalPolicyController(private val context: Context) {
     private val appContext = context.applicationContext
     private val dpm = appContext.getSystemService(DevicePolicyManager::class.java)
-    private val admin = ComponentName(appContext, MyMDMDeviceAdminReceiver::class.java)
+    private val admin = ComponentName(appContext, AdminReceiver::class.java)
     val prefs = Prefs(appContext)
     val blocklistRepository = BlocklistRepository(appContext)
 

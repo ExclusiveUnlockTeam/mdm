@@ -21,7 +21,7 @@ import com.mdm.agent.sync.DeviceControlValues
 
 class PolicyManager(private val context: Context) {
     private val dpm = context.getSystemService(DevicePolicyManager::class.java)
-    private val admin = ComponentName(context, MyMDMDeviceAdminReceiver::class.java)
+    private val admin = ComponentName(context, AdminReceiver::class.java)
 
     fun isDeviceOwner(): Boolean = dpm.isDeviceOwnerApp(context.packageName)
 
@@ -58,19 +58,19 @@ class PolicyManager(private val context: Context) {
 
     fun apply(policy: Policy, launchKiosk: Boolean = true) = synchronized(sessionLock) {
         if (!isDeviceOwner()) {
-            Log.w("MyMDM", "policy not applied because app is not Device Owner")
+            Log.w("MDM-EU", "policy not applied because app is not Device Owner")
             return@synchronized
         }
         runCatching {
             dpm.setOrganizationName(admin, policy.organizationName.takeIf { it.isNotBlank() })
-        }.onFailure { Log.w("MyMDM", "organization name could not be applied: ${it.message}") }
+        }.onFailure { Log.w("MDM-EU", "organization name could not be applied: ${it.message}") }
         if (isPaused()) return@synchronized
         prepareAgentPermissions()
         applyDefaultControls(policy)
         val activeKiosk = policy.kioskEnabled && policy.hasTarget
         val appMode = policy.isAppMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
         reopenClosedApps(if (activeKiosk && appMode) policy.allowedApps else emptyList())
-        Log.i("MyMDM", "applying policy revision=${policy.revision} kiosk=${policy.kioskEnabled} activeKiosk=$activeKiosk urlSet=${policy.url.isNotBlank()}")
+        Log.i("MDM-EU", "applying policy revision=${policy.revision} kiosk=${policy.kioskEnabled} activeKiosk=$activeKiosk urlSet=${policy.url.isNotBlank()}")
         val packages = listOf(context.packageName) + if (appMode) policy.allowedApps else emptyList()
         dpm.setLockTaskPackages(admin, if (activeKiosk) packages.distinct().toTypedArray() else emptyArray())
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -119,7 +119,7 @@ class PolicyManager(private val context: Context) {
                     permission,
                     DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED,
                 )
-            }.onFailure { Log.w("MyMDM", "permission grant failed for $permission: ${it.message}") }
+            }.onFailure { Log.w("MDM-EU", "permission grant failed for $permission: ${it.message}") }
         }
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -128,7 +128,7 @@ class PolicyManager(private val context: Context) {
                 @Suppress("DEPRECATION")
                 dpm.setSecureSetting(admin, Settings.Secure.LOCATION_MODE, Settings.Secure.LOCATION_MODE_HIGH_ACCURACY.toString())
             }
-        }.onFailure { Log.w("MyMDM", "location enable failed: ${it.message}") }
+        }.onFailure { Log.w("MDM-EU", "location enable failed: ${it.message}") }
     }
 
     fun permitManagedAccessibilityService(): Boolean = synchronized(sessionLock) {
@@ -138,17 +138,17 @@ class PolicyManager(private val context: Context) {
             if (context.packageName in permitted) return@runCatching true
             dpm.setPermittedAccessibilityServices(admin, (permitted + context.packageName).distinct())
         }.onFailure {
-            Log.w("MyMDM", "accessibility service allowlist failed: ${it.message}")
+            Log.w("MDM-EU", "accessibility service allowlist failed: ${it.message}")
         }.getOrDefault(false)
     }
 
     fun enterLockTask(activity: Activity) {
         if (isDeviceOwner() && !isPaused() && dpm.isLockTaskPermitted(context.packageName)) {
             if (context.getSystemService(ActivityManager::class.java).lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED) return
-            Log.i("MyMDM", "entering lock task")
+            Log.i("MDM-EU", "entering lock task")
             activity.startLockTask()
         } else {
-            Log.w("MyMDM", "cannot enter lock task because app is not Device Owner")
+            Log.w("MDM-EU", "cannot enter lock task because app is not Device Owner")
         }
     }
 
@@ -210,7 +210,7 @@ class PolicyManager(private val context: Context) {
     }
 
     fun reboot() {
-        check(isDeviceOwner()) { "MyMDM doit être Device Owner" }
+        check(isDeviceOwner()) { "MDM-EU debe ser Device Owner" }
         dpm.reboot(admin)
     }
 

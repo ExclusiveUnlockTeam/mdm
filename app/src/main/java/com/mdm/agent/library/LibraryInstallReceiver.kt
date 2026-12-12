@@ -35,13 +35,13 @@ class LibraryInstallReceiver : BroadcastReceiver() {
                 manager.markApplied(packageName, sha256)
                 if (SecureStorage(context).policy()?.launcherAutoGrantPermissions != false) {
                     runCatching { manager.grantRuntimePermissions(packageName) }
-                        .onFailure { Log.w("MyMDM", "post-install permission grant failed: ${it.message}") }
+                        .onFailure { Log.w("MDM-EU", "post-install permission grant failed: ${it.message}") }
                 }
             }
             intent.getStringExtra("file_path")?.let { java.io.File(it).delete() }
-            Log.i("MyMDM", "library APK installed sha256=$sha256")
+            Log.i("MDM-EU", "library APK installed sha256=$sha256")
         } else {
-            Log.e("MyMDM", "library APK install failed: ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
+            Log.e("MDM-EU", "library APK install failed: ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
         }
         PolicyManager(context).restoreKioskPolicy(SecureStorage(context).policy())
         context.startActivity(Intent(context, KioskActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))

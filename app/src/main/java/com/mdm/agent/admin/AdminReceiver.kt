@@ -1,11 +1,12 @@
 package com.mdm.agent.admin
 
 import android.app.admin.DeviceAdminReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 
-class MyMDMDeviceAdminReceiver : DeviceAdminReceiver() {
+class AdminReceiver : DeviceAdminReceiver() {
     override fun onProfileProvisioningComplete(context: Context, intent: Intent) {
         super.onProfileProvisioningComplete(context, intent)
         ProvisioningExtrasStore.fromIntent(intent)?.let { ProvisioningExtrasStore.save(context, it) }
@@ -20,5 +21,10 @@ class MyMDMDeviceAdminReceiver : DeviceAdminReceiver() {
 
     override fun onEnabled(context: Context, intent: Intent) {
         super.onEnabled(context, intent)
+    }
+
+    companion object {
+        fun getComponentName(context: Context): ComponentName =
+            ComponentName(context, AdminReceiver::class.java)
     }
 }

@@ -296,7 +296,7 @@ object DeviceLocationTracker : LocationListener {
                 .getCurrentLocation(fusedRequest, fusedCancellation.token)
                 .addOnSuccessListener(context.mainExecutor) { location -> location?.let(::save) }
                 .addOnFailureListener(context.mainExecutor) { error ->
-                    Log.w("MyMDM", "fused location refresh failed: ${error.message}")
+                    Log.w("MDM-EU", "fused location refresh failed: ${error.message}")
                 }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val cancellations = providers.map { CancellationSignal() }
@@ -320,7 +320,7 @@ object DeviceLocationTracker : LocationListener {
             }
         }.onFailure {
             prefs.edit().putString("last_error", it.message ?: it.javaClass.simpleName).apply()
-            Log.w("MyMDM", "location refresh failed: ${it.message}")
+            Log.w("MDM-EU", "location refresh failed: ${it.message}")
         }
     }
 
@@ -357,7 +357,7 @@ object DeviceLocationTracker : LocationListener {
                     "Activez Localisation > Précision de la localisation Google dans les réglages de l’appareil."
                 })
             }
-            Log.w("MyMDM", "location settings check failed: ${cause.message}")
+            Log.w("MDM-EU", "location settings check failed: ${cause.message}")
         }
     }
 

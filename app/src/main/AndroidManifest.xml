@@ -20,16 +20,16 @@
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="MyMDM"
+        android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="true">
 
         <receiver
-            android:name=".admin.MyMDMDeviceAdminReceiver"
+            android:name="com.mdm.agent.admin.AdminReceiver"
             android:description="@string/device_admin_description"
             android:exported="true"
-            android:label="MyMDM"
+            android:label="@string/app_name"
             android:permission="android.permission.BIND_DEVICE_ADMIN">
             <meta-data android:name="android.app.device_admin" android:resource="@xml/device_admin" />
             <intent-filter>
@@ -60,13 +60,17 @@
             android:name=".sync.DeviceSyncService"
             android:exported="false"
             android:stopWithTask="false"
-            android:foregroundServiceType="location|systemExempted" />
+            android:foregroundServiceType="location|systemExempted|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Device policy sync and telemetry" />
+        </service>
 
         <service
             android:name=".kiosk.ManagedScreenCaptureService"
             android:description="@string/screen_capture_accessibility_description"
             android:exported="true"
-            android:label="MyMDM — capture gérée"
+            android:label="MDM-EU — captura gestionada"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
@@ -93,7 +97,7 @@
         <activity
             android:name=".admin.GetProvisioningModeActivity"
             android:exported="true"
-            android:label="MyMDM"
+            android:label="@string/app_name"
             android:permission="android.permission.BIND_DEVICE_ADMIN">
             <intent-filter>
                 <action android:name="android.app.action.GET_PROVISIONING_MODE" />
@@ -103,7 +107,7 @@
         <activity
             android:name=".admin.AdminPolicyComplianceActivity"
             android:exported="true"
-            android:label="MyMDM"
+            android:label="@string/app_name"
             android:permission="android.permission.BIND_DEVICE_ADMIN">
             <intent-filter>
                 <action android:name="android.app.action.ADMIN_POLICY_COMPLIANCE" />

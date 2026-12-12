@@ -12,7 +12,7 @@ object ProvisioningRunner {
         val appContext = context.applicationContext
         val storage = SecureStorage(appContext)
         val policyManager = PolicyManager(appContext)
-        if (!policyManager.isDeviceOwner()) error("MyMDM is not Device Owner")
+        if (!policyManager.isDeviceOwner()) error("MDM-EU is not Device Owner")
         policyManager.prepareAgentPermissions()
         val policy = if (storage.hasEnrollment()) {
             storage.policy() ?: error("Device enrolled but local policy is missing")

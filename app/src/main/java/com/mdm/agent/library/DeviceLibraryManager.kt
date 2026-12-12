@@ -10,8 +10,8 @@ import android.content.pm.PackageManager
 import android.content.pm.PermissionInfo
 import android.os.Build
 import android.util.Log
+import com.mdm.agent.admin.AdminReceiver
 import com.mdm.agent.admin.PolicyManager
-import com.mdm.agent.admin.MyMDMDeviceAdminReceiver
 import com.mdm.agent.api.MyMDMApi
 import com.mdm.agent.api.models.LibraryItem
 import com.mdm.agent.api.models.Policy
@@ -36,7 +36,7 @@ class DeviceLibraryManager(private val context: Context) {
         policy.launcherBackground?.let { background ->
             runCatching {
                 if (ensureDownloaded(api, background)) changed = true
-            }.onFailure { Log.e("MyMDM", "launcher background ${background.id} failed: ${it.message}") }
+            }.onFailure { Log.e("MDM-EU", "launcher background ${background.id} failed: ${it.message}") }
         }
         policy.libraryItems.forEach { item ->
             runCatching {
@@ -60,7 +60,7 @@ class DeviceLibraryManager(private val context: Context) {
                         }
                     }
                 }
-            }.onFailure { Log.e("MyMDM", "library item ${item.id} failed: ${it.message}") }
+            }.onFailure { Log.e("MDM-EU", "library item ${item.id} failed: ${it.message}") }
         }
         if (changed) KioskActivity.refreshCurrent()
     }
@@ -98,7 +98,7 @@ class DeviceLibraryManager(private val context: Context) {
 
     private fun install(apk: File, item: LibraryItem) {
         val dpm = context.getSystemService(DevicePolicyManager::class.java)
-        check(dpm.isDeviceOwnerApp(context.packageName)) { "MyMDM doit être Device Owner" }
+        check(dpm.isDeviceOwnerApp(context.packageName)) { "MDM-EU debe ser Device Owner" }
         check(PolicyManager(context).beginAgentUpdate()) { "Installation interdite par la politique Android" }
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -190,7 +190,7 @@ class DeviceLibraryManager(private val context: Context) {
             @Suppress("DEPRECATION")
             context.packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
         }
-        val admin = ComponentName(context, MyMDMDeviceAdminReceiver::class.java)
+        val admin = ComponentName(context, AdminReceiver::class.java)
         return packageInfo.requestedPermissions.orEmpty().count { permission ->
             val info = runCatching { context.packageManager.getPermissionInfo(permission, 0) }.getOrNull()
             val dangerous = info != null &&
@@ -203,7 +203,7 @@ class DeviceLibraryManager(private val context: Context) {
                     grantState,
                 )
             }.onFailure {
-                Log.w("MyMDM", "permission policy failed for $packageName/$permission: ${it.message}")
+                Log.w("MDM-EU", "permission policy failed for $packageName/$permission: ${it.message}")
             }.getOrDefault(false)
         }
     }

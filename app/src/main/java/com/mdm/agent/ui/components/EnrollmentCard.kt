@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudDone
@@ -47,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,9 +88,17 @@ fun EnrollmentCard(
 
     val initialExtras = remember { ProvisioningExtrasStore.load(context) }
     var parsedQrServerUrl by remember { mutableStateOf<String?>(null) }
-    var tokenInput by remember { mutableStateOf(initialExtras?.enrollmentToken.orEmpty()) }
+    var tokenInput by remember {
+        mutableStateOf(
+            initialExtras?.enrollmentToken
+                ?.filter { it.isDigit() }
+                ?.take(EnrollmentManager.TOKEN_LENGTH)
+                .orEmpty()
+        )
+    }
     var showToken by remember { mutableStateOf(false) }
     var isEnrolling by remember { mutableStateOf(false) }
+    var tokenError by remember { mutableStateOf<String?>(null) }
     var resultBanner by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var showPolicyDialog by remember { mutableStateOf(false) }
     var showUnlinkDialog by remember { mutableStateOf(false) }
@@ -253,7 +263,7 @@ fun EnrollmentCard(
 
             if (showReenrollForm) {
                 Text(
-                    text = "Ingresa tu token de enrolamiento o pega el JSON del código QR.",
+                    text = "Ingresa tu token numérico de 6 dígitos o pega el JSON del código QR.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -261,21 +271,35 @@ fun EnrollmentCard(
                 OutlinedTextField(
                     value = tokenInput,
                     onValueChange = { raw ->
+                        tokenError = null
+                        resultBanner = null
                         val (parsedServer, parsedToken) = EnrollmentManager.parseProvisioningPayload(raw)
                         if (parsedToken != null) {
                             parsedQrServerUrl = parsedServer
-                            tokenInput = parsedToken
+                            val digits = parsedToken.filter { it.isDigit() }.take(EnrollmentManager.TOKEN_LENGTH)
+                            tokenInput = digits
+                            if (!EnrollmentManager.isValidEnrollmentToken(parsedToken)) {
+                                tokenError = "El token del QR debe tener 6 dígitos"
+                            }
+                        } else if (raw.trimStart().startsWith("{")) {
+                            tokenInput = raw
                         } else {
                             parsedQrServerUrl = null
-                            tokenInput = raw
+                            tokenInput = raw.filter { it.isDigit() }.take(EnrollmentManager.TOKEN_LENGTH)
                         }
                     },
-                    label = { Text("Token de enrolamiento") },
-                    placeholder = { Text("Token de un solo uso o permanente") },
+                    label = { Text("Token de 6 dígitos") },
+                    placeholder = { Text("Ej. 123456") },
                     leadingIcon = {
                         Icon(Icons.Rounded.Key, contentDescription = null)
                     },
                     singleLine = true,
+                    isError = tokenError != null,
+                    supportingText = {
+                        val msg = tokenError ?: "${tokenInput.length}/${EnrollmentManager.TOKEN_LENGTH} dígitos"
+                        Text(msg)
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { showToken = !showToken }) {
@@ -296,6 +320,7 @@ fun EnrollmentCard(
                         OutlinedButton(
                             onClick = {
                                 showReenrollForm = false
+                                tokenError = null
                                 resultBanner = null
                             },
                             modifier = Modifier
@@ -307,6 +332,15 @@ fun EnrollmentCard(
                     }
                     Button(
                         onClick = {
+                            val (_, parsedToken) = EnrollmentManager.parseProvisioningPayload(tokenInput)
+                            val candidate = (parsedToken ?: tokenInput).trim()
+                            if (!EnrollmentManager.isValidEnrollmentToken(candidate)) {
+                                val msg = "El token debe ser exactamente de 6 dígitos numéricos."
+                                tokenError = msg
+                                resultBanner = false to msg
+                                return@Button
+                            }
+                            tokenError = null
                             isEnrolling = true
                             resultBanner = null
                             scope.launch {
@@ -322,6 +356,7 @@ fun EnrollmentCard(
                                         resultBanner = true to res.message
                                         parsedQrServerUrl = null
                                         tokenInput = ""
+                                        tokenError = null
                                         showReenrollForm = false
                                         onEnrollmentChanged()
                                     }

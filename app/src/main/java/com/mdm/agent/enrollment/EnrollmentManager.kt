@@ -34,7 +34,9 @@ class EnrollmentManager(private val context: Context) {
         val normalizedUrl = normalizeServerUrl(serverUrl)
             ?: throw IllegalArgumentException("URL de servidor inválida")
         val cleanToken = token.trim()
-        require(cleanToken.isNotEmpty()) { "El token de enrolamiento no puede estar vacío" }
+        require(isValidEnrollmentToken(cleanToken)) {
+            "El token de enrolamiento debe tener exactamente $TOKEN_LENGTH dígitos numéricos"
+        }
         val (deviceId, credentialAndPolicy) = MyMDMApi(normalizedUrl).enroll(cleanToken)
         val (credential, policy) = credentialAndPolicy
         storage.saveEnrollment(normalizedUrl, deviceId, credential, policy)
@@ -49,12 +51,12 @@ class EnrollmentManager(private val context: Context) {
         val effectiveServer = parsed.first?.takeIf { it.isNotBlank() }
             ?: rawServerUrl.takeIf { it.isNotBlank() }
             ?: DEFAULT_SERVER_URL
-        val effectiveToken = parsed.second?.takeIf { it.isNotBlank() } ?: rawTokenOrPayload.trim()
+        val effectiveToken = (parsed.second?.takeIf { it.isNotBlank() } ?: rawTokenOrPayload).trim()
 
         val normalizedUrl = normalizeServerUrl(effectiveServer)
             ?: return EnrollmentResult.Failure("URL de servidor inválida.")
-        if (effectiveToken.isBlank()) {
-            return EnrollmentResult.Failure("Ingresa un token de enrolamiento válido.")
+        if (!isValidEnrollmentToken(effectiveToken)) {
+            return EnrollmentResult.Failure("El token de enrolamiento debe tener exactamente $TOKEN_LENGTH dígitos numéricos.")
         }
 
         return runCatching {
@@ -108,6 +110,11 @@ class EnrollmentManager(private val context: Context) {
 
     companion object {
         const val DEFAULT_SERVER_URL = "https://exclusiveunlock.xyz"
+        const val TOKEN_LENGTH = 6
+        private val SIX_DIGIT_TOKEN_REGEX = Regex("^\\d{$TOKEN_LENGTH}$")
+
+        fun isValidEnrollmentToken(raw: String): Boolean =
+            SIX_DIGIT_TOKEN_REGEX.matches(raw.trim())
 
         fun normalizeServerUrl(raw: String): String? {
             val trimmed = raw.trim().trimEnd('/')

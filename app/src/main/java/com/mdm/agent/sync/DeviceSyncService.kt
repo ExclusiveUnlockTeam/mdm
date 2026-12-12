@@ -39,11 +39,18 @@ class DeviceSyncService : Service() {
             .setSilent(true)
             .build()
         var serviceType = 0
-        if (locationActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (locationActive &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            com.mdm.agent.admin.PermissionHelper.hasAnyLocationPermission(this)
+        ) {
             serviceType = serviceType or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            serviceType = serviceType or ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED
+            serviceType = serviceType or if (com.mdm.agent.admin.PolicyManager(this).isDeviceOwner()) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            }
         }
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType)
     }
@@ -53,7 +60,9 @@ class DeviceSyncService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        runCatching { DeviceLocationTracker.startContinuousTracking(applicationContext) }
+        if (com.mdm.agent.admin.PermissionHelper.hasAnyLocationPermission(this)) {
+            runCatching { DeviceLocationTracker.startContinuousTracking(applicationContext) }
+        }
         val syncManager = DeviceSyncManager(applicationContext)
         if (intent?.action == DeviceSyncManager.ACTION_SCHEDULED_SYNC) syncManager.runScheduled() else syncManager.start()
         return START_STICKY
@@ -82,6 +91,9 @@ class DeviceSyncService : Service() {
         @Synchronized
         fun beginLocationSession(): Boolean {
             val service = instance ?: return false
+            if (!com.mdm.agent.admin.PermissionHelper.hasAnyLocationPermission(service)) {
+                return false
+            }
             return runCatching {
                 locationSessionCount++
                 service.updateForeground(locationActive = true)
@@ -104,7 +116,9 @@ class DeviceSyncService : Service() {
             if (!SecureStorage(context).hasEnrollment()) {
                 return
             }
-            ContextCompat.startForegroundService(context, Intent(context, DeviceSyncService::class.java))
+            runCatching {
+                ContextCompat.startForegroundService(context, Intent(context, DeviceSyncService::class.java))
+            }
         }
     }
 }

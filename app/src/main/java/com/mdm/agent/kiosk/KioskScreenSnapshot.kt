@@ -58,7 +58,7 @@ object KioskScreenSnapshot {
             } finally {
                 bitmap.recycle()
             }
-        }.onFailure { Log.w("MyMDM", "screen snapshot failed: ${it.message}") }.getOrDefault(false)
+        }.onFailure { Log.w("MDM-EU", "screen snapshot failed: ${it.message}") }.getOrDefault(false)
     }
 
     internal fun saveBitmap(context: Context, source: Bitmap): Boolean {
@@ -93,6 +93,6 @@ object KioskScreenSnapshot {
         runCatching {
             api.uploadScreenshot(file.readBytes())
             prefs.edit().putLong("uploaded_at", file.lastModified()).apply()
-        }.onFailure { Log.w("MyMDM", "screen snapshot upload failed: ${it.message}") }
+        }.onFailure { Log.w("MDM-EU", "screen snapshot upload failed: ${it.message}") }
     }
 }

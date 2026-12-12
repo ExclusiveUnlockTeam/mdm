@@ -3,8 +3,8 @@ package com.mdm.agent.maintenance
 import android.Manifest
 import android.app.AlertDialog
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
+import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -12,6 +12,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -80,6 +81,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.mdm.agent.BuildConfig
 import com.mdm.agent.admin.LocalPolicyController
+import com.mdm.agent.admin.PermissionHelper
 import com.mdm.agent.admin.PolicyManager
 import com.mdm.agent.enrollment.EnrollmentManager
 import com.mdm.agent.kiosk.KioskActivity
@@ -120,6 +122,29 @@ class AdminActivity : ComponentActivity() {
     private var refreshTick by mutableIntStateOf(0)
     private var isSyncing by mutableStateOf(false)
     private var selectedAdminTab by mutableIntStateOf(0)
+
+    private val foregroundPermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        refreshTick++
+        if (PermissionHelper.needsBackgroundLocation(this)) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            }
+        }
+    }
+
+    private val backgroundLocationLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        refreshTick++
+    }
+
+    private val vpnPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        refreshTick++
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -354,10 +379,11 @@ class AdminActivity : ComponentActivity() {
     private fun MaintenanceDashboardScreen(@Suppress("UNUSED_PARAMETER") tick: Int) {
         val policy = storage.policy()
         val record = enrollmentManager.currentRecord()
-        val runtimePermissions = remember { managedRuntimePermissions() }
-        val allRuntimePermissionsGranted = runtimePermissions.all { isPermissionGranted(it.second) }
-        val installSourceAllowed = packageManager.canRequestPackageInstalls()
-        val backgroundCaptureAllowed = ManagedScreenCaptureService.isEnabled(this)
+        val runtimePermissions = remember { PermissionHelper.labeledRuntimePermissions() }
+        val allRuntimePermissionsGranted = PermissionHelper.allRuntimePermissionsGranted(this)
+        val installSourceAllowed = PermissionHelper.isInstallPackagesGranted(this)
+        val backgroundCaptureAllowed = PermissionHelper.isAccessibilityCaptureGranted(this)
+        val vpnPrepared = PermissionHelper.isVpnPrepared(this)
         val isDeviceOwner = policyManager.isDeviceOwner()
 
         LazyColumn(
@@ -463,8 +489,18 @@ class AdminActivity : ComponentActivity() {
                 item {
                     OutlinedButton(
                         onClick = {
-                            policyManager.prepareAgentPermissions()
-                            Toast.makeText(this@AdminActivity, "Permisos verificados.", Toast.LENGTH_SHORT).show()
+                            if (isDeviceOwner) {
+                                policyManager.prepareAgentPermissions()
+                            }
+                            val missingFg = PermissionHelper.missingForegroundRuntimePermissions(this@AdminActivity)
+                            when {
+                                missingFg.isNotEmpty() -> foregroundPermissionsLauncher.launch(missingFg.toTypedArray())
+                                PermissionHelper.needsBackgroundLocation(this@AdminActivity) &&
+                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                                    backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                                }
+                                else -> Toast.makeText(this@AdminActivity, "Permisos verificados.", Toast.LENGTH_SHORT).show()
+                            }
                             refreshTick++
                         },
                         shape = RoundedCornerShape(14.dp),
@@ -473,7 +509,7 @@ class AdminActivity : ComponentActivity() {
                             .widthIn(max = 640.dp)
                             .height(48.dp)
                     ) {
-                        Text("Reactivar permisos Android")
+                        Text(if (isDeviceOwner) "Reactivar permisos Android" else "Solicitar permisos Android")
                     }
                 }
             }
@@ -497,6 +533,20 @@ class AdminActivity : ComponentActivity() {
                     onAction = { openAccessibilitySettings() },
                     secondaryLabel = if (!backgroundCaptureAllowed) "2. Permitir ajustes restringidos" else null,
                     onSecondaryAction = { openApplicationDetails() }
+                )
+            }
+
+            item {
+                PermissionStatusCard(
+                    title = "VPN Local y Firewall por App",
+                    description = "Permite filtrar DNS y bloquear Wi-Fi o datos por app sin Admin.",
+                    granted = vpnPrepared,
+                    actionLabel = if (!vpnPrepared) "Autorizar VPN" else null,
+                    onAction = {
+                        VpnService.prepare(this@AdminActivity)?.let { vpnIntent ->
+                            vpnPermissionLauncher.launch(vpnIntent)
+                        }
+                    }
                 )
             }
 
@@ -666,21 +716,8 @@ class AdminActivity : ComponentActivity() {
         }
     }
 
-    private fun managedRuntimePermissions(): List<Pair<String, String>> = buildList {
-        add("Ubicación aproximada" to Manifest.permission.ACCESS_COARSE_LOCATION)
-        add("Ubicación precisa" to Manifest.permission.ACCESS_FINE_LOCATION)
-        add("Estado del dispositivo" to Manifest.permission.READ_PHONE_STATE)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            add("Ubicación en segundo plano" to Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            add("Dispositivos Wi-Fi cercanos" to Manifest.permission.NEARBY_WIFI_DEVICES)
-            add("Notificaciones de servicio" to Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
-
     private fun isPermissionGranted(permission: String): Boolean =
-        checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+        PermissionHelper.isGranted(this, permission)
 
     private fun openInstallSourceSettings() {
         val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
@@ -689,15 +726,15 @@ class AdminActivity : ComponentActivity() {
             showUnavailable("Ajuste de instalación no disponible")
             return
         }
-        if (!policyManager.beginInstallSourceConfiguration(component.packageName)) {
-            showUnavailable("MDM-EU debe ser Device Owner")
+        if (policyManager.isDeviceOwner() && !policyManager.beginInstallSourceConfiguration(component.packageName)) {
+            showUnavailable("No se pudo autorizar Ajustes en modo kiosco")
             return
         }
         openProtectedSettings(intent, REQUEST_INSTALL_SOURCE)
     }
 
     private fun openAccessibilitySettings() {
-        if (!policyManager.permitManagedAccessibilityService()) {
+        if (policyManager.isDeviceOwner() && !policyManager.permitManagedAccessibilityService()) {
             showUnavailable("MDM-EU debe estar autorizado por la política de accesibilidad")
             return
         }
@@ -717,11 +754,13 @@ class AdminActivity : ComponentActivity() {
             showUnavailable("Ajuste de Android no disponible")
             return
         }
-        if (!policyManager.allowTemporaryPackage(component.packageName)) {
-            showUnavailable("MDM-EU debe ser Device Owner")
-            return
+        if (policyManager.isDeviceOwner()) {
+            if (!policyManager.allowTemporaryPackage(component.packageName)) {
+                showUnavailable("No se pudo autorizar Ajustes en modo kiosco")
+                return
+            }
+            policyManager.exitLockTask(this)
         }
-        policyManager.exitLockTask(this)
         activeSettingsRequest = requestCode
         try {
             @Suppress("DEPRECATION")
@@ -748,7 +787,7 @@ class AdminActivity : ComponentActivity() {
     private fun showAccessibilityRetry() {
         AlertDialog.Builder(this)
             .setTitle("Último paso")
-            .setMessage("Vuelve a Accesibilidad y activa « MyMDM — capture gérée ».")
+            .setMessage("Vuelve a Accesibilidad y activa « MDM-EU — captura gestionada ».")
             .setNegativeButton("Más tarde", null)
             .setPositiveButton("Volver a Accesibilidad") { _, _ -> openAccessibilitySettings() }
             .show()

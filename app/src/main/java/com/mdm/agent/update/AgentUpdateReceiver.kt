@@ -49,7 +49,7 @@ class AgentUpdateReceiver : BroadcastReceiver() {
         if (status != PackageInstaller.STATUS_SUCCESS && !interactive && commandId != null && filePath != null && sha256 != null && AgentUpdateManager.isVerificationFailure(message)) {
             try {
                 AgentUpdateManager(context).retryInteractively(filePath, sha256)
-                Log.w("MyMDM", "silent agent update was blocked by verification; interactive confirmation requested")
+                Log.w("MDM-EU", "silent agent update was blocked by verification; interactive confirmation requested")
             } catch (error: Exception) {
                 AgentUpdateManager(context).clearPending(deleteFile = true)
                 PolicyManager(context).restoreKioskPolicy(storage.policy())
@@ -60,9 +60,9 @@ class AgentUpdateReceiver : BroadcastReceiver() {
 
         val success = status == PackageInstaller.STATUS_SUCCESS
         if (success) {
-            Log.i("MyMDM", "agent update installed; restarting management")
+            Log.i("MDM-EU", "agent update installed; restarting management")
         } else {
-            Log.e("MyMDM", "agent update failed status=$status message=$message")
+            Log.e("MDM-EU", "agent update failed status=$status message=$message")
         }
         val policyManager = PolicyManager(context)
         AgentUpdateManager(context).clearPending(deleteFile = true)
@@ -83,7 +83,7 @@ class AgentUpdateReceiver : BroadcastReceiver() {
                 api.commandStatus(commandId, status, message)
                 storage.savePendingUpdateCommand(null)
             } catch (e: Exception) {
-                Log.e("MyMDM", "unable to report agent update: ${e.message}")
+                Log.e("MDM-EU", "unable to report agent update: ${e.message}")
             } finally {
                 pendingResult.finish()
             }

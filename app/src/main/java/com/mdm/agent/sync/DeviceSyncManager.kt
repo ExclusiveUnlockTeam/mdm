@@ -46,7 +46,7 @@ class DeviceSyncManager(private val context: Context) {
 
     private fun performSync(): Result = synchronized(syncExecutionLock) {
         val powerManager = context.getSystemService(PowerManager::class.java)
-        val wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MyMDM:DeviceSync").apply {
+        val wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MDM-EU:DeviceSync").apply {
             setReferenceCounted(false)
             acquire(WAKE_LOCK_TIMEOUT_MS)
         }
@@ -66,14 +66,14 @@ class DeviceSyncManager(private val context: Context) {
         return try {
             val api = MyMDMApi(server, credential)
             val location = runCatching { DeviceLocationTracker.requestNow(appContext) }
-                .onFailure { Log.w("MyMDM", "location refresh during sync failed: ${it.message}") }
+                .onFailure { Log.w("MDM-EU", "location refresh during sync failed: ${it.message}") }
                 .getOrElse { DeviceLocationTracker.currentMetrics(appContext) }
             if (location["location_latitude"] != null && location["location_longitude"] != null) {
                 runCatching { api.updateLocation(location) }
-                    .onFailure { Log.w("MyMDM", "location upload during sync failed: ${it.message}") }
+                    .onFailure { Log.w("MDM-EU", "location upload during sync failed: ${it.message}") }
             }
             if (!KioskScreenSnapshot.captureCurrent()) {
-                Log.w("MyMDM", "screen capture skipped because managed screen capture is unavailable")
+                Log.w("MDM-EU", "screen capture skipped because managed screen capture is unavailable")
             }
             val telemetry = DeviceTelemetry.collect(appContext)
             val heartbeat = api.heartbeat(
@@ -90,7 +90,7 @@ class DeviceSyncManager(private val context: Context) {
             if (resetId != null) {
                 val manager = appContext.getSystemService(DevicePolicyManager::class.java)
                 if (!manager.isDeviceOwnerApp(appContext.packageName)) {
-                    api.resetStatus(resetId, "failed", "MyMDM n'est pas Device Owner")
+                    api.resetStatus(resetId, "failed", "MDM-EU no es Device Owner")
                     return Result(true, false, current, "Factory reset requires Device Owner")
                 }
                 // Claim before invoking Android. A lost acknowledgement must never trigger a wipe.
@@ -112,21 +112,21 @@ class DeviceSyncManager(private val context: Context) {
             val command = heartbeat.optJSONObject("command")
             KioskScreenSnapshot.uploadPending(appContext, api)
             if (command != null) DeviceCommandExecutor(appContext).execute(command, api)
-            Log.i("MyMDM", "heartbeat ok changed=$changed currentRevision=${current?.revision ?: 0}")
+            Log.i("MDM-EU", "heartbeat ok changed=$changed currentRevision=${current?.revision ?: 0}")
             if (changed || current == null) {
                 val policy = api.policy()
                 storage.savePolicy(policy)
                 DeviceLibraryManager(appContext).reconcile(api, policy)
                 PolicyManager(appContext).apply(policy)
                 api.postPolicyStatus(policy.revision, "applied", null)
-                Log.i("MyMDM", "policy applied revision=${policy.revision} kiosk=${policy.kioskEnabled}")
+                Log.i("MDM-EU", "policy applied revision=${policy.revision} kiosk=${policy.kioskEnabled}")
                 Result(attempted = true, changed = true, policy = policy, error = null)
             } else {
                 current?.let { DeviceLibraryManager(appContext).reconcile(api, it) }
                 Result(attempted = true, changed = false, policy = current, error = null)
             }
         } catch (e: Exception) {
-            Log.e("MyMDM", "sync failed: ${e.message}")
+            Log.e("MDM-EU", "sync failed: ${e.message}")
             current?.let { PolicyManager(appContext).apply(it) }
             Result(attempted = true, changed = false, policy = current, error = e.message)
         }
@@ -165,7 +165,7 @@ class DeviceSyncManager(private val context: Context) {
                 ?.coerceIn(1, MAX_SYNC_INTERVAL_MINUTES)
                 ?: DEFAULT_SYNC_INTERVAL_MINUTES
             scheduleLocked(delay)
-            Log.i("MyMDM", "next sync scheduled in $delay minute(s)")
+            Log.i("MDM-EU", "next sync scheduled in $delay minute(s)")
         }
 
         internal const val ACTION_SCHEDULED_SYNC = "com.mdm.agent.action.SCHEDULED_SYNC"
