@@ -20,6 +20,18 @@ class EnrollmentValidationTest {
     }
 
     @Test
+    fun isValidProvisioningToken_acceptsSixDigitsOrLongTokens() {
+        assertTrue(EnrollmentManager.isValidProvisioningToken("123456"))
+        assertTrue(EnrollmentManager.isValidProvisioningToken("abcDEF_1234-567890"))
+        assertFalse(EnrollmentManager.isValidProvisioningToken("short_tok"))
+        assertFalse(EnrollmentManager.isValidProvisioningToken("invalid token!@#"))
+
+        assertTrue(EnrollmentManager.isValidCredential("123456", fromProvisioning = false))
+        assertFalse(EnrollmentManager.isValidCredential("abcDEF_1234-567890", fromProvisioning = false))
+        assertTrue(EnrollmentManager.isValidCredential("abcDEF_1234-567890", fromProvisioning = true))
+    }
+
+    @Test
     fun defaultServerUrl_matchesExclusiveUnlock() {
         assertEquals(
             "https://exclusiveunlock.xyz",

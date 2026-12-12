@@ -59,6 +59,7 @@ class PolicyManager(private val context: Context) {
     fun apply(policy: Policy, launchKiosk: Boolean = true) = synchronized(sessionLock) {
         if (!isDeviceOwner()) {
             Log.w("MDM-EU", "policy not applied because app is not Device Owner")
+            DeviceAdminHelper.ensure(context, policy)
             return@synchronized
         }
         runCatching {
@@ -66,7 +67,8 @@ class PolicyManager(private val context: Context) {
         }.onFailure { Log.w("MDM-EU", "organization name could not be applied: ${it.message}") }
         if (isPaused()) return@synchronized
         prepareAgentPermissions()
-        applyDefaultControls(policy)
+        runCatching { applyDefaultControls(policy) }
+            .onFailure { Log.w("MDM-EU", "default controls failed: ${it.message}") }
         val activeKiosk = policy.kioskEnabled && policy.hasTarget
         val appMode = policy.isAppMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
         reopenClosedApps(if (activeKiosk && appMode) policy.allowedApps else emptyList())
@@ -76,16 +78,19 @@ class PolicyManager(private val context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             var features = DevicePolicyManager.LOCK_TASK_FEATURE_HOME or DevicePolicyManager.LOCK_TASK_FEATURE_GLOBAL_ACTIONS
             if (appMode && policy.kioskType == "launcher") features = features or DevicePolicyManager.LOCK_TASK_FEATURE_OVERVIEW
-            dpm.setLockTaskFeatures(admin, features)
+            runCatching { dpm.setLockTaskFeatures(admin, features) }
+                .onFailure { Log.w("MDM-EU", "setLockTaskFeatures failed: ${it.message}") }
         }
-        dpm.setPermissionPolicy(
-            admin,
-            if (policy.launcherAutoGrantPermissions) {
-                DevicePolicyManager.PERMISSION_POLICY_AUTO_GRANT
-            } else {
-                DevicePolicyManager.PERMISSION_POLICY_PROMPT
-            },
-        )
+        runCatching {
+            dpm.setPermissionPolicy(
+                admin,
+                if (policy.launcherAutoGrantPermissions) {
+                    DevicePolicyManager.PERMISSION_POLICY_AUTO_GRANT
+                } else {
+                    DevicePolicyManager.PERMISSION_POLICY_PROMPT
+                },
+            )
+        }.onFailure { Log.w("MDM-EU", "setPermissionPolicy failed: ${it.message}") }
         if (activeKiosk) {
             addRestrictions()
             setPersistentHome()

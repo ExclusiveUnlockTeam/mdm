@@ -2,6 +2,7 @@ package com.mdm.agent.enrollment
 
 import android.app.admin.DevicePolicyManager
 import android.content.Context
+import com.mdm.agent.admin.DeviceAdminHelper
 import com.mdm.agent.admin.PolicyManager
 import com.mdm.agent.admin.ProvisioningExtrasStore
 import com.mdm.agent.api.MyMDMApi
@@ -30,16 +31,12 @@ class EnrollmentManager(private val context: Context) {
     private val appContext = context.applicationContext
     private val storage = SecureStorage(appContext)
 
-    fun enroll(
-        serverUrl: String,
-        token: String,
-        @Suppress("UNUSED_PARAMETER") fromProvisioning: Boolean = false
-    ): Policy {
+    fun enroll(serverUrl: String, token: String, fromProvisioning: Boolean = false): Policy {
         val normalizedUrl = normalizeServerUrl(serverUrl)
             ?: throw IllegalArgumentException("URL de servidor inválida")
         val cleanToken = token.trim()
-        require(isValidEnrollmentToken(cleanToken)) {
-            "El token de enrolamiento debe tener exactamente $TOKEN_LENGTH dígitos numéricos"
+        require(isValidCredential(cleanToken, fromProvisioning)) {
+            if (fromProvisioning) INVALID_PROVISIONING_MESSAGE else INVALID_CODE_MESSAGE
         }
         val (deviceId, credentialAndPolicy) = MyMDMApi(normalizedUrl).enroll(cleanToken)
         val (credential, policy) = credentialAndPolicy
@@ -47,11 +44,20 @@ class EnrollmentManager(private val context: Context) {
         return policy
     }
 
+    /**
+     * fromProvisioning = true  -> viene del QR (extras del aprovisionamiento): acepta token largo o código.
+     * fromProvisioning = false -> ingreso manual: solo código de 6 dígitos.
+     * Si rawTokenOrPayload es un JSON de QR, se trata como aprovisionamiento.
+     */
     fun enrollWithToken(
         rawServerUrl: String = DEFAULT_SERVER_URL,
-        rawTokenOrPayload: String
+        rawTokenOrPayload: String,
+        fromProvisioning: Boolean = false
     ): EnrollmentResult {
         val parsed = parseProvisioningPayload(rawTokenOrPayload)
+        val fromPayload = parsed.second != null
+        val provisioning = fromProvisioning || fromPayload
+
         val effectiveServer = parsed.first?.takeIf { it.isNotBlank() }
             ?: rawServerUrl.takeIf { it.isNotBlank() }
             ?: DEFAULT_SERVER_URL
@@ -59,16 +65,20 @@ class EnrollmentManager(private val context: Context) {
 
         val normalizedUrl = normalizeServerUrl(effectiveServer)
             ?: return EnrollmentResult.Failure("URL de servidor inválida.")
-        if (!isValidEnrollmentToken(effectiveToken)) {
-            return EnrollmentResult.Failure("El token de enrolamiento debe tener exactamente $TOKEN_LENGTH dígitos numéricos.")
+        if (!isValidCredential(effectiveToken, provisioning)) {
+            return EnrollmentResult.Failure(
+                if (provisioning) INVALID_PROVISIONING_MESSAGE else INVALID_CODE_MESSAGE
+            )
         }
 
         return runCatching {
-            val policy = enroll(normalizedUrl, effectiveToken)
+            val policy = enroll(normalizedUrl, effectiveToken, provisioning)
             val policyManager = PolicyManager(appContext)
             if (policyManager.isDeviceOwner()) {
                 policyManager.resumeKiosk()
                 policyManager.apply(policy, launchKiosk = false)
+            } else {
+                DeviceAdminHelper.ensure(appContext, policy)
             }
             ProvisioningExtrasStore.clear(appContext)
             DeviceSyncService.start(appContext)
@@ -101,7 +111,10 @@ class EnrollmentManager(private val context: Context) {
     fun applyStoredPolicyIfPresent(): Boolean {
         val policy = storage.policy() ?: return false
         val policyManager = PolicyManager(appContext)
-        if (!policyManager.isDeviceOwner()) return false
+        if (!policyManager.isDeviceOwner()) {
+            DeviceAdminHelper.ensure(appContext, policy)
+            return false
+        }
         policyManager.resumeKiosk()
         policyManager.apply(policy, launchKiosk = false)
         return true
@@ -115,10 +128,27 @@ class EnrollmentManager(private val context: Context) {
     companion object {
         const val DEFAULT_SERVER_URL = "https://exclusiveunlock.xyz"
         const val TOKEN_LENGTH = 6
-        private val SIX_DIGIT_TOKEN_REGEX = Regex("^\\d{$TOKEN_LENGTH}$")
 
+        private const val INVALID_CODE_MESSAGE =
+            "El código debe ser exactamente de 6 dígitos numéricos."
+        private const val INVALID_PROVISIONING_MESSAGE =
+            "El token del QR no es válido."
+
+        private val SIX_DIGIT_CODE_REGEX = Regex("^\\d{$TOKEN_LENGTH}$")
+        private val LONG_TOKEN_REGEX = Regex("^[A-Za-z0-9_-]{16,128}$")
+
+        /** Ingreso manual: solo código de 6 dígitos. */
         fun isValidEnrollmentToken(raw: String): Boolean =
-            SIX_DIGIT_TOKEN_REGEX.matches(raw.trim())
+            SIX_DIGIT_CODE_REGEX.matches(raw.trim())
+
+        /** Aprovisionamiento por QR: token largo o código de 6 dígitos. */
+        fun isValidProvisioningToken(raw: String): Boolean {
+            val value = raw.trim()
+            return SIX_DIGIT_CODE_REGEX.matches(value) || LONG_TOKEN_REGEX.matches(value)
+        }
+
+        fun isValidCredential(raw: String, fromProvisioning: Boolean): Boolean =
+            if (fromProvisioning) isValidProvisioningToken(raw) else isValidEnrollmentToken(raw)
 
         fun normalizeServerUrl(raw: String): String? {
             val trimmed = raw.trim().trimEnd('/')
@@ -148,11 +178,27 @@ class EnrollmentManager(private val context: Context) {
             return runCatching {
                 val json = JSONObject(trimmed)
                 val extras = json.optJSONObject(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE) ?: json
-                val server = listOf("com.mdmeu.agent.SERVER_URL", "server_url").firstNotNullOfOrNull { key ->
-                    extras.optString(key).takeIf { it.isNotBlank() && it != "null" }
+                val server = listOf(
+                    "com.mdmeu.agent.SERVER_URL",
+                    "com.mdm.agent.SERVER_URL",
+                    "server_url",
+                    "serverUrl"
+                ).firstNotNullOfOrNull { key ->
+                    if (extras.has(key) && !extras.isNull(key)) {
+                        extras.opt(key)?.toString()?.trim()?.takeIf { it.isNotBlank() && it != "null" }
+                    } else null
                 }
-                val token = listOf("com.mdmeu.agent.ENROLL_TOKEN", "enrollment_token").firstNotNullOfOrNull { key ->
-                    extras.optString(key).takeIf { it.isNotBlank() && it != "null" }
+                val token = listOf(
+                    "com.mdmeu.agent.ENROLL_TOKEN",
+                    "com.mdm.agent.ENROLL_TOKEN",
+                    "enrollment_token",
+                    "enroll_token",
+                    "enrollmentToken",
+                    "token"
+                ).firstNotNullOfOrNull { key ->
+                    if (extras.has(key) && !extras.isNull(key)) {
+                        extras.opt(key)?.toString()?.trim()?.takeIf { it.isNotBlank() && it != "null" }
+                    } else null
                 }
                 server to token
             }.getOrDefault(null to null)

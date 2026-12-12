@@ -87,14 +87,10 @@ fun EnrollmentCard(
     val enrollmentManager = remember(context) { EnrollmentManager(context) }
 
     val initialExtras = remember { ProvisioningExtrasStore.load(context) }
-    var parsedQrServerUrl by remember { mutableStateOf<String?>(null) }
+    var parsedQrServerUrl by remember { mutableStateOf(initialExtras?.serverUrl) }
+    var isProvisioningInput by remember { mutableStateOf(initialExtras != null) }
     var tokenInput by remember {
-        mutableStateOf(
-            initialExtras?.enrollmentToken
-                ?.filter { it.isDigit() }
-                ?.take(EnrollmentManager.TOKEN_LENGTH)
-                .orEmpty()
-        )
+        mutableStateOf(initialExtras?.enrollmentToken.orEmpty())
     }
     var showToken by remember { mutableStateOf(false) }
     var isEnrolling by remember { mutableStateOf(false) }
@@ -276,15 +272,17 @@ fun EnrollmentCard(
                         val (parsedServer, parsedToken) = EnrollmentManager.parseProvisioningPayload(raw)
                         if (parsedToken != null) {
                             parsedQrServerUrl = parsedServer
-                            val digits = parsedToken.filter { it.isDigit() }.take(EnrollmentManager.TOKEN_LENGTH)
-                            tokenInput = digits
-                            if (!EnrollmentManager.isValidEnrollmentToken(parsedToken)) {
-                                tokenError = "El token del QR debe tener 6 dígitos"
+                            isProvisioningInput = true
+                            tokenInput = parsedToken.trim()
+                            if (!EnrollmentManager.isValidProvisioningToken(parsedToken)) {
+                                tokenError = "El token del QR no es válido"
                             }
                         } else if (raw.trimStart().startsWith("{")) {
+                            isProvisioningInput = true
                             tokenInput = raw
                         } else {
                             parsedQrServerUrl = null
+                            isProvisioningInput = false
                             tokenInput = raw.filter { it.isDigit() }.take(EnrollmentManager.TOKEN_LENGTH)
                         }
                     },
@@ -296,7 +294,11 @@ fun EnrollmentCard(
                     singleLine = true,
                     isError = tokenError != null,
                     supportingText = {
-                        val msg = tokenError ?: "${tokenInput.length}/${EnrollmentManager.TOKEN_LENGTH} dígitos"
+                        val msg = tokenError ?: if (isProvisioningInput) {
+                            "Token de aprovisionamiento QR (${tokenInput.length} caracteres)"
+                        } else {
+                            "${tokenInput.length}/${EnrollmentManager.TOKEN_LENGTH} dígitos"
+                        }
                         Text(msg)
                     },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -333,9 +335,14 @@ fun EnrollmentCard(
                     Button(
                         onClick = {
                             val (_, parsedToken) = EnrollmentManager.parseProvisioningPayload(tokenInput)
+                            val fromQr = isProvisioningInput || parsedToken != null
                             val candidate = (parsedToken ?: tokenInput).trim()
-                            if (!EnrollmentManager.isValidEnrollmentToken(candidate)) {
-                                val msg = "El token debe ser exactamente de 6 dígitos numéricos."
+                            if (!EnrollmentManager.isValidCredential(candidate, fromProvisioning = fromQr)) {
+                                val msg = if (fromQr) {
+                                    "El token del QR no es válido."
+                                } else {
+                                    "El token debe ser exactamente de 6 dígitos numéricos."
+                                }
                                 tokenError = msg
                                 resultBanner = false to msg
                                 return@Button
@@ -347,7 +354,8 @@ fun EnrollmentCard(
                                 val res = withContext(Dispatchers.IO) {
                                     enrollmentManager.enrollWithToken(
                                         rawServerUrl = parsedQrServerUrl ?: EnrollmentManager.DEFAULT_SERVER_URL,
-                                        rawTokenOrPayload = tokenInput
+                                        rawTokenOrPayload = candidate,
+                                        fromProvisioning = fromQr
                                     )
                                 }
                                 isEnrolling = false

@@ -20,7 +20,8 @@ class DeviceSyncService : Service() {
         instance = this
         locationSessionCount = 0
         createNotificationChannel()
-        updateForeground(locationActive = false)
+        runCatching { updateForeground(locationActive = false) }
+            .onFailure { stopSelf() }
     }
 
     override fun onDestroy() {

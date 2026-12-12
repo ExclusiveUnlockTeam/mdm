@@ -8,7 +8,7 @@ import com.mdm.agent.sync.DeviceSyncService
 
 object ProvisioningRunner {
     @Synchronized
-    fun runIfNeeded(context: Context, activateKiosk: Boolean = true): Policy {
+    fun runIfNeeded(context: Context, activateKiosk: Boolean = true): Policy? {
         val appContext = context.applicationContext
         val storage = SecureStorage(appContext)
         val policyManager = PolicyManager(appContext)
@@ -17,7 +17,8 @@ object ProvisioningRunner {
         val policy = if (storage.hasEnrollment()) {
             storage.policy() ?: error("Device enrolled but local policy is missing")
         } else {
-            val extras = ProvisioningExtrasStore.load(appContext) ?: error("Missing provisioning extras")
+            val extras = ProvisioningExtrasStore.load(appContext)
+                ?: return null
             EnrollmentManager(appContext).enroll(
                 serverUrl = extras.serverUrl,
                 token = extras.enrollmentToken,

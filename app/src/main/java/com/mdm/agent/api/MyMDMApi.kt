@@ -24,7 +24,29 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
             .put("version_code", BuildConfig.VERSION_CODE)
             .put("serial_number", serialNumber() ?: JSONObject.NULL)
         val json = request("POST", "/api/v1/device/enroll", body, false)
-        return json.getString("device_id") to (json.getString("device_token") to Policy.fromJson(json.getJSONObject("policy")))
+        val deviceId = json.optString("device_id").takeIf { it.isNotBlank() && it != "null" }
+            ?: json.optString("id").takeIf { it.isNotBlank() && it != "null" }
+            ?: error("Respuesta de enrolamiento sin device_id")
+        val deviceToken = json.optString("device_token").takeIf { it.isNotBlank() && it != "null" }
+            ?: json.optString("token").takeIf { it.isNotBlank() && it != "null" }
+            ?: error("Respuesta de enrolamiento sin device_token")
+        val policyObj = json.optJSONObject("policy")
+        val policy = if (policyObj != null) {
+            Policy.fromJson(policyObj)
+        } else {
+            Policy(
+                revision = 0,
+                kioskEnabled = false,
+                kioskType = "web",
+                url = "",
+                allowedOrigins = emptyList(),
+                orientation = "auto",
+                keepScreenOn = true,
+                adminPinEnabled = false,
+                adminPinHash = null
+            )
+        }
+        return deviceId to (deviceToken to policy)
     }
 
     fun heartbeat(
@@ -166,21 +188,37 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
     }
 
     private fun request(method: String, path: String, body: JSONObject?, auth: Boolean): JSONObject {
-        val conn = URL(serverUrl.trimEnd('/') + path).openConnection() as HttpURLConnection
-        conn.requestMethod = method
-        conn.connectTimeout = 10000
-        conn.readTimeout = 20000
-        conn.setRequestProperty("Accept", "application/json")
-        if (auth) conn.setRequestProperty("Authorization", "Bearer ${credential ?: error("missing credential")}")
-        if (body != null) {
-            conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        var currentUrl = serverUrl.trimEnd('/') + path
+        for (hop in 0 until 5) {
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = method
+                instanceFollowRedirects = false
+                connectTimeout = 10000
+                readTimeout = 20000
+                setRequestProperty("Accept", "application/json")
+                if (auth) setRequestProperty("Authorization", "Bearer ${credential ?: error("missing credential")}")
+                if (body != null) {
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                    outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                }
+            }
+            val code = conn.responseCode
+            if (code in setOf(301, 302, 303, 307, 308)) {
+                val location = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (!location.isNullOrBlank()) {
+                    currentUrl = URL(URL(currentUrl), location).toString()
+                    continue
+                }
+            }
+            val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: runCatching { conn.inputStream }.getOrNull())
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            conn.disconnect()
+            if (code !in 200..299) error("MDM-EU HTTP $code: ${text.ifBlank { "sin respuesta" }}")
+            return JSONObject(text)
         }
-        val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-        val text = stream.bufferedReader().use { it.readText() }
-        if (conn.responseCode !in 200..299) error("MDM-EU HTTP ${conn.responseCode}: $text")
-        return JSONObject(text)
+        error("Demasiadas redirecciones HTTP en $serverUrl")
     }
 
     private fun serialNumber(): String? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

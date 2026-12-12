@@ -4,6 +4,7 @@ import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Parcelable
 import android.os.PersistableBundle
 
 data class ProvisioningExtras(val serverUrl: String, val enrollmentToken: String)
@@ -13,9 +14,21 @@ object ProvisioningExtrasStore {
     private const val SERVER_URL = "server_url"
     private const val ENROLLMENT_TOKEN = "enrollment_token"
 
-    // Claves que llegan en el QR de aprovisionamiento (más las antiguas por compatibilidad).
-    private val SERVER_URL_KEYS = listOf("com.mdmeu.agent.SERVER_URL", "server_url")
-    private val TOKEN_KEYS = listOf("com.mdmeu.agent.ENROLL_TOKEN", "enrollment_token")
+    // Claves que llegan en el QR de aprovisionamiento (más las antiguas y variantes por compatibilidad).
+    private val SERVER_URL_KEYS = listOf(
+        "com.mdmeu.agent.SERVER_URL",
+        "com.mdm.agent.SERVER_URL",
+        "server_url",
+        "serverUrl"
+    )
+    private val TOKEN_KEYS = listOf(
+        "com.mdmeu.agent.ENROLL_TOKEN",
+        "com.mdm.agent.ENROLL_TOKEN",
+        "enrollment_token",
+        "enroll_token",
+        "enrollmentToken",
+        "token"
+    )
 
     fun fromIntent(intent: Intent): ProvisioningExtras? {
         val persistable = persistableFromIntent(intent)
@@ -29,7 +42,7 @@ object ProvisioningExtrasStore {
             val direct = fromBundle(bundle)
             if (direct != null) return direct
             @Suppress("DEPRECATION")
-            val directPersistable = bundle.getParcelable<android.os.Parcelable>(
+            val directPersistable = bundle.getParcelable<Parcelable>(
                 DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE
             ) as? PersistableBundle
             if (directPersistable != null) fromPersistableBundle(directPersistable)?.let { return it }
@@ -40,8 +53,16 @@ object ProvisioningExtrasStore {
     }
 
     @Suppress("DEPRECATION")
-    fun persistableFromIntent(intent: Intent): PersistableBundle? =
-        intent.getParcelableExtra<android.os.Parcelable>(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE) as? PersistableBundle
+    fun persistableFromIntent(intent: Intent): PersistableBundle? {
+        val direct = intent.getParcelableExtra<Parcelable>(
+            DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE
+        ) as? PersistableBundle
+        if (direct != null) return direct
+
+        val bundleExtra = intent.getBundleExtra(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE)
+            ?: return null
+        return bundleToPersistable(bundleExtra)
+    }
 
     fun save(context: Context, extras: ProvisioningExtras) {
         context.deviceProtected().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -63,24 +84,55 @@ object ProvisioningExtrasStore {
         context.deviceProtected().getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
     }
 
-    private fun fromBundle(bundle: Bundle): ProvisioningExtras? {
+    internal fun fromBundle(bundle: Bundle): ProvisioningExtras? {
         val serverUrl = SERVER_URL_KEYS.firstNotNullOfOrNull { key ->
-            bundle.getString(key)?.takeIf { it.isNotBlank() }
+            readBundleValueAsString(bundle, key)
         } ?: com.mdm.agent.enrollment.EnrollmentManager.DEFAULT_SERVER_URL
         val token = TOKEN_KEYS.firstNotNullOfOrNull { key ->
-            bundle.getString(key)?.takeIf { it.isNotBlank() }
+            readBundleValueAsString(bundle, key)
         }
         return if (!token.isNullOrBlank()) ProvisioningExtras(serverUrl, token) else null
     }
 
-    private fun fromPersistableBundle(bundle: PersistableBundle): ProvisioningExtras? {
+    internal fun fromPersistableBundle(bundle: PersistableBundle): ProvisioningExtras? {
         val serverUrl = SERVER_URL_KEYS.firstNotNullOfOrNull { key ->
-            bundle.getString(key)?.takeIf { it.isNotBlank() }
+            readPersistableValueAsString(bundle, key)
         } ?: com.mdm.agent.enrollment.EnrollmentManager.DEFAULT_SERVER_URL
         val token = TOKEN_KEYS.firstNotNullOfOrNull { key ->
-            bundle.getString(key)?.takeIf { it.isNotBlank() }
+            readPersistableValueAsString(bundle, key)
         }
         return if (!token.isNullOrBlank()) ProvisioningExtras(serverUrl, token) else null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readBundleValueAsString(bundle: Bundle, key: String): String? {
+        if (!bundle.containsKey(key)) return null
+        val value = bundle.get(key) ?: return null
+        val str = value.toString().trim()
+        return str.takeIf { it.isNotBlank() && it != "null" }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readPersistableValueAsString(bundle: PersistableBundle, key: String): String? {
+        if (!bundle.containsKey(key)) return null
+        val value = bundle.get(key) ?: return null
+        val str = value.toString().trim()
+        return str.takeIf { it.isNotBlank() && it != "null" }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun bundleToPersistable(bundle: Bundle): PersistableBundle {
+        val out = PersistableBundle()
+        for (key in bundle.keySet()) {
+            when (val v = bundle.get(key)) {
+                is String -> out.putString(key, v)
+                is Int -> out.putInt(key, v)
+                is Long -> out.putLong(key, v)
+                is Double -> out.putDouble(key, v)
+                is Boolean -> out.putBoolean(key, v)
+            }
+        }
+        return out
     }
 
     private fun Context.deviceProtected(): Context = createDeviceProtectedStorageContext()
