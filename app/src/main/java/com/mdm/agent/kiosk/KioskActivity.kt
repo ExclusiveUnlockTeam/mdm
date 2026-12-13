@@ -63,6 +63,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,11 +75,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
 import com.google.android.gms.common.api.ResolvableApiException
+import com.mdm.agent.admin.LocalPolicyController
 import com.mdm.agent.admin.PermissionHelper
 import com.mdm.agent.admin.PermissionStep
 import com.mdm.agent.admin.PolicyManager
 import com.mdm.agent.admin.ProvisioningExtrasStore
 import com.mdm.agent.admin.ProvisioningRunner
+import com.mdm.agent.api.MyMDMApi
 import com.mdm.agent.api.models.LibraryItem
 import com.mdm.agent.api.models.Policy
 import com.mdm.agent.enrollment.EnrollmentManager
@@ -91,6 +94,7 @@ import com.mdm.agent.sync.DeviceSyncManager
 import com.mdm.agent.sync.DeviceSyncService
 import com.mdm.agent.ui.components.UnifiedPermissionsDialog
 import com.mdm.agent.ui.screens.AgentDashboardScreen
+import com.mdm.agent.ui.screens.AppsFirewallSubScreen
 import com.mdm.agent.ui.screens.KioskAppEntry
 import com.mdm.agent.ui.screens.KioskAppsListScreen
 import com.mdm.agent.ui.screens.KioskLauncherItem
@@ -138,6 +142,7 @@ class KioskActivity : ComponentActivity() {
     private var showMissingPinDialog by mutableStateOf(false)
 
     private var showUnifiedPermissionsDialog by mutableStateOf(false)
+    private var showAppsSectionState by mutableStateOf(false)
     private var permissionBatchQueue by mutableStateOf<List<PermissionStep>>(emptyList())
     private var isBatchPermissionFlow by mutableStateOf(false)
     private var startupPermissionsRequested = false
@@ -209,7 +214,7 @@ class KioskActivity : ComponentActivity() {
                 } catch (e: Exception) {
                     runOnUiThread {
                         isProvisioningState = false
-                        provisioningErrorState = e.message ?: "Error en aprovisionamiento"
+                        provisioningErrorState = MyMDMApi.cleanExceptionMessage(e, "Error en aprovisionamiento")
                         render()
                     }
                 }
@@ -269,6 +274,16 @@ class KioskActivity : ComponentActivity() {
                 onOpenMaintenance = {
                     startActivity(Intent(this@KioskActivity, AdminActivity::class.java))
                 },
+                onOpenAppsFirewall = {
+                    if (activeKiosk) {
+                        startActivity(
+                            Intent(this@KioskActivity, AdminActivity::class.java)
+                                .putExtra(AdminActivity.EXTRA_OPEN_APPS, true)
+                        )
+                    } else {
+                        showAppsSectionState = true
+                    }
+                },
                 onRequestExit = { showExitDialog() }
             )
 
@@ -280,6 +295,14 @@ class KioskActivity : ComponentActivity() {
                 when {
                     isProvisioningState -> {
                         ProvisioningInProgressView()
+                    }
+
+                    showAppsSectionState && !activeKiosk -> {
+                        val controller = remember(this@KioskActivity) { LocalPolicyController(this@KioskActivity) }
+                        AppsFirewallSubScreen(
+                            controller = controller,
+                            onBack = { showAppsSectionState = false }
+                        )
                     }
 
                     !hasEnrollment -> {
@@ -297,10 +320,7 @@ class KioskActivity : ComponentActivity() {
                                 renderedPolicy = null
                                 render()
                             },
-                            onSyncNow = { synchronizeNow() },
-                            onOpenMaintenance = {
-                                startActivity(Intent(this@KioskActivity, AdminActivity::class.java))
-                            }
+                            onSyncNow = { synchronizeNow() }
                         )
                     }
 
@@ -316,10 +336,7 @@ class KioskActivity : ComponentActivity() {
                                 renderedPolicy = null
                                 render()
                             },
-                            onSyncNow = { synchronizeNow() },
-                            onOpenMaintenance = {
-                                startActivity(Intent(this@KioskActivity, AdminActivity::class.java))
-                            }
+                            onSyncNow = { synchronizeNow() }
                         )
                     }
 
@@ -335,10 +352,7 @@ class KioskActivity : ComponentActivity() {
                                 renderedPolicy = null
                                 render()
                             },
-                            onSyncNow = { synchronizeNow() },
-                            onOpenMaintenance = {
-                                startActivity(Intent(this@KioskActivity, AdminActivity::class.java))
-                            }
+                            onSyncNow = { synchronizeNow() }
                         )
                     }
 
@@ -354,10 +368,7 @@ class KioskActivity : ComponentActivity() {
                                 renderedPolicy = null
                                 render()
                             },
-                            onSyncNow = { synchronizeNow() },
-                            onOpenMaintenance = {
-                                startActivity(Intent(this@KioskActivity, AdminActivity::class.java))
-                            }
+                            onSyncNow = { synchronizeNow() }
                         )
                     }
 

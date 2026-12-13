@@ -7,6 +7,7 @@ import android.net.VpnService
 import android.os.Build
 import androidx.core.content.ContextCompat
 import com.mdm.agent.kiosk.ManagedScreenCaptureService
+import com.mdm.agent.vpn.Prefs
 
 enum class PermissionStep {
     FOREGROUND_RUNTIME,
@@ -25,17 +26,22 @@ data class PermissionItemStatus(
 
 object PermissionHelper {
 
-    fun foregroundRuntimePermissions(): List<String> = buildList {
+    fun isNetworkOrVpnActivated(context: Context): Boolean =
+        Prefs(context).vpnEnabled
+
+    fun foregroundRuntimePermissions(includeNetwork: Boolean = false): List<String> = buildList {
         add(Manifest.permission.ACCESS_COARSE_LOCATION)
         add(Manifest.permission.ACCESS_FINE_LOCATION)
         add(Manifest.permission.READ_PHONE_STATE)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            add(Manifest.permission.NEARBY_WIFI_DEVICES)
+            if (includeNetwork) {
+                add(Manifest.permission.NEARBY_WIFI_DEVICES)
+            }
             add(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
-    fun labeledRuntimePermissions(): List<Pair<String, String>> = buildList {
+    fun labeledRuntimePermissions(includeNetwork: Boolean = false): List<Pair<String, String>> = buildList {
         add("Ubicación aproximada" to Manifest.permission.ACCESS_COARSE_LOCATION)
         add("Ubicación precisa" to Manifest.permission.ACCESS_FINE_LOCATION)
         add("Estado del dispositivo" to Manifest.permission.READ_PHONE_STATE)
@@ -43,7 +49,9 @@ object PermissionHelper {
             add("Ubicación en segundo plano" to Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            add("Dispositivos Wi-Fi cercanos" to Manifest.permission.NEARBY_WIFI_DEVICES)
+            if (includeNetwork) {
+                add("Dispositivos Wi-Fi cercanos" to Manifest.permission.NEARBY_WIFI_DEVICES)
+            }
             add("Notificaciones de servicio" to Manifest.permission.POST_NOTIFICATIONS)
         }
     }
@@ -52,7 +60,8 @@ object PermissionHelper {
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
     fun missingForegroundRuntimePermissions(context: Context): List<String> =
-        foregroundRuntimePermissions().filter { !isGranted(context, it) }
+        foregroundRuntimePermissions(includeNetwork = isNetworkOrVpnActivated(context))
+            .filter { !isGranted(context, it) }
 
     fun hasAnyLocationPermission(context: Context): Boolean =
         isGranted(context, Manifest.permission.ACCESS_FINE_LOCATION) ||
@@ -87,7 +96,8 @@ object PermissionHelper {
             backgroundLocationGranted = isBackgroundLocationGranted(context),
             vpnPrepared = isVpnPrepared(context),
             installPackagesGranted = isInstallPackagesGranted(context),
-            accessibilityGranted = isAccessibilityCaptureGranted(context)
+            accessibilityGranted = isAccessibilityCaptureGranted(context),
+            includeVpn = isNetworkOrVpnActivated(context)
         )
 
     internal fun collectPermissionStatuses(
@@ -97,14 +107,15 @@ object PermissionHelper {
         backgroundLocationGranted: Boolean,
         vpnPrepared: Boolean,
         installPackagesGranted: Boolean,
-        accessibilityGranted: Boolean
+        accessibilityGranted: Boolean,
+        includeVpn: Boolean = false
     ): List<PermissionItemStatus> = buildList {
         if (!isDeviceOwner) {
             add(
                 PermissionItemStatus(
                     step = PermissionStep.FOREGROUND_RUNTIME,
                     title = "Permisos de la app",
-                    subtitle = "Ubicación, teléfono, Wi-Fi cercano y notificaciones.",
+                    subtitle = "Ubicación, teléfono y notificaciones.",
                     granted = foregroundRuntimeGranted
                 )
             )
@@ -119,14 +130,16 @@ object PermissionHelper {
                 )
             }
         }
-        add(
-            PermissionItemStatus(
-                step = PermissionStep.VPN,
-                title = "VPN local y Firewall por app",
-                subtitle = "Filtrado DNS y bloqueo de Wi-Fi/datos sin modo Admin.",
-                granted = vpnPrepared
+        if (includeVpn) {
+            add(
+                PermissionItemStatus(
+                    step = PermissionStep.VPN,
+                    title = "VPN local y Firewall por app",
+                    subtitle = "Filtrado DNS y bloqueo de Wi-Fi/datos sin modo Admin.",
+                    granted = vpnPrepared
+                )
             )
-        )
+        }
         add(
             PermissionItemStatus(
                 step = PermissionStep.INSTALL_PACKAGES,
@@ -157,7 +170,8 @@ object PermissionHelper {
         backgroundLocationGranted: Boolean,
         vpnPrepared: Boolean,
         installPackagesGranted: Boolean,
-        accessibilityGranted: Boolean
+        accessibilityGranted: Boolean,
+        includeVpn: Boolean = false
     ): List<PermissionStep> = collectPermissionStatuses(
         isDeviceOwner = isDeviceOwner,
         supportsBackgroundLocation = supportsBackgroundLocation,
@@ -165,6 +179,7 @@ object PermissionHelper {
         backgroundLocationGranted = backgroundLocationGranted,
         vpnPrepared = vpnPrepared,
         installPackagesGranted = installPackagesGranted,
-        accessibilityGranted = accessibilityGranted
+        accessibilityGranted = accessibilityGranted,
+        includeVpn = includeVpn
     ).filter { !it.granted }.map { it.step }
 }

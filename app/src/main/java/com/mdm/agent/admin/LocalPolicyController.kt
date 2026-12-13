@@ -10,6 +10,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.UserManager
 import com.mdm.agent.vpn.BlocklistRepository
+import com.mdm.agent.vpn.DnsConfigMode
 import com.mdm.agent.vpn.GuardState
 import com.mdm.agent.vpn.MdmVpnService
 import com.mdm.agent.vpn.Prefs
@@ -250,6 +251,92 @@ class LocalPolicyController(private val context: Context) {
             }
         }
         return true to "$okCount paquetes suspendidos vía Device Owner."
+    }
+
+    fun applyAutoDns(): Pair<Boolean, String> {
+        prefs.dnsConfigMode = DnsConfigMode.AUTO
+        prefs.upstreamDnsPrimary = "1.1.1.1"
+        prefs.upstreamDnsSecondary = "9.9.9.9"
+        prefs.privateDnsModeName = PrivateDnsMode.OPPORTUNISTIC.name
+        blocklistRepository.reload()
+
+        if (isDeviceOwner() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching { dpm.setGlobalPrivateDnsModeOpportunistic(admin) }
+        }
+        if (GuardState.active.get() && prefs.vpnMode == VpnMode.DNS_GUARD) {
+            MdmVpnService.rebuildIfActive(appContext)
+        }
+        val count = blocklistRepository.trackersCount
+        return true to "DNS Automático aplicado con trackers.txt ($count dominios)."
+    }
+
+    fun applyManualDns(rawServer: String): Pair<Boolean, String> {
+        val clean = rawServer.trim()
+        if (clean.isBlank() || clean.any { it.isWhitespace() }) {
+            return false to "Ingresa una IP (ej. 1.1.1.1) o servidor DNS válido (ej. dns.quad9.net)."
+        }
+
+        val isIpv4 = isValidIpv4(clean)
+        if (!isIpv4 && !clean.contains('.')) {
+            return false to "Formato DNS inválido. Usa una IPv4 (ej. 94.140.14.14) o un hostname (ej. dns.quad9.net)."
+        }
+
+        val resolvedIp = if (isIpv4) {
+            clean
+        } else {
+            runCatching {
+                InetAddress.getAllByName(clean)
+                    .firstOrNull { it is java.net.Inet4Address }
+                    ?.hostAddress
+            }.getOrNull()
+        }
+
+        if (!isIpv4 && resolvedIp == null && !isDeviceOwner()) {
+            return false to "No se pudo resolver $clean. Verifica la red o ingresa la IP del DNS."
+        }
+
+        prefs.dnsConfigMode = DnsConfigMode.MANUAL
+        prefs.manualDnsServer = clean
+        prefs.manualDnsResolvedIp = resolvedIp.orEmpty()
+        if (!resolvedIp.isNullOrBlank()) {
+            prefs.upstreamDnsPrimary = resolvedIp
+        }
+        if (!isIpv4) {
+            prefs.privateDnsModeName = PrivateDnsMode.SPECIFIED_HOST.name
+            prefs.privateDnsHost = clean
+        } else {
+            prefs.privateDnsModeName = PrivateDnsMode.OPPORTUNISTIC.name
+        }
+
+        blocklistRepository.reload()
+        if (GuardState.active.get() && prefs.vpnMode == VpnMode.DNS_GUARD) {
+            MdmVpnService.rebuildIfActive(appContext)
+        }
+
+        if (isDeviceOwner() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val code = runCatching {
+                if (isIpv4) {
+                    dpm.setGlobalPrivateDnsModeOpportunistic(admin)
+                } else {
+                    dpm.setGlobalPrivateDnsModeSpecifiedHost(admin, clean)
+                }
+            }.getOrDefault(-1)
+            if (code == DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR) {
+                return true to "DNS Manual aplicado: $clean"
+            }
+        }
+
+        val targetDetail = if (!isIpv4 && !resolvedIp.isNullOrBlank()) "$clean ($resolvedIp)" else clean
+        return true to "DNS Manual guardado ($targetDetail). Activa la VPN para aplicarlo sin Admin."
+    }
+
+    private fun isValidIpv4(value: String): Boolean {
+        val parts = value.split('.')
+        if (parts.size != 4) return false
+        return parts.all { part ->
+            val n = part.toIntOrNull() ?: return false
+            n in 0..255 && part == n.toString()
+        }
     }
 
     fun currentPrivateDnsMode(): PrivateDnsMode =

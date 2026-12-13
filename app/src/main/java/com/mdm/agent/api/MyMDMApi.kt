@@ -3,17 +3,35 @@ package com.mdm.agent.api
 import android.os.Build
 import com.mdm.agent.BuildConfig
 import com.mdm.agent.api.models.Policy
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLEncoder
+import java.net.UnknownHostException
 import java.security.MessageDigest
+import javax.net.ssl.SSLException
+
+data class EnrollApiResponse(
+    val deviceId: String,
+    val deviceToken: String,
+    val policy: Policy,
+    val serverMessage: String? = null
+)
 
 class MyMDMApi(private val serverUrl: String, private val credential: String? = null) {
+
     fun enroll(token: String): Pair<String, Pair<String, Policy>> {
+        val details = enrollDetailed(token)
+        return details.deviceId to (details.deviceToken to details.policy)
+    }
+
+    fun enrollDetailed(token: String): EnrollApiResponse {
         val body = JSONObject()
             .put("enrollment_token", token)
             .put("manufacturer", Build.MANUFACTURER ?: "")
@@ -26,10 +44,10 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         val json = request("POST", "/api/v1/device/enroll", body, false)
         val deviceId = json.optString("device_id").takeIf { it.isNotBlank() && it != "null" }
             ?: json.optString("id").takeIf { it.isNotBlank() && it != "null" }
-            ?: error("Respuesta de enrolamiento sin device_id")
+            ?: error("Respuesta de enrolamiento sin identificador de dispositivo")
         val deviceToken = json.optString("device_token").takeIf { it.isNotBlank() && it != "null" }
             ?: json.optString("token").takeIf { it.isNotBlank() && it != "null" }
-            ?: error("Respuesta de enrolamiento sin device_token")
+            ?: error("Respuesta de enrolamiento sin credencial del dispositivo")
         val policyObj = json.optJSONObject("policy")
         val policy = if (policyObj != null) {
             Policy.fromJson(policyObj)
@@ -46,7 +64,13 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
                 adminPinHash = null
             )
         }
-        return deviceId to (deviceToken to policy)
+        val serverMsg = extractPrimaryText(json)
+        return EnrollApiResponse(
+            deviceId = deviceId,
+            deviceToken = deviceToken,
+            policy = policy,
+            serverMessage = serverMsg
+        )
     }
 
     fun heartbeat(
@@ -81,7 +105,7 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         conn.readTimeout = 30000
         conn.doOutput = true
         conn.setRequestProperty("Accept", "application/json")
-        conn.setRequestProperty("Authorization", "Bearer ${credential ?: error("missing credential")}")
+        conn.setRequestProperty("Authorization", "Bearer ${credential ?: error("Falta credencial del dispositivo")}")
         conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
         conn.outputStream.use { output ->
             output.write("--$boundary\r\n".toByteArray())
@@ -90,9 +114,11 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
             output.write(bytes)
             output.write("\r\n--$boundary--\r\n".toByteArray())
         }
-        val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-        val text = stream.bufferedReader().use { it.readText() }
-        if (conn.responseCode !in 200..299) error("MDM-EU screenshot HTTP ${conn.responseCode}: $text")
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: runCatching { conn.inputStream }.getOrNull())
+        val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        conn.disconnect()
+        if (code !in 200..299) error(formatServerResponseMessage(code, text))
     }
 
     fun updateLocation(location: Map<String, Any?>) {
@@ -141,13 +167,16 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         conn.connectTimeout = 10000
         conn.readTimeout = 60000
         conn.setRequestProperty("Accept", "application/vnd.android.package-archive")
-        val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-        if (conn.responseCode !in 200..299) {
-            val text = stream.bufferedReader().use { it.readText() }
-            error("MDM-EU download HTTP ${conn.responseCode}: $text")
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            val errStream = conn.errorStream ?: runCatching { conn.inputStream }.getOrNull()
+            val text = errStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            conn.disconnect()
+            error(formatServerResponseMessage(code, text))
         }
         val buffer = ByteArrayOutputStream()
-        stream.use { input -> input.copyTo(buffer) }
+        conn.inputStream.use { input -> input.copyTo(buffer) }
+        conn.disconnect()
         return buffer.toByteArray()
     }
 
@@ -157,17 +186,19 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         conn.connectTimeout = 10000
         conn.readTimeout = 120000
         conn.setRequestProperty("Accept", "application/octet-stream")
-        conn.setRequestProperty("Authorization", "Bearer ${credential ?: error("missing credential")}")
-        val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-        if (conn.responseCode !in 200..299) {
-            val text = stream.bufferedReader().use { it.readText() }
-            error("MDM-EU library HTTP ${conn.responseCode}: $text")
+        conn.setRequestProperty("Authorization", "Bearer ${credential ?: error("Falta credencial del dispositivo")}")
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            val errStream = conn.errorStream ?: runCatching { conn.inputStream }.getOrNull()
+            val text = errStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            conn.disconnect()
+            error(formatServerResponseMessage(code, text))
         }
         destination.parentFile?.mkdirs()
         val temporary = File(destination.parentFile, destination.name + ".part")
         val digest = MessageDigest.getInstance("SHA-256")
         try {
-            stream.use { input ->
+            conn.inputStream.use { input ->
                 FileOutputStream(temporary).use { output ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                     while (true) {
@@ -179,10 +210,12 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
                     output.fd.sync()
                 }
             }
-            check(temporary.renameTo(destination)) { "Impossible de finaliser le téléchargement" }
+            conn.disconnect()
+            check(temporary.renameTo(destination)) { "No se pudo finalizar la descarga del archivo" }
             return digest.digest().joinToString("") { "%02x".format(it) }
         } catch (error: Exception) {
             temporary.delete()
+            conn.disconnect()
             throw error
         }
     }
@@ -196,7 +229,7 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
                 connectTimeout = 10000
                 readTimeout = 20000
                 setRequestProperty("Accept", "application/json")
-                if (auth) setRequestProperty("Authorization", "Bearer ${credential ?: error("missing credential")}")
+                if (auth) setRequestProperty("Authorization", "Bearer ${credential ?: error("Falta credencial del dispositivo")}")
                 if (body != null) {
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json")
@@ -215,8 +248,21 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
             val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: runCatching { conn.inputStream }.getOrNull())
             val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             conn.disconnect()
-            if (code !in 200..299) error("MDM-EU HTTP $code: ${text.ifBlank { "sin respuesta" }}")
-            return JSONObject(text)
+            if (code !in 200..299) {
+                error(formatServerResponseMessage(code, text))
+            }
+            if (text.isBlank()) {
+                return JSONObject()
+            }
+            val json = runCatching { JSONObject(text) }.getOrNull()
+                ?: error(formatServerResponseMessage(code, text))
+            val isErrorEnvelope = (json.has("ok") && !json.optBoolean("ok", true)) ||
+                (json.has("success") && !json.optBoolean("success", true)) ||
+                json.optString("status").equals("error", ignoreCase = true)
+            if (isErrorEnvelope) {
+                error(formatServerResponseMessage(code, text))
+            }
+            return json
         }
         error("Demasiadas redirecciones HTTP en $serverUrl")
     }
@@ -225,5 +271,218 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         runCatching { Build.getSerial() }.getOrNull()?.trim()?.takeUnless { it.isBlank() || it == Build.UNKNOWN }
     } else {
         null
+    }
+
+    companion object {
+        private val MESSAGE_KEYS = listOf(
+            "message",
+            "error",
+            "detail",
+            "msg",
+            "description",
+            "title",
+            "reason",
+            "status_message"
+        )
+
+        private val GENERIC_VALIDATION_MESSAGES = setOf(
+            "the given data was invalid.",
+            "validation error",
+            "validation failed"
+        )
+
+        fun formatServerResponseMessage(code: Int, rawBody: String): String {
+            val trimmed = rawBody.trim()
+            if (trimmed.isEmpty()) {
+                return defaultHttpMessage(code)
+            }
+
+            if (trimmed.startsWith("{")) {
+                val parsed = runCatching { com.mdm.agent.vpn.RemoteDnsJson.parseRawValue(trimmed) as? Map<*, *> }.getOrNull()
+                if (parsed != null) {
+                    val primary = extractPrimaryTextFromMap(parsed)
+                    val details = extractErrorsListFromAny(parsed["errors"])
+                    val formatted = when {
+                        details.isNotEmpty() && (primary == null || primary.lowercase() in GENERIC_VALIDATION_MESSAGES) ->
+                            details.joinToString(" · ")
+                        primary != null && details.isNotEmpty() -> {
+                            val extra = details.filterNot { it.equals(primary, ignoreCase = true) }
+                            if (extra.isEmpty()) primary else "$primary: ${extra.joinToString(" · ")}"
+                        }
+                        primary != null -> primary
+                        details.isNotEmpty() -> details.joinToString(" · ")
+                        else -> null
+                    }
+                    if (!formatted.isNullOrBlank()) {
+                        return if (code >= 500) "$formatted (HTTP $code)" else formatted
+                    }
+                    return defaultHttpMessage(code)
+                }
+            }
+
+            if (trimmed.startsWith("[")) {
+                val arr = runCatching { com.mdm.agent.vpn.RemoteDnsJson.parseRawValue(trimmed) as? List<*> }.getOrNull()
+                if (arr != null) {
+                    val items = extractErrorsListFromAny(arr)
+                    if (items.isNotEmpty()) return items.joinToString(" · ")
+                }
+                return defaultHttpMessage(code)
+            }
+
+            if (trimmed.startsWith("<") ||
+                trimmed.contains("<html", ignoreCase = true) ||
+                trimmed.contains("<!doctype", ignoreCase = true)
+            ) {
+                return defaultHttpMessage(code)
+            }
+
+            val normalized = trimmed.replace(Regex("\\s+"), " ").trim()
+            return if (normalized.length > 220) normalized.take(217) + "…" else normalized
+        }
+
+        fun cleanExceptionMessage(
+            error: Throwable,
+            fallback: String = "No se pudo completar la operación con el servidor."
+        ): String {
+            return when (error) {
+                is UnknownHostException -> "No se pudo encontrar el servidor. Verifica tu conexión a internet."
+                is ConnectException -> "No se pudo conectar con el servidor."
+                is SocketTimeoutException -> "Tiempo de espera agotado al conectar con el servidor."
+                is SSLException -> "Error de seguridad SSL al conectar con el servidor."
+                else -> {
+                    val raw = error.message?.trim().orEmpty()
+                    if (raw.isBlank()) return fallback
+                    val httpMatch = Regex("^MDM-EU(?:\\s+\\w+)?\\s+HTTP\\s+(\\d+):\\s*(.*)$", RegexOption.DOT_MATCHES_ALL)
+                        .matchEntire(raw)
+                    if (httpMatch != null) {
+                        val code = httpMatch.groupValues[1].toIntOrNull() ?: 0
+                        val body = httpMatch.groupValues[2].trim()
+                        return formatServerResponseMessage(code, body)
+                    }
+                    if (raw.startsWith("{") || raw.startsWith("[") || raw.startsWith("<")) {
+                        return formatServerResponseMessage(0, raw)
+                    }
+                    if (raw.contains("JSONException", ignoreCase = true) || raw.contains("cannot be converted to JSONObject", ignoreCase = true)) {
+                        return "El servidor devolvió una respuesta no válida."
+                    }
+                    raw
+                }
+            }
+        }
+
+        private fun extractPrimaryText(json: JSONObject): String? {
+            for (key in MESSAGE_KEYS) {
+                if (!json.has(key) || json.isNull(key)) continue
+                val value = json.opt(key)
+                when (value) {
+                    is JSONObject -> {
+                        val nested = extractPrimaryText(value)
+                        if (!nested.isNullOrBlank()) return nested
+                    }
+                    is JSONArray -> {
+                        val list = extractErrorsList(value)
+                        if (list.isNotEmpty()) return list.joinToString(" · ")
+                    }
+                    else -> {
+                        val text = value?.toString()?.trim().orEmpty()
+                        if (text.isNotBlank() && !text.equals("null", ignoreCase = true)) {
+                            return text
+                        }
+                    }
+                }
+            }
+            return null
+        }
+
+        private fun extractPrimaryTextFromMap(map: Map<*, *>): String? {
+            for (key in MESSAGE_KEYS) {
+                val value = map[key] ?: continue
+                when (value) {
+                    is Map<*, *> -> {
+                        val nested = extractPrimaryTextFromMap(value)
+                        if (!nested.isNullOrBlank()) return nested
+                    }
+                    is List<*> -> {
+                        val list = extractErrorsListFromAny(value)
+                        if (list.isNotEmpty()) return list.joinToString(" · ")
+                    }
+                    else -> {
+                        val text = value.toString().trim()
+                        if (text.isNotBlank() && !text.equals("null", ignoreCase = true)) {
+                            return text
+                        }
+                    }
+                }
+            }
+            return null
+        }
+
+        private fun extractErrorsListFromAny(node: Any?): List<String> {
+            val out = mutableListOf<String>()
+            when (node) {
+                is List<*> -> {
+                    for (item in node) {
+                        if (item is Map<*, *>) {
+                            extractPrimaryTextFromMap(item)?.let(out::add)
+                        } else if (item != null) {
+                            val s = item.toString().trim()
+                            if (s.isNotBlank() && !s.equals("null", ignoreCase = true)) out.add(s)
+                        }
+                    }
+                }
+                is Map<*, *> -> {
+                    for ((_, value) in node) {
+                        out.addAll(extractErrorsListFromAny(value))
+                    }
+                }
+                is String -> {
+                    val s = node.trim()
+                    if (s.isNotBlank() && !s.equals("null", ignoreCase = true)) out.add(s)
+                }
+            }
+            return out.distinct()
+        }
+
+        private fun extractErrorsList(node: Any?): List<String> {
+            val out = mutableListOf<String>()
+            when (node) {
+                is JSONArray -> {
+                    for (i in 0 until node.length()) {
+                        val item = node.opt(i) ?: continue
+                        if (item is JSONObject) {
+                            extractPrimaryText(item)?.let(out::add)
+                        } else {
+                            val s = item.toString().trim()
+                            if (s.isNotBlank() && !s.equals("null", ignoreCase = true)) out.add(s)
+                        }
+                    }
+                }
+                is JSONObject -> {
+                    val keys = node.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        out.addAll(extractErrorsList(node.opt(key)))
+                    }
+                }
+                is String -> {
+                    val s = node.trim()
+                    if (s.isNotBlank() && !s.equals("null", ignoreCase = true)) out.add(s)
+                }
+            }
+            return out.distinct()
+        }
+
+        private fun defaultHttpMessage(code: Int): String = when (code) {
+            400 -> "Solicitud inválida al servidor (HTTP 400)."
+            401 -> "Credencial o token no autorizado (HTTP 401)."
+            403 -> "Acceso denegado por el servidor (HTTP 403)."
+            404 -> "Recurso o token no encontrado en el servidor (HTTP 404)."
+            409 -> "Conflicto con el estado actual en el servidor (HTTP 409)."
+            422 -> "Datos o token rechazados por el servidor (HTTP 422)."
+            429 -> "Demasiadas solicitudes. Intenta de nuevo en unos segundos."
+            in 500..599 -> "Error interno del servidor (HTTP $code)."
+            0 -> "Respuesta no válida del servidor."
+            else -> "Error del servidor (HTTP $code)."
+        }
     }
 }

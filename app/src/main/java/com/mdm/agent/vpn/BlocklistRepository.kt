@@ -19,6 +19,7 @@ class BlocklistRepository(private val context: Context) {
     private val prefs = Prefs(context)
     val matcher = DomainMatcher()
 
+    private val customTrackersFile = File(context.filesDir, "trackers_custom.txt")
     private val customFile = File(context.filesDir, "custom_blocked.txt")
     private val allowFile = File(context.filesDir, "allowlist.txt")
     private val remoteBlockedFile = File(context.filesDir, "remote_dns_blocked.txt")
@@ -33,48 +34,71 @@ class BlocklistRepository(private val context: Context) {
     @Volatile var allowCount = 0; private set
     @Volatile var totalCount = 0; private set
 
+    fun hasCustomTrackersFile(): Boolean = customTrackersFile.exists() && customTrackersFile.length() > 0L
+
+    fun trackersDomains(): List<String> {
+        val set = if (hasCustomTrackersFile()) {
+            readDomains(customTrackersFile)
+        } else {
+            readAsset("blocklists/trackers.txt")
+        }
+        return set.sorted()
+    }
+
+    fun importTrackersTxt(uri: Uri): Int {
+        val rawText = context.contentResolver.openInputStream(uri)?.use { input ->
+            input.bufferedReader().readText()
+        }.orEmpty()
+        val imported = HashSet<String>()
+        for (raw in rawText.lineSequence()) {
+            if (imported.size >= MAX_IMPORT) break
+            var line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#") || line.startsWith("!")) continue
+            val parts = line.split(Regex("\\s+"))
+            if (parts.size >= 2 && (parts[0] == "0.0.0.0" || parts[0] == "127.0.0.1" || parts[0] == "::1")) {
+                line = parts[1]
+            }
+            val d = DomainMatcher.normalize(line) ?: continue
+            if (d == "localhost" || d.endsWith(".local")) continue
+            imported.add(d)
+        }
+        if (imported.isEmpty()) return 0
+        writeDomains(customTrackersFile, imported)
+        prefs.dnsConfigMode = DnsConfigMode.AUTO
+        reload()
+        return imported.size
+    }
+
+    fun resetTrackersTxt() {
+        runCatching {
+            if (customTrackersFile.exists()) customTrackersFile.delete()
+        }
+        prefs.dnsConfigMode = DnsConfigMode.AUTO
+        reload()
+    }
+
     @Synchronized
     fun reload() {
         val blocked = HashSet<String>(4096)
         val allow = HashSet<String>()
-        var ads = 0
         var trackers = 0
-        var adult = 0
-        var remote = 0
 
-        if (prefs.listAds) {
-            val set = readAsset("blocklists/ads.txt")
-            ads = set.size
-            blocked.addAll(set)
-        }
-        if (prefs.listTrackers) {
-            val set = readAsset("blocklists/trackers.txt")
+        if (prefs.dnsConfigMode == DnsConfigMode.AUTO) {
+            val set = if (hasCustomTrackersFile()) {
+                readDomains(customTrackersFile)
+            } else {
+                readAsset("blocklists/trackers.txt")
+            }
             trackers = set.size
             blocked.addAll(set)
         }
-        if (prefs.listAdult) {
-            val set = readAsset("blocklists/adult.txt")
-            adult = set.size
-            blocked.addAll(set)
-        }
-        if (prefs.remoteDnsEnabled) {
-            val remoteBlocked = readDomains(remoteBlockedFile)
-            val remoteAllowed = readDomains(remoteAllowFile)
-            remote = remoteBlocked.size
-            blocked.addAll(remoteBlocked)
-            allow.addAll(remoteAllowed)
-        }
 
-        val custom = readDomains(customFile)
-        blocked.addAll(custom)
-        allow.addAll(readDomains(allowFile))
-
-        adsCount = ads
+        adsCount = 0
         trackersCount = trackers
-        adultCount = adult
-        customCount = custom.size
-        remoteCount = remote
-        allowCount = allow.size
+        adultCount = 0
+        customCount = if (hasCustomTrackersFile()) trackers else 0
+        remoteCount = 0
+        allowCount = 0
         totalCount = blocked.size
         matcher.load(blocked, allow)
         GuardState.domainsLoaded = blocked.size
@@ -87,21 +111,9 @@ class BlocklistRepository(private val context: Context) {
 
     fun remoteDomains(): List<String> = readDomains(remoteBlockedFile).sorted()
 
-    fun blacklistDomains(): List<String> {
-        val all = HashSet<String>(readDomains(customFile))
-        if (prefs.remoteDnsEnabled) {
-            all.addAll(readDomains(remoteBlockedFile))
-        }
-        return all.sorted()
-    }
+    fun blacklistDomains(): List<String> = trackersDomains()
 
-    fun allowDomains(): List<String> {
-        val all = HashSet<String>(readDomains(allowFile))
-        if (prefs.remoteDnsEnabled) {
-            all.addAll(readDomains(remoteAllowFile))
-        }
-        return all.sorted()
-    }
+    fun allowDomains(): List<String> = emptyList()
 
     fun syncRemoteJson(url: String = prefs.remoteDnsUrl): RemoteDnsSyncResult {
         val targetUrl = url.trim().ifBlank { Prefs.DEFAULT_REMOTE_DNS_URL }

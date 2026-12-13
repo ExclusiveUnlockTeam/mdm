@@ -2,10 +2,15 @@ package com.mdm.agent.vpn
 
 import android.content.Context
 
+enum class DnsConfigMode(val label: String) {
+    AUTO("DNS Automático"),
+    MANUAL("DNS Manual")
+}
+
 enum class VpnMode(val label: String, val description: String) {
     DNS_GUARD(
         "Guardián DNS",
-        "Filtra anuncios, rastreadores, adultos y dominios personalizados en todas las apps."
+        "Aplica el DNS configurado y la lista trackers.txt sin necesidad de Admin."
     ),
     APP_FIREWALL(
         "Firewall Apps (Wi-Fi / Datos)",
@@ -25,8 +30,21 @@ class Prefs(context: Context) {
             .getOrDefault(VpnMode.DNS_GUARD)
         set(value) = prefs.edit().putString("vpn_mode", value.name).apply()
 
+    var dnsConfigMode: DnsConfigMode
+        get() = runCatching { DnsConfigMode.valueOf(prefs.getString("dns_config_mode", DnsConfigMode.AUTO.name)!!) }
+            .getOrDefault(DnsConfigMode.AUTO)
+        set(value) = prefs.edit().putString("dns_config_mode", value.name).apply()
+
+    var manualDnsServer: String
+        get() = prefs.getString("manual_dns_server", "") ?: ""
+        set(value) = prefs.edit().putString("manual_dns_server", value.trim()).apply()
+
+    var manualDnsResolvedIp: String
+        get() = prefs.getString("manual_dns_resolved_ip", "") ?: ""
+        set(value) = prefs.edit().putString("manual_dns_resolved_ip", value.trim()).apply()
+
     var listAds: Boolean
-        get() = prefs.getBoolean("list_ads", true)
+        get() = prefs.getBoolean("list_ads", false)
         set(value) = prefs.edit().putBoolean("list_ads", value).apply()
 
     var listTrackers: Boolean
@@ -49,8 +67,13 @@ class Prefs(context: Context) {
         get() = prefs.getString("upstream_dns_secondary", "9.9.9.9") ?: "9.9.9.9"
         set(value) = prefs.edit().putString("upstream_dns_secondary", value.trim().ifBlank { "9.9.9.9" }).apply()
 
-    fun upstreamServers(): List<String> =
-        listOf(upstreamDnsPrimary, upstreamDnsSecondary).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    fun upstreamServers(): List<String> {
+        if (dnsConfigMode == DnsConfigMode.MANUAL) {
+            val manualIp = manualDnsResolvedIp.trim()
+            if (manualIp.isNotEmpty()) return listOf(manualIp)
+        }
+        return listOf("1.1.1.1", "9.9.9.9")
+    }
 
     fun wifiBlockedPackages(): Set<String> =
         prefs.getStringSet("wifi_blocked_pkgs", emptySet())?.toSet().orEmpty()
@@ -130,7 +153,7 @@ class Prefs(context: Context) {
         set(value) = prefs.edit().putBoolean("always_on_vpn_lockdown", value).apply()
 
     var remoteDnsEnabled: Boolean
-        get() = prefs.getBoolean("remote_dns_enabled", true)
+        get() = prefs.getBoolean("remote_dns_enabled", false)
         set(value) = prefs.edit().putBoolean("remote_dns_enabled", value).apply()
 
     var remoteDnsUrl: String

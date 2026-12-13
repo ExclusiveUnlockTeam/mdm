@@ -32,16 +32,23 @@ class EnrollmentManager(private val context: Context) {
     private val storage = SecureStorage(appContext)
 
     fun enroll(serverUrl: String, token: String, fromProvisioning: Boolean = false): Policy {
+        return enrollDetailedInternal(serverUrl, token, fromProvisioning).first
+    }
+
+    private fun enrollDetailedInternal(
+        serverUrl: String,
+        token: String,
+        fromProvisioning: Boolean
+    ): Pair<Policy, String?> {
         val normalizedUrl = normalizeServerUrl(serverUrl)
             ?: throw IllegalArgumentException("URL de servidor inválida")
         val cleanToken = token.trim()
         require(isValidCredential(cleanToken, fromProvisioning)) {
             if (fromProvisioning) INVALID_PROVISIONING_MESSAGE else INVALID_CODE_MESSAGE
         }
-        val (deviceId, credentialAndPolicy) = MyMDMApi(normalizedUrl).enroll(cleanToken)
-        val (credential, policy) = credentialAndPolicy
-        storage.saveEnrollment(normalizedUrl, deviceId, credential, policy)
-        return policy
+        val response = MyMDMApi(normalizedUrl).enrollDetailed(cleanToken)
+        storage.saveEnrollment(normalizedUrl, response.deviceId, response.deviceToken, response.policy)
+        return response.policy to response.serverMessage
     }
 
     /**
@@ -72,7 +79,7 @@ class EnrollmentManager(private val context: Context) {
         }
 
         return runCatching {
-            val policy = enroll(normalizedUrl, effectiveToken, provisioning)
+            val (policy, serverMessage) = enrollDetailedInternal(normalizedUrl, effectiveToken, provisioning)
             val policyManager = PolicyManager(appContext)
             if (policyManager.isDeviceOwner()) {
                 policyManager.resumeKiosk()
@@ -83,12 +90,19 @@ class EnrollmentManager(private val context: Context) {
             ProvisioningExtrasStore.clear(appContext)
             DeviceSyncService.start(appContext)
             val org = policy.organizationName.takeIf { it.isNotBlank() } ?: "MDM-EU"
+            val msg = serverMessage?.takeIf { it.isNotBlank() }
+                ?: "Dispositivo enrolado en $org (Política Rev. ${policy.revision})."
             EnrollmentResult.Success(
                 policy = policy,
-                message = "Dispositivo enrolado en $org (Política Rev. ${policy.revision})."
+                message = msg
             )
         }.getOrElse { error ->
-            EnrollmentResult.Failure(error.message ?: "No se pudo completar el enrolamiento con el servidor.")
+            EnrollmentResult.Failure(
+                MyMDMApi.cleanExceptionMessage(
+                    error,
+                    "No se pudo completar el enrolamiento con el servidor."
+                )
+            )
         }
     }
 

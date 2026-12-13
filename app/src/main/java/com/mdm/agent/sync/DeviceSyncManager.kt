@@ -132,7 +132,12 @@ class DeviceSyncManager(private val context: Context) {
         } catch (e: Exception) {
             Log.e("MDM-EU", "sync failed: ${e.message}")
             current?.let { PolicyManager(appContext).apply(it) }
-            Result(attempted = true, changed = false, policy = current, error = e.message)
+            Result(
+                attempted = true,
+                changed = false,
+                policy = current,
+                error = MyMDMApi.cleanExceptionMessage(e, "No se pudo sincronizar con el servidor.")
+            )
         }
     }
 

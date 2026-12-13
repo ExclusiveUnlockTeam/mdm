@@ -3,6 +3,7 @@ package com.mdm.agent.ui.screens
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -32,7 +33,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.BatteryStd
@@ -50,7 +51,6 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Wifi
@@ -147,6 +147,7 @@ fun KioskTopHeader(
     onWifiClick: () -> Unit,
     onSyncClick: () -> Unit,
     onOpenMaintenance: () -> Unit,
+    onOpenAppsFirewall: () -> Unit,
     onRequestExit: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -293,6 +294,15 @@ fun KioskTopHeader(
                             onOpenMaintenance()
                         }
                     )
+                    DropdownMenuItem(
+                        text = { Text("Sección Apps") },
+                        leadingIcon = { Icon(Icons.Rounded.Apps, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenAppsFirewall()
+                        },
+                        modifier = Modifier.testTag("menu_apps_section_item")
+                    )
                     if (kioskActive) {
                         DropdownMenuItem(
                             text = { Text("Salir del modo kiosco") },
@@ -315,9 +325,7 @@ private enum class DashboardTab(
 ) {
     HOME("Inicio", Icons.Rounded.Home),
     VPN_DNS("VPN / DNS", Icons.Rounded.Dns),
-    APPS_FIREWALL("Apps / Red", Icons.Rounded.Apps),
-    RESTRICTIONS("Restricciones", Icons.Rounded.Security),
-    OTA_ZIP("OTA / ZIP", Icons.Rounded.SystemUpdate)
+    RESTRICTIONS("Restricciones", Icons.Rounded.Security)
 }
 
 @Composable
@@ -330,7 +338,6 @@ fun AgentDashboardScreen(
     isSyncing: Boolean,
     onEnrollmentChanged: () -> Unit,
     onSyncNow: () -> Unit,
-    onOpenMaintenance: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -477,67 +484,18 @@ fun AgentDashboardScreen(
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Button(
-                                                onClick = onSyncNow,
-                                                enabled = !isSyncing,
-                                                shape = RoundedCornerShape(14.dp),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(48.dp)
-                                                    .testTag("dashboard_sync_button")
-                                            ) {
-                                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text(if (isSyncing) "Sincronizando…" else "Sincronizar")
-                                            }
-                                            OutlinedButton(
-                                                onClick = onOpenMaintenance,
-                                                shape = RoundedCornerShape(14.dp),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(48.dp)
-                                                    .testTag("dashboard_maintenance_button")
-                                            ) {
-                                                Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(18.dp))
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text("Mantenimiento")
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            item {
-                                Card(
-                                    shape = RoundedCornerShape(18.dp),
-                                    colors = CardDefaults.cardColors(containerColor = PgSurface),
-                                    border = BorderStroke(1.dp, PgLine),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .widthIn(max = 640.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(14.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text("Permisos y Mantenimiento", style = MaterialTheme.typography.titleMedium)
-                                            Text(
-                                                text = "Revisa permisos de sistema, accesibilidad e instalación de APK.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        OutlinedButton(
-                                            onClick = onOpenMaintenance,
-                                            modifier = Modifier.testTag("dashboard_maintenance_button")
+                                        Button(
+                                            onClick = onSyncNow,
+                                            enabled = !isSyncing,
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("dashboard_sync_button")
                                         ) {
-                                            Text("Abrir")
+                                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(if (isSyncing) "Sincronizando…" else "Sincronizar")
                                         }
                                     }
                                 }
@@ -546,9 +504,7 @@ fun AgentDashboardScreen(
                     }
                 }
                 DashboardTab.VPN_DNS -> VpnDnsTab(controller = controller, modifier = contentModifier)
-                DashboardTab.APPS_FIREWALL -> AppNetworkFirewallTab(controller = controller, modifier = contentModifier)
                 DashboardTab.RESTRICTIONS -> RestrictionsTab(controller = controller, modifier = contentModifier)
-                DashboardTab.OTA_ZIP -> RemoteOtaTab(modifier = contentModifier)
             }
         }
 
@@ -839,3 +795,52 @@ fun KioskAppsListScreen(
         }
     }
 }
+
+@Composable
+fun AppsFirewallSubScreen(
+    controller: LocalPolicyController,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BackHandler(onBack = onBack)
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(PgBg)
+            .windowInsetsPadding(WindowInsets.navigationBars)
+    ) {
+        Surface(
+            color = PgSurface,
+            border = BorderStroke(1.dp, PgLine),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("apps_section_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Volver"
+                    )
+                }
+                Text(
+                    text = "Sección Apps",
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+        }
+        AppNetworkFirewallTab(
+            controller = controller,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+

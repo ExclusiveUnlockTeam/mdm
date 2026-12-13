@@ -44,10 +44,12 @@ object RemoteDnsJson {
         MOBILE_BLOCK_PACKAGE
     }
 
+    internal fun parseRawValue(rawJson: String): Any? = JsonParser(rawJson).parseValue()
+
     fun parse(rawJson: String): RemoteDnsRules {
         val trimmed = rawJson.trim()
         require(trimmed.isNotEmpty()) { "El archivo JSON está vacío." }
-        val parsed = JsonParser(trimmed).parseValue()
+        val parsed = parseRawValue(trimmed)
         val blocked = LinkedHashSet<String>()
         val allowed = LinkedHashSet<String>()
         val blockedPackages = LinkedHashSet<String>()

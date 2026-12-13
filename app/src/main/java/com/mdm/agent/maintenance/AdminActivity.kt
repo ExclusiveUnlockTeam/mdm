@@ -47,7 +47,6 @@ import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -92,7 +91,6 @@ import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.sync.DeviceSyncManager
 import com.mdm.agent.ui.components.EnrollmentCard
 import com.mdm.agent.ui.screens.AppNetworkFirewallTab
-import com.mdm.agent.ui.screens.RemoteOtaTab
 import com.mdm.agent.ui.screens.RestrictionsTab
 import com.mdm.agent.ui.screens.VpnDnsTab
 import com.mdm.agent.ui.theme.JetBrainsMonoFamily
@@ -162,6 +160,9 @@ class AdminActivity : ComponentActivity() {
         policyManager = PolicyManager(this)
         enrollmentManager = EnrollmentManager(this)
         localController = LocalPolicyController(this)
+        if (intent.getBooleanExtra(EXTRA_OPEN_APPS, false)) {
+            selectedAdminTab = TAB_HIDDEN_APPS
+        }
         if (storage.policy()?.adminPinHash.isNullOrBlank()) {
             maintenanceUnlocked = true
         }
@@ -228,7 +229,7 @@ class AdminActivity : ComponentActivity() {
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Mantenimiento MDM-EU",
+                            text = if (selectedAdminTab == TAB_HIDDEN_APPS) "Sección Apps" else "Mantenimiento MDM-EU",
                             style = MaterialTheme.typography.titleMedium,
                             color = PgOnAccent
                         )
@@ -243,15 +244,21 @@ class AdminActivity : ComponentActivity() {
 
             if (!maintenanceUnlocked) {
                 PinGateScreen()
+            } else if (selectedAdminTab == TAB_HIDDEN_APPS) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                ) {
+                    AppNetworkFirewallTab(controller = localController)
+                }
             } else {
                 Column(modifier = Modifier.weight(1f)) {
                     Box(modifier = Modifier.weight(1f)) {
                         when (selectedAdminTab) {
                             0 -> MaintenanceDashboardScreen(tick)
                             1 -> VpnDnsTab(controller = localController)
-                            2 -> AppNetworkFirewallTab(controller = localController)
-                            3 -> RestrictionsTab(controller = localController)
-                            else -> RemoteOtaTab()
+                            else -> RestrictionsTab(controller = localController)
                         }
                     }
                     NavigationBar(
@@ -261,9 +268,7 @@ class AdminActivity : ComponentActivity() {
                         val tabs = listOf(
                             "General" to Icons.Rounded.Home,
                             "VPN / DNS" to Icons.Rounded.Dns,
-                            "Apps / Red" to Icons.Rounded.Apps,
-                            "Restricciones" to Icons.Rounded.Security,
-                            "OTA / ZIP" to Icons.Rounded.SystemUpdate
+                            "Restricciones" to Icons.Rounded.Security
                         )
                         tabs.forEachIndexed { idx, (label, icon) ->
                             NavigationBarItem(
@@ -394,7 +399,10 @@ class AdminActivity : ComponentActivity() {
     private fun MaintenanceDashboardScreen(@Suppress("UNUSED_PARAMETER") tick: Int) {
         val policy = storage.policy()
         val record = enrollmentManager.currentRecord()
-        val runtimePermissions = remember { PermissionHelper.labeledRuntimePermissions() }
+        val vpnOptionActivated = PermissionHelper.isNetworkOrVpnActivated(this)
+        val runtimePermissions = remember(vpnOptionActivated) {
+            PermissionHelper.labeledRuntimePermissions(includeNetwork = vpnOptionActivated)
+        }
         val allRuntimePermissionsGranted = PermissionHelper.allRuntimePermissionsGranted(this)
         val installSourceAllowed = PermissionHelper.isInstallPackagesGranted(this)
         val backgroundCaptureAllowed = PermissionHelper.isAccessibilityCaptureGranted(this)
@@ -568,18 +576,20 @@ class AdminActivity : ComponentActivity() {
                 )
             }
 
-            item {
-                PermissionStatusCard(
-                    title = "VPN Local y Firewall por App",
-                    description = "Permite filtrar DNS y bloquear Wi-Fi o datos por app sin Admin.",
-                    granted = vpnPrepared,
-                    actionLabel = if (!vpnPrepared) "Autorizar VPN" else null,
-                    onAction = {
-                        VpnService.prepare(this@AdminActivity)?.let { vpnIntent ->
-                            vpnPermissionLauncher.launch(vpnIntent)
+            if (vpnOptionActivated || vpnPrepared) {
+                item {
+                    PermissionStatusCard(
+                        title = "VPN Local y Firewall por App",
+                        description = "Permite filtrar DNS y bloquear Wi-Fi o datos por app sin Admin.",
+                        granted = vpnPrepared,
+                        actionLabel = if (!vpnPrepared && vpnOptionActivated) "Autorizar VPN" else null,
+                        onAction = {
+                            VpnService.prepare(this@AdminActivity)?.let { vpnIntent ->
+                                vpnPermissionLauncher.launch(vpnIntent)
+                            }
                         }
-                    }
-                )
+                    )
+                }
             }
 
             item {
@@ -902,6 +912,8 @@ class AdminActivity : ComponentActivity() {
     }
 
     companion object {
+        const val EXTRA_OPEN_APPS = "open_apps_section"
+        private const val TAB_HIDDEN_APPS = 99
         private const val REQUEST_NONE = 0
         private const val REQUEST_ACCESSIBILITY = 3001
         private const val REQUEST_APP_DETAILS = 3002

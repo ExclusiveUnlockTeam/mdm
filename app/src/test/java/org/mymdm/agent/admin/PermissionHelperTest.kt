@@ -9,16 +9,22 @@ import org.junit.Test
 class PermissionHelperTest {
 
     @Test
-    fun foregroundRuntimePermissions_doesNotBundleBackgroundLocationAndIncludesCorePermissions() {
-        val fg = PermissionHelper.foregroundRuntimePermissions()
-        assertTrue(Manifest.permission.ACCESS_COARSE_LOCATION in fg)
-        assertTrue(Manifest.permission.ACCESS_FINE_LOCATION in fg)
-        assertTrue(Manifest.permission.READ_PHONE_STATE in fg)
-        assertFalse(Manifest.permission.ACCESS_BACKGROUND_LOCATION in fg)
+    fun foregroundRuntimePermissions_excludesNearbyWifiUnlessNetworkActivated() {
+        val defaultFg = PermissionHelper.foregroundRuntimePermissions()
+        assertTrue(Manifest.permission.ACCESS_COARSE_LOCATION in defaultFg)
+        assertTrue(Manifest.permission.ACCESS_FINE_LOCATION in defaultFg)
+        assertTrue(Manifest.permission.READ_PHONE_STATE in defaultFg)
+        assertFalse(Manifest.permission.ACCESS_BACKGROUND_LOCATION in defaultFg)
+        assertFalse(Manifest.permission.NEARBY_WIFI_DEVICES in defaultFg)
+
+        val networkFg = PermissionHelper.foregroundRuntimePermissions(includeNetwork = true)
+        assertTrue(Manifest.permission.ACCESS_COARSE_LOCATION in networkFg)
+        assertTrue(Manifest.permission.ACCESS_FINE_LOCATION in networkFg)
+        assertTrue(Manifest.permission.READ_PHONE_STATE in networkFg)
     }
 
     @Test
-    fun pendingStepsForBatch_manualMode_includesAllStepsInUnifiedOrder() {
+    fun pendingStepsForBatch_manualMode_omitsVpnUntilOptionActivated() {
         val steps = PermissionHelper.pendingStepsForBatch(
             isDeviceOwner = false,
             supportsBackgroundLocation = true,
@@ -33,7 +39,6 @@ class PermissionHelperTest {
             listOf(
                 PermissionStep.FOREGROUND_RUNTIME,
                 PermissionStep.BACKGROUND_LOCATION,
-                PermissionStep.VPN,
                 PermissionStep.INSTALL_PACKAGES,
                 PermissionStep.ACCESSIBILITY
             ),
@@ -42,7 +47,23 @@ class PermissionHelperTest {
     }
 
     @Test
-    fun pendingStepsForBatch_deviceOwner_skipsRuntimePermissions() {
+    fun pendingStepsForBatch_includesVpnOnlyWhenActivated() {
+        val steps = PermissionHelper.pendingStepsForBatch(
+            isDeviceOwner = false,
+            supportsBackgroundLocation = true,
+            foregroundRuntimeGranted = true,
+            backgroundLocationGranted = true,
+            vpnPrepared = false,
+            installPackagesGranted = true,
+            accessibilityGranted = true,
+            includeVpn = true
+        )
+
+        assertEquals(listOf(PermissionStep.VPN), steps)
+    }
+
+    @Test
+    fun pendingStepsForBatch_deviceOwner_skipsRuntimePermissionsAndVpnByDefault() {
         val steps = PermissionHelper.pendingStepsForBatch(
             isDeviceOwner = true,
             supportsBackgroundLocation = true,
@@ -55,7 +76,6 @@ class PermissionHelperTest {
 
         assertEquals(
             listOf(
-                PermissionStep.VPN,
                 PermissionStep.INSTALL_PACKAGES,
                 PermissionStep.ACCESSIBILITY
             ),
