@@ -93,28 +93,33 @@ data class Policy(
 
     companion object {
         fun fromJson(json: JSONObject): Policy {
-            val origins = json.optJSONArray("allowed_origins") ?: JSONArray()
-            val apps = json.optJSONArray("allowed_apps") ?: JSONArray()
-            val library = json.optJSONArray("library_items") ?: JSONArray()
+            val source = if (!json.has("revision") && json.optJSONObject("policy") != null) {
+                json.getJSONObject("policy")
+            } else {
+                json
+            }
+            val origins = source.optJSONArray("allowed_origins") ?: JSONArray()
+            val apps = source.optJSONArray("allowed_apps") ?: JSONArray()
+            val library = source.optJSONArray("library_items") ?: JSONArray()
             return Policy(
-                revision = json.getInt("revision"),
-                kioskEnabled = json.optBoolean("kiosk_enabled", false),
-                kioskType = json.optString("kiosk_type", "web"),
-                url = json.optString("url", ""),
+                revision = source.getInt("revision"),
+                kioskEnabled = source.optBoolean("kiosk_enabled", false),
+                kioskType = source.optString("kiosk_type", "web"),
+                url = source.optString("url", ""),
                 allowedOrigins = (0 until origins.length()).map { origins.getString(it) },
-                orientation = json.optString("orientation", "auto"),
-                keepScreenOn = json.optBoolean("keep_screen_on", true),
-                adminPinEnabled = json.optBoolean("admin_pin_enabled", false),
-                adminPinHash = if (json.has("admin_pin_hash") && !json.isNull("admin_pin_hash")) json.getString("admin_pin_hash") else null,
+                orientation = source.optString("orientation", "auto"),
+                keepScreenOn = source.optBoolean("keep_screen_on", true),
+                adminPinEnabled = source.optBoolean("admin_pin_enabled", false),
+                adminPinHash = if (source.has("admin_pin_hash") && !source.isNull("admin_pin_hash")) source.getString("admin_pin_hash") else null,
                 allowedApps = (0 until apps.length()).map { apps.getString(it) }.distinct(),
                 libraryItems = (0 until library.length()).map { LibraryItem.fromJson(library.getJSONObject(it)) }.distinctBy { it.sha256 },
-                syncIntervalMinutes = normalizeSyncInterval(json.optInt("sync_interval_minutes", 5)),
-                launcherBackgroundColor = normalizedBackgroundColor(json.optString("launcher_background_color", "#7E7F7B")),
-                launcherBackground = json.optJSONObject("launcher_background")?.let(LibraryItem::fromJson),
-                launcherAutoGrantPermissions = json.optBoolean("launcher_auto_grant_permissions", true),
-                defaultVolume = json.optNullablePercentage("default_volume"),
-                defaultBrightness = json.optNullablePercentage("default_brightness"),
-                organizationName = json.optString("organization_name", "").takeUnless { it == "null" }?.trim().orEmpty()
+                syncIntervalMinutes = normalizeSyncInterval(source.optInt("sync_interval_minutes", 5)),
+                launcherBackgroundColor = normalizedBackgroundColor(source.optString("launcher_background_color", "#7E7F7B")),
+                launcherBackground = source.optJSONObject("launcher_background")?.let(LibraryItem::fromJson),
+                launcherAutoGrantPermissions = source.optBoolean("launcher_auto_grant_permissions", true),
+                defaultVolume = source.optNullablePercentage("default_volume"),
+                defaultBrightness = source.optNullablePercentage("default_brightness"),
+                organizationName = source.optString("organization_name", "").takeUnless { it == "null" }?.trim().orEmpty()
             )
         }
 

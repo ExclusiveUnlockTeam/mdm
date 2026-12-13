@@ -18,6 +18,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.mdm.agent.admin.PolicyManager
 import com.mdm.agent.api.MyMDMApi
+import com.mdm.agent.api.ServerHttpException
 import com.mdm.agent.api.models.Policy
 import com.mdm.agent.kiosk.KioskScreenSnapshot
 import com.mdm.agent.library.DeviceLibraryManager
@@ -25,6 +26,7 @@ import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.vpn.BlocklistRepository
 import com.mdm.agent.vpn.MdmVpnService
 import com.mdm.agent.vpn.Prefs
+import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -135,15 +137,43 @@ class DeviceSyncManager(private val context: Context) {
             }
             refreshRemoteDnsIfDue(appContext)
             val telemetry = DeviceTelemetry.collect(appContext)
-            val heartbeat = api.heartbeat(
-                current?.revision ?: 0,
-                current?.kioskEnabled == true && !PolicyManager(appContext).isPaused(),
-                telemetry.batteryLevel,
-                telemetry.batteryCharging,
-                telemetry.volumeLevel,
-                telemetry.brightnessLevel,
-                telemetry.metrics,
+            val isPaused = PolicyManager(appContext).isPaused()
+            val minimalMetrics = JSONObject().put(
+                "device_owner",
+                telemetry.metrics.optBoolean("device_owner", false),
             )
+            val heartbeat = sendHeartbeatWithFallback(
+                send = { metricsPayload ->
+                    api.heartbeat(
+                        current?.revision ?: 0,
+                        current?.kioskEnabled == true && !isPaused,
+                        telemetry.batteryLevel,
+                        telemetry.batteryCharging,
+                        telemetry.volumeLevel,
+                        telemetry.brightnessLevel,
+                        metricsPayload,
+                    )
+                },
+                fullMetrics = telemetry.metrics,
+                minimalMetrics = minimalMetrics,
+                onWarn = { msg -> Log.w("MDM-EU", msg) },
+            )
+
+            if (heartbeat == null) {
+                val policy = api.policy()
+                val changed = current == null || policy != current
+                storage.savePolicy(policy)
+                syncPrefs.edit().putInt(KEY_CONSECUTIVE_FAILURES, 0).apply()
+                DeviceLibraryManager(appContext).reconcile(api, policy)
+                PolicyManager(appContext).apply(policy)
+                if (changed) {
+                    runCatching { api.postPolicyStatus(policy.revision, "applied", null) }
+                        .onFailure { Log.w("MDM-EU", "policy status report failed: ${it.message}") }
+                }
+                Log.i("MDM-EU", "policy fallback sync ok changed=$changed revision=${policy.revision}")
+                return Result(attempted = true, changed = changed, policy = policy, error = null)
+            }
+
             storage.markSynced()
             syncPrefs.edit().putInt(KEY_CONSECUTIVE_FAILURES, 0).apply()
 
@@ -151,7 +181,7 @@ class DeviceSyncManager(private val context: Context) {
             if (resetId != null) {
                 val manager = appContext.getSystemService(DevicePolicyManager::class.java)
                 if (!manager.isDeviceOwnerApp(appContext.packageName)) {
-                    api.resetStatus(resetId, "failed", "MDM-EU no es Device Owner")
+                    runCatching { api.resetStatus(resetId, "failed", "MDM-EU no es Device Owner") }
                     return Result(true, false, current, "Factory reset requires Device Owner")
                 }
                 // Claim before invoking Android. A lost acknowledgement must never trigger a wipe.
@@ -163,12 +193,12 @@ class DeviceSyncManager(private val context: Context) {
                         manager.wipeData(0)
                     }
                 } catch (e: Exception) {
-                    api.resetStatus(resetId, "failed", (e.message ?: e.javaClass.simpleName).take(2000))
+                    runCatching { api.resetStatus(resetId, "failed", (e.message ?: e.javaClass.simpleName).take(2000)) }
                     throw e
                 }
                 return Result(true, false, current, null)
             }
-            val organizationChanged = heartbeat.optString("organization_name", current?.organizationName.orEmpty()) != current?.organizationName.orEmpty()
+            val organizationChanged = hasOrganizationChanged(heartbeat, current?.organizationName.orEmpty())
             val changed = heartbeat.optBoolean("policy_changed", false) || organizationChanged
             val command = heartbeat.optJSONObject("command")
             KioskScreenSnapshot.uploadPending(appContext, api)
@@ -179,7 +209,8 @@ class DeviceSyncManager(private val context: Context) {
                 storage.savePolicy(policy)
                 DeviceLibraryManager(appContext).reconcile(api, policy)
                 PolicyManager(appContext).apply(policy)
-                api.postPolicyStatus(policy.revision, "applied", null)
+                runCatching { api.postPolicyStatus(policy.revision, "applied", null) }
+                    .onFailure { Log.w("MDM-EU", "policy status report failed: ${it.message}") }
                 Log.i("MDM-EU", "policy applied revision=${policy.revision} kiosk=${policy.kioskEnabled}")
                 Result(attempted = true, changed = true, policy = policy, error = null)
             } else {
@@ -256,6 +287,44 @@ class DeviceSyncManager(private val context: Context) {
             runCatching {
                 appContext.getSystemService(JobScheduler::class.java)?.cancel(SYNC_JOB_ID)
             }
+        }
+
+        internal fun <M, R> sendHeartbeatWithFallback(
+            send: (metrics: M) -> R,
+            fullMetrics: M,
+            minimalMetrics: M,
+            onWarn: (String) -> Unit = {},
+        ): R? {
+            return try {
+                send(fullMetrics)
+            } catch (e: ServerHttpException) {
+                if (e.statusCode !in 500..599) throw e
+                onWarn("heartbeat with full metrics failed (HTTP ${e.statusCode}), retrying minimal metrics")
+                try {
+                    send(minimalMetrics)
+                } catch (fallbackError: ServerHttpException) {
+                    if (fallbackError.statusCode !in 500..599) throw fallbackError
+                    onWarn("heartbeat minimal metrics failed (HTTP ${fallbackError.statusCode}), falling back to policy")
+                    null
+                }
+            }
+        }
+
+        internal fun hasOrganizationChanged(heartbeat: JSONObject, currentOrganization: String): Boolean {
+            val rawOrg = if (heartbeat.has("organization_name") && !heartbeat.isNull("organization_name")) {
+                heartbeat.optString("organization_name", "")
+            } else {
+                null
+            }
+            return hasOrganizationChanged(rawOrg, currentOrganization)
+        }
+
+        internal fun hasOrganizationChanged(serverOrganization: String?, currentOrganization: String): Boolean {
+            val serverOrg = serverOrganization?.trim().orEmpty()
+            if (serverOrg.isEmpty() || serverOrg.equals("null", ignoreCase = true)) {
+                return false
+            }
+            return serverOrg != currentOrganization.trim()
         }
 
         internal fun isNetworkAvailable(context: Context): Boolean {

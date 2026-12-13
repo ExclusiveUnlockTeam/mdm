@@ -17,6 +17,11 @@ import java.net.UnknownHostException
 import java.security.MessageDigest
 import javax.net.ssl.SSLException
 
+class ServerHttpException(
+    val statusCode: Int,
+    message: String,
+) : IllegalStateException(message)
+
 data class EnrollApiResponse(
     val deviceId: String,
     val deviceToken: String,
@@ -131,26 +136,18 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
     }
 
     fun commandStatus(id: String, status: String, error: String? = null, metrics: Map<String, Any?>? = null) {
-        val body = JSONObject()
-            .put("command_id", id)
-            .put("status", status)
-            .put("error", error)
-        if (metrics != null) {
-            body.put("metrics", JSONObject().apply {
-                metrics.forEach { (key, value) -> put(key, value ?: JSONObject.NULL) }
-            })
-        }
+        val body = buildCommandStatusPayload(id, status, error, metrics)
         request("POST", "/api/v1/device/command/status", body, true)
     }
 
     fun resetStatus(id: String, status: String, error: String? = null) {
-        request("POST", "/api/v1/device/reset/status", JSONObject().put("reset_id", id).put("status", status).put("error", error), true)
+        request("POST", "/api/v1/device/reset/status", buildResetStatusPayload(id, status, error), true)
     }
 
     fun policy(): Policy = Policy.fromJson(request("GET", "/api/v1/device/policy", null, true))
 
     fun postPolicyStatus(revision: Int, status: String, error: String?) {
-        request("POST", "/api/v1/device/policy/status", JSONObject().put("revision", revision).put("status", status).put("error", error), true)
+        request("POST", "/api/v1/device/policy/status", buildPolicyStatusPayload(revision, status, error), true)
     }
 
     fun agentUpdate(force: Boolean = false, commandId: String? = null): JSONObject {
@@ -221,8 +218,24 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
     }
 
     private fun request(method: String, path: String, body: JSONObject?, auth: Boolean): JSONObject {
+        val maxAttempts = if (method == "GET") 3 else 2
+        for (attempt in 1..maxAttempts) {
+            try {
+                return executeSingleRequest(method, path, body, auth)
+            } catch (e: ServerHttpException) {
+                if (!isRetryableServerStatus(e.statusCode) || attempt >= maxAttempts) {
+                    throw e
+                }
+                Thread.sleep(350L * attempt)
+            }
+        }
+        throw ServerHttpException(500, defaultHttpMessage(500))
+    }
+
+    private fun executeSingleRequest(method: String, path: String, body: JSONObject?, auth: Boolean): JSONObject {
         var currentUrl = serverUrl.trimEnd('/') + path
         for (hop in 0 until 5) {
+            val payloadBytes = body?.toString()?.toByteArray(Charsets.UTF_8)
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = method
                 instanceFollowRedirects = false
@@ -230,10 +243,11 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
                 readTimeout = 20000
                 setRequestProperty("Accept", "application/json")
                 if (auth) setRequestProperty("Authorization", "Bearer ${credential ?: error("Falta credencial del dispositivo")}")
-                if (body != null) {
+                if (payloadBytes != null) {
                     doOutput = true
-                    setRequestProperty("Content-Type", "application/json")
-                    outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setFixedLengthStreamingMode(payloadBytes.size)
+                    outputStream.use { it.write(payloadBytes) }
                 }
             }
             val code = conn.responseCode
@@ -249,7 +263,7 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
             val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             conn.disconnect()
             if (code !in 200..299) {
-                error(formatServerResponseMessage(code, text))
+                throw ServerHttpException(code, formatServerResponseMessage(code, text))
             }
             if (text.isBlank()) {
                 return JSONObject()
@@ -274,6 +288,37 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
     }
 
     companion object {
+        internal fun isRetryableServerStatus(code: Int): Boolean = code in setOf(500, 502, 503, 504)
+
+        internal fun buildPolicyStatusPayload(revision: Int, status: String, error: String?): JSONObject =
+            JSONObject()
+                .put("revision", revision)
+                .put("status", status)
+                .put("error", error ?: JSONObject.NULL)
+
+        internal fun buildResetStatusPayload(id: String, status: String, error: String?): JSONObject =
+            JSONObject()
+                .put("reset_id", id)
+                .put("status", status)
+                .put("error", error ?: JSONObject.NULL)
+
+        internal fun buildCommandStatusPayload(
+            id: String,
+            status: String,
+            error: String? = null,
+            metrics: Map<String, Any?>? = null
+        ): JSONObject = JSONObject()
+            .put("command_id", id)
+            .put("status", status)
+            .put("error", error ?: JSONObject.NULL)
+            .apply {
+                if (metrics != null) {
+                    put("metrics", JSONObject().apply {
+                        metrics.forEach { (key, value) -> put(key, value ?: JSONObject.NULL) }
+                    })
+                }
+            }
+
         private val MESSAGE_KEYS = listOf(
             "message",
             "error",

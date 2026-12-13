@@ -35,15 +35,24 @@ object DeviceTelemetry {
             batteryStatus == BatteryManager.BATTERY_STATUS_CHARGING || batteryStatus == BatteryManager.BATTERY_STATUS_FULL
         } else null
         val audio = context.getSystemService(AudioManager::class.java)
-        val maxVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        val volume = (audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / maxVolume).roundToInt().coerceIn(0, 100)
+        val maxVolume = (audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15).coerceAtLeast(1)
+        val currentVolume = audio?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
+        val volume = (currentVolume * 100f / maxVolume).roundToInt().coerceIn(0, 100)
         val brightness = Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
 
-        val memory = ActivityManager.MemoryInfo().also { context.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
+        val memory = ActivityManager.MemoryInfo().also { context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(it) }
         val storage = StatFs(Environment.getDataDirectory().path)
         val display = context.resources.displayMetrics
-        val wifi = runCatching { context.applicationContext.getSystemService(WifiManager::class.java).connectionInfo }.getOrNull()
+        val wifi = runCatching { context.applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo }.getOrNull()
         val serial = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) runCatching { Build.getSerial() }.getOrNull() else null
+        val isDeviceOwner = runCatching {
+            context.getSystemService(DevicePolicyManager::class.java)?.isDeviceOwnerApp(context.packageName) == true
+        }.getOrDefault(false)
+        val wifiSsid = wifi?.ssid?.trim()?.takeUnless {
+            it.isEmpty() || it == WifiManager.UNKNOWN_SSID || it == "<unknown ssid>"
+        }
+        val wifiRssi = wifi?.rssi?.takeUnless { it <= -127 }
+        val wifiLink = wifi?.linkSpeed?.takeIf { it > 0 }
         val metrics = JSONObject()
             .put("serial", serial ?: JSONObject.NULL)
             .put("storage_total_bytes", storage.totalBytes)
@@ -55,11 +64,18 @@ object DeviceTelemetry {
             .put("screen_height", display.heightPixels)
             .put("screen_density_dpi", display.densityDpi)
             .put("installed_app_count", runCatching { context.packageManager.getInstalledApplications(0).size }.getOrDefault(0))
-            .put("wifi_ssid", wifi?.ssid?.takeUnless { it == WifiManager.UNKNOWN_SSID } ?: JSONObject.NULL)
-            .put("wifi_rssi", wifi?.rssi ?: JSONObject.NULL)
-            .put("wifi_link_mbps", wifi?.linkSpeed ?: JSONObject.NULL)
-            .put("device_owner", context.getSystemService(DevicePolicyManager::class.java).isDeviceOwnerApp(context.packageName))
-        DeviceLocationTracker.currentMetrics(context).forEach { (key, value) -> metrics.put(key, value ?: JSONObject.NULL) }
+            .put("wifi_ssid", wifiSsid ?: JSONObject.NULL)
+            .put("wifi_rssi", wifiRssi ?: JSONObject.NULL)
+            .put("wifi_link_mbps", wifiLink ?: JSONObject.NULL)
+            .put("device_owner", isDeviceOwner)
+        DeviceLocationTracker.currentMetrics(context).forEach { (key, value) ->
+            val safeValue = when (value) {
+                is Double -> value.takeIf { it.isFinite() }
+                is Float -> value.takeIf { it.isFinite() }
+                else -> value
+            }
+            metrics.put(key, safeValue ?: JSONObject.NULL)
+        }
 
         return Snapshot(batteryLevel, charging, volume, (brightness * 100f / 255).roundToInt().coerceIn(0, 100), metrics)
     }
