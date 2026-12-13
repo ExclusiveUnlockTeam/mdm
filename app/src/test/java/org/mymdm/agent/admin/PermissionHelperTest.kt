@@ -16,11 +16,13 @@ class PermissionHelperTest {
         assertTrue(Manifest.permission.READ_PHONE_STATE in defaultFg)
         assertFalse(Manifest.permission.ACCESS_BACKGROUND_LOCATION in defaultFg)
         assertFalse(Manifest.permission.NEARBY_WIFI_DEVICES in defaultFg)
+        assertFalse(Manifest.permission.POST_NOTIFICATIONS in defaultFg)
 
         val networkFg = PermissionHelper.foregroundRuntimePermissions(includeNetwork = true)
         assertTrue(Manifest.permission.ACCESS_COARSE_LOCATION in networkFg)
         assertTrue(Manifest.permission.ACCESS_FINE_LOCATION in networkFg)
         assertTrue(Manifest.permission.READ_PHONE_STATE in networkFg)
+        assertFalse(Manifest.permission.POST_NOTIFICATIONS in networkFg)
     }
 
     @Test
@@ -96,5 +98,21 @@ class PermissionHelperTest {
         )
 
         assertEquals(listOf(PermissionStep.INSTALL_PACKAGES), steps)
+    }
+
+    @Test
+    fun pendingStepsForBatch_includesBatteryUnrestrictedUntilGranted() {
+        val steps = PermissionHelper.pendingStepsForBatch(
+            isDeviceOwner = true,
+            supportsBackgroundLocation = true,
+            foregroundRuntimeGranted = true,
+            backgroundLocationGranted = true,
+            batteryUnrestrictedGranted = false,
+            vpnPrepared = false,
+            installPackagesGranted = true,
+            accessibilityGranted = true
+        )
+
+        assertEquals(listOf(PermissionStep.BATTERY_UNRESTRICTED), steps)
     }
 }

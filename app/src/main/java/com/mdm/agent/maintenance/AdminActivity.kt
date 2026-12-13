@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -78,6 +79,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mdm.agent.BuildConfig
 import com.mdm.agent.admin.LocalPolicyController
@@ -91,6 +93,7 @@ import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.sync.DeviceSyncManager
 import com.mdm.agent.ui.components.EnrollmentCard
 import com.mdm.agent.ui.screens.AppNetworkFirewallTab
+import com.mdm.agent.ui.screens.ConsoleAdbTab
 import com.mdm.agent.ui.screens.RestrictionsTab
 import com.mdm.agent.ui.screens.VpnDnsTab
 import com.mdm.agent.ui.theme.JetBrainsMonoFamily
@@ -153,6 +156,15 @@ class AdminActivity : ComponentActivity() {
         if (isBatchPermissionFlow) onPermissionStepFinished()
     }
 
+    private val batteryOptimizationLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        policyManager.restoreKioskPolicy(storage.policy())
+        policyManager.enterLockTask(this)
+        refreshTick++
+        if (isBatchPermissionFlow) onPermissionStepFinished()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -162,6 +174,8 @@ class AdminActivity : ComponentActivity() {
         localController = LocalPolicyController(this)
         if (intent.getBooleanExtra(EXTRA_OPEN_APPS, false)) {
             selectedAdminTab = TAB_HIDDEN_APPS
+        } else if (intent.getBooleanExtra(EXTRA_OPEN_CONSOLE_ADB, false)) {
+            selectedAdminTab = TAB_CONSOLE_ADB
         }
         if (storage.policy()?.adminPinHash.isNullOrBlank()) {
             maintenanceUnlocked = true
@@ -253,29 +267,43 @@ class AdminActivity : ComponentActivity() {
                     AppNetworkFirewallTab(controller = localController)
                 }
             } else {
+                val isDeviceOwner = policyManager.isDeviceOwner()
+                val effectiveTab = if (!isDeviceOwner && selectedAdminTab == TAB_RESTRICTIONS) TAB_GENERAL else selectedAdminTab
                 Column(modifier = Modifier.weight(1f)) {
                     Box(modifier = Modifier.weight(1f)) {
-                        when (selectedAdminTab) {
-                            0 -> MaintenanceDashboardScreen(tick)
-                            1 -> VpnDnsTab(controller = localController)
-                            else -> RestrictionsTab(controller = localController)
+                        when (effectiveTab) {
+                            TAB_GENERAL -> MaintenanceDashboardScreen(tick)
+                            TAB_VPN_DNS -> VpnDnsTab(controller = localController)
+                            TAB_RESTRICTIONS -> RestrictionsTab(controller = localController)
+                            else -> ConsoleAdbTab(isDeviceOwner = isDeviceOwner)
                         }
                     }
                     NavigationBar(
                         containerColor = PgSurface,
                         windowInsets = WindowInsets.navigationBars
                     ) {
-                        val tabs = listOf(
-                            "General" to Icons.Rounded.Home,
-                            "VPN / DNS" to Icons.Rounded.Dns,
-                            "Restricciones" to Icons.Rounded.Security
-                        )
-                        tabs.forEachIndexed { idx, (label, icon) ->
+                        val tabs = buildList {
+                            add(Triple(TAB_GENERAL, "General", Icons.Rounded.Home))
+                            add(Triple(TAB_VPN_DNS, "VPN / DNS", Icons.Rounded.Dns))
+                            if (isDeviceOwner) {
+                                add(Triple(TAB_RESTRICTIONS, "Restricciones", Icons.Rounded.Security))
+                            }
+                            add(Triple(TAB_CONSOLE_ADB, "Console ADB", Icons.Rounded.Terminal))
+                        }
+                        tabs.forEach { (tabId, label, icon) ->
                             NavigationBarItem(
-                                selected = selectedAdminTab == idx,
-                                onClick = { selectedAdminTab = idx },
+                                selected = effectiveTab == tabId,
+                                onClick = { selectedAdminTab = tabId },
                                 icon = { Icon(icon, contentDescription = label) },
-                                label = { Text(label, maxLines = 1) }
+                                label = {
+                                    Text(
+                                        text = label,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                modifier = Modifier.testTag("admin_nav_tab_$tabId")
                             )
                         }
                     }
@@ -406,6 +434,7 @@ class AdminActivity : ComponentActivity() {
         val allRuntimePermissionsGranted = PermissionHelper.allRuntimePermissionsGranted(this)
         val installSourceAllowed = PermissionHelper.isInstallPackagesGranted(this)
         val backgroundCaptureAllowed = PermissionHelper.isAccessibilityCaptureGranted(this)
+        val batteryUnrestricted = PermissionHelper.isBatteryUnrestricted(this)
         val vpnPrepared = PermissionHelper.isVpnPrepared(this)
         val isDeviceOwner = policyManager.isDeviceOwner()
 
@@ -561,6 +590,16 @@ class AdminActivity : ComponentActivity() {
                     granted = installSourceAllowed,
                     actionLabel = if (!installSourceAllowed) "Autorizar instalación APK" else null,
                     onAction = { openInstallSourceSettings() }
+                )
+            }
+
+            item {
+                PermissionStatusCard(
+                    title = "Segundo plano sin restricciones",
+                    description = "Permiso total en Android sin drenar batería.",
+                    granted = batteryUnrestricted,
+                    actionLabel = if (!batteryUnrestricted) "Permitir sin restricciones" else null,
+                    onAction = { openBatteryUnrestrictedSettings() }
                 )
             }
 
@@ -883,6 +922,12 @@ class AdminActivity : ComponentActivity() {
                         return
                     }
                 }
+                PermissionStep.BATTERY_UNRESTRICTED -> {
+                    if (!PermissionHelper.isBatteryUnrestricted(this)) {
+                        openBatteryUnrestrictedSettings()
+                        return
+                    }
+                }
                 PermissionStep.VPN -> {
                     val vpnIntent = VpnService.prepare(this)
                     if (vpnIntent != null) {
@@ -907,12 +952,43 @@ class AdminActivity : ComponentActivity() {
         onPermissionStepFinished()
     }
 
+    private fun openBatteryUnrestrictedSettings() {
+        val intent = PermissionHelper.batteryUnrestrictedIntent(this)
+        val component = intent?.resolveActivity(packageManager)
+        if (intent == null || component == null) {
+            showUnavailable("Ajuste de batería sin restricciones no disponible")
+            if (isBatchPermissionFlow) onPermissionStepFinished()
+            return
+        }
+        if (policyManager.isDeviceOwner()) {
+            if (!policyManager.allowTemporaryPackage(component.packageName)) {
+                showUnavailable("No se pudo autorizar Ajustes en modo kiosco")
+                if (isBatchPermissionFlow) onPermissionStepFinished()
+                return
+            }
+            policyManager.exitLockTask(this)
+        }
+        try {
+            batteryOptimizationLauncher.launch(intent)
+        } catch (error: Exception) {
+            policyManager.restoreKioskPolicy(storage.policy())
+            policyManager.enterLockTask(this)
+            showUnavailable("No se pudo abrir ajuste de batería: ${error.message}")
+            if (isBatchPermissionFlow) onPermissionStepFinished()
+        }
+    }
+
     private fun showUnavailable(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
     companion object {
         const val EXTRA_OPEN_APPS = "open_apps_section"
+        const val EXTRA_OPEN_CONSOLE_ADB = "open_console_adb_section"
+        private const val TAB_GENERAL = 0
+        private const val TAB_VPN_DNS = 1
+        private const val TAB_RESTRICTIONS = 2
+        private const val TAB_CONSOLE_ADB = 3
         private const val TAB_HIDDEN_APPS = 99
         private const val REQUEST_NONE = 0
         private const val REQUEST_ACCESSIBILITY = 3001

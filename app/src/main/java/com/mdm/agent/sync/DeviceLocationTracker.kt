@@ -6,11 +6,15 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.common.api.ApiException
@@ -33,10 +37,11 @@ import java.util.concurrent.atomic.AtomicReference
 
 object DeviceLocationTracker : LocationListener {
     private const val PREFS = "device_location"
-    private const val REFRESH_INTERVAL_MS = 60 * 60 * 1000L
+    private const val REFRESH_INTERVAL_MS = 30 * 60 * 1000L
+    private const val LOW_POWER_REFRESH_INTERVAL_MS = 60 * 60 * 1000L
     private const val FIRST_FIX_RETRY_INTERVAL_MS = 30 * 60 * 1000L
-    private const val REQUEST_TIMEOUT_MS = 60 * 1000L
-    private const val BACKGROUND_REQUEST_TIMEOUT_MS = 15 * 1000L
+    private const val REQUEST_TIMEOUT_MS = 20 * 1000L
+    private const val BACKGROUND_REQUEST_TIMEOUT_MS = 10 * 1000L
     private const val FUSED_MAX_AGE_MS = 5 * 60 * 1000L
     private const val LAST_KNOWN_MAX_AGE_MS = 24 * 60 * 60 * 1000L
     private var applicationContext: Context? = null
@@ -44,43 +49,10 @@ object DeviceLocationTracker : LocationListener {
     private var continuousCallback: LocationCallback? = null
     private var continuousSession = false
 
-    fun startContinuousTracking(context: Context) = synchronized(trackingLock) {
-        if (continuousCallback != null) return@synchronized
-        val app = context.applicationContext
-        applicationContext = app
-        PolicyManager(app).prepareAgentPermissions()
-        if (!hasPermission(app) || !app.getSystemService(LocationManager::class.java).isLocationEnabled) {
-            return@synchronized
-        }
-        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        continuousSession = DeviceSyncService.beginLocationSession()
-        if (!continuousSession) return@synchronized
-
-        val callback = object : LocationCallback() {
-            override fun onLocationResult(locationResult: LocationResult) {
-                locationResult.lastLocation?.let(::save)
-            }
-        }
-        continuousCallback = callback
-        val request = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, CONTINUOUS_INTERVAL_MS)
-            .setMinUpdateIntervalMillis(CONTINUOUS_MIN_INTERVAL_MS)
-            .setMaxUpdateDelayMillis(CONTINUOUS_MAX_DELAY_MS)
-            .setMinUpdateDistanceMeters(CONTINUOUS_MIN_DISTANCE_METERS)
-            .build()
-        val client = LocationServices.getFusedLocationProviderClient(app)
-        runCatching {
-            client.lastLocation.addOnSuccessListener(app.mainExecutor) { location -> location?.let(::save) }
-            client.requestLocationUpdates(request, callback, Looper.getMainLooper())
-                .addOnFailureListener(app.mainExecutor) { error ->
-                    prefs.edit().putString("last_error", error.message ?: error.javaClass.simpleName).apply()
-                    stopContinuousTracking()
-                }
-        }.onFailure { error ->
-            prefs.edit().putString("last_error", error.message ?: error.javaClass.simpleName).apply()
-            stopContinuousTracking()
-        }
-        if (continuousCallback == null) return@synchronized
-        prefs.edit().putBoolean("continuous_tracking", true).apply()
+    fun startContinuousTracking(context: Context) {
+        // Continuous background location listeners drain battery; periodic sync uses refreshPassiveOrDue.
+        applicationContext = context.applicationContext
+        stopContinuousTracking()
     }
 
     fun stopContinuousTracking() = synchronized(trackingLock) {
@@ -100,7 +72,6 @@ object DeviceLocationTracker : LocationListener {
     fun metrics(context: Context): Map<String, Any?> {
         val app = context.applicationContext
         applicationContext = app
-        refreshIfDue(app)
         return storedMetrics(app)
     }
 
@@ -109,6 +80,78 @@ object DeviceLocationTracker : LocationListener {
         applicationContext = app
         return storedMetrics(app)
     }
+
+    fun refreshPassiveOrDue(context: Context): Map<String, Any?> {
+        val app = context.applicationContext
+        applicationContext = app
+        if (!hasPermission(app)) return storedMetrics(app)
+        val manager = app.getSystemService(LocationManager::class.java)
+        if (!manager.isLocationEnabled) return storedMetrics(app)
+
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        bestLastKnown(manager)?.let { passive ->
+            val currentTs = prefs.getLong("timestamp", 0L)
+            if (passive.time > currentTs) save(passive)
+        }
+
+        val freshnessWindowMs = passiveRefreshWindowMs(app)
+        val savedTs = prefs.getLong("timestamp", 0L)
+        val lastRequestAt = prefs.getLong("last_request_at", 0L)
+        if ((savedTs > 0L && now - savedTs < freshnessWindowMs) ||
+            (lastRequestAt > 0L && now - lastRequestAt < freshnessWindowMs)
+        ) {
+            return storedMetrics(app)
+        }
+
+        prefs.edit().putLong("last_request_at", now).apply()
+        val cancellation = CancellationTokenSource()
+        val latch = CountDownLatch(1)
+        val priority = if (isLowBatteryOrPowerSave(app)) {
+            Priority.PRIORITY_LOW_POWER
+        } else {
+            Priority.PRIORITY_BALANCED_POWER_ACCURACY
+        }
+        runCatching {
+            val request = CurrentLocationRequest.Builder()
+                .setPriority(priority)
+                .setMaxUpdateAgeMillis(freshnessWindowMs)
+                .setDurationMillis(BACKGROUND_REQUEST_TIMEOUT_MS)
+                .build()
+            LocationServices.getFusedLocationProviderClient(app)
+                .getCurrentLocation(request, cancellation.token)
+                .addOnSuccessListener(app.mainExecutor) { location ->
+                    location?.let(::save)
+                    latch.countDown()
+                }
+                .addOnFailureListener(app.mainExecutor) { error ->
+                    Log.w("MDM-EU", "balanced location refresh failed: ${error.message}")
+                    latch.countDown()
+                }
+            latch.await(BACKGROUND_REQUEST_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        }.onFailure {
+            Log.w("MDM-EU", "passive location refresh skipped: ${it.message}")
+        }
+        cancellation.cancel()
+        return storedMetrics(app)
+    }
+
+    private fun isLowBatteryOrPowerSave(context: Context): Boolean {
+        val pm = context.getSystemService(PowerManager::class.java)
+        if (pm?.isPowerSaveMode == true) return true
+        val battery = runCatching {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull() ?: return false
+        val level = battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = battery.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        val status = battery.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+        if (charging || level < 0 || scale <= 0) return false
+        return (level * 100 / scale) <= 20
+    }
+
+    private fun passiveRefreshWindowMs(context: Context): Long =
+        if (isLowBatteryOrPowerSave(context)) LOW_POWER_REFRESH_INTERVAL_MS else REFRESH_INTERVAL_MS
 
     fun requestNow(context: Context): Map<String, Any?> {
         check(Looper.myLooper() != Looper.getMainLooper()) { "La localisation ne peut pas être demandée depuis le thread principal" }
@@ -124,8 +167,6 @@ object DeviceLocationTracker : LocationListener {
             check(hasPermission(app)) { "Autorisation de localisation absente" }
             val manager = app.getSystemService(LocationManager::class.java)
             check(manager.isLocationEnabled) { "La localisation Android est désactivée" }
-            startContinuousTracking(app)
-            foregroundSession = DeviceSyncService.beginLocationSession()
             val providers = enabledProviders(manager)
             val googleStatus = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(app)
             prefs.edit()

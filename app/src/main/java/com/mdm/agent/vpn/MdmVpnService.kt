@@ -105,9 +105,8 @@ class MdmVpnService : VpnService() {
             GuardState.activeNetworkLabel = next.label
             if (GuardState.active.get() && prefs.vpnMode == VpnMode.APP_FIREWALL) {
                 rebuildTunnel()
-            } else {
+            } else if (GuardState.hasUiSubscribers()) {
                 GuardState.publish()
-                updateNotification()
             }
         }
     }
@@ -178,8 +177,10 @@ class MdmVpnService : VpnService() {
                     onQuery = { domain, blocked ->
                         GuardState.queries.incrementAndGet()
                         if (blocked) GuardState.blocked.incrementAndGet()
-                        val tag = if (blocked) "BLOQUEADO" else "OK"
-                        GuardState.recordLog("[$tag] $domain")
+                        if (GuardState.hasUiSubscribers()) {
+                            val tag = if (blocked) "BLOQUEADO" else "OK"
+                            GuardState.recordLog("[$tag] $domain")
+                        }
                     }
                 )
                 engine = newEngine
@@ -216,7 +217,6 @@ class MdmVpnService : VpnService() {
             if (GuardState.startedAt == 0L) GuardState.startedAt = System.currentTimeMillis()
             GuardState.active.set(true)
             GuardState.publish()
-            updateNotification()
         } catch (e: Exception) {
             GuardState.active.set(false)
             GuardState.lastError = e.message ?: "Error al iniciar VPN"
@@ -267,11 +267,6 @@ class MdmVpnService : VpnService() {
         }
     }
 
-    private fun updateNotification() {
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(NOTIFICATION_ID, buildNotification())
-    }
-
     private fun buildNotification(): Notification {
         val launchIntent = PendingIntent.getActivity(
             this,
@@ -279,38 +274,36 @@ class MdmVpnService : VpnService() {
             Intent(this, KioskActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val stopIntent = PendingIntent.getService(
-            this,
-            1,
-            Intent(this, MdmVpnService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val detail = if (prefs.vpnMode == VpnMode.DNS_GUARD) {
-            "Guardián DNS activo · ${GuardState.blocked.get()} bloqueos · ${currentTransport.label}"
-        } else {
-            "Firewall Apps (${currentTransport.label}) · ${GuardState.blockedAppsCount} bloqueadas"
-        }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_mymdm_logo)
-            .setContentTitle("MDM-EU VPN Local")
-            .setContentText(detail)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText("")
             .setContentIntent(launchIntent)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
+            .setShowWhen(false)
             .setOngoing(true)
             .setSilent(true)
-            .addAction(0, "Detener", stopIntent)
             .build()
     }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL_ID,
-                    "VPN Local y Firewall MDM-EU",
-                    NotificationManager.IMPORTANCE_LOW
-                )
-            )
+            runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_ID) }
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.app_name),
+                NotificationManager.IMPORTANCE_MIN
+            ).apply {
+                setShowBadge(false)
+                setSound(null, null)
+                enableLights(false)
+                enableVibration(false)
+                lockscreenVisibility = Notification.VISIBILITY_SECRET
+            }
+            nm.createNotificationChannel(channel)
         }
     }
 
@@ -318,7 +311,8 @@ class MdmVpnService : VpnService() {
         const val ACTION_START = "com.mdm.agent.vpn.START"
         const val ACTION_REBUILD = "com.mdm.agent.vpn.REBUILD"
         const val ACTION_STOP = "com.mdm.agent.vpn.STOP"
-        private const val CHANNEL_ID = "mdmeu_local_vpn"
+        private const val LEGACY_CHANNEL_ID = "mdmeu_local_vpn"
+        private const val CHANNEL_ID = "mdmeu_vpn_silent"
         private const val NOTIFICATION_ID = 4201
 
         private val HARDCODED_DNS_RESOLVERS = listOf(

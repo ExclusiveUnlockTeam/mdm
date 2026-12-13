@@ -24,11 +24,11 @@ class DnsEngine(
     private val running = AtomicBoolean(false)
     private val writeLock = Any()
     private val pool = ThreadPoolExecutor(
-        4, 24, 30L, TimeUnit.SECONDS,
-        LinkedBlockingQueue(1024),
+        2, 8, 20L, TimeUnit.SECONDS,
+        LinkedBlockingQueue(512),
         ThreadPoolExecutor.DiscardPolicy()
-    )
-    private val cache = ResponseCache(256, 30_000L)
+    ).apply { allowCoreThreadTimeOut(true) }
+    private val cache = ResponseCache(512, 180_000L)
 
     @Volatile private var reader: Thread? = null
     private var output: FileOutputStream? = null
@@ -107,7 +107,7 @@ class DnsEngine(
 
         if (blocked) {
             GuardState.lastBlockedDomain = query.name
-            GuardState.publish()
+            if (GuardState.hasUiSubscribers()) GuardState.publish()
             return DnsPacket.buildBlockResponse(query)
         }
 

@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Wifi
@@ -148,6 +149,7 @@ fun KioskTopHeader(
     onSyncClick: () -> Unit,
     onOpenMaintenance: () -> Unit,
     onOpenAppsFirewall: () -> Unit,
+    onOpenConsoleAdb: () -> Unit = {},
     onRequestExit: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -303,6 +305,15 @@ fun KioskTopHeader(
                         },
                         modifier = Modifier.testTag("menu_apps_section_item")
                     )
+                    DropdownMenuItem(
+                        text = { Text("Console ADB") },
+                        leadingIcon = { Icon(Icons.Rounded.Terminal, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenConsoleAdb()
+                        },
+                        modifier = Modifier.testTag("menu_console_adb_item")
+                    )
                     if (kioskActive) {
                         DropdownMenuItem(
                             text = { Text("Salir del modo kiosco") },
@@ -325,7 +336,8 @@ private enum class DashboardTab(
 ) {
     HOME("Inicio", Icons.Rounded.Home),
     VPN_DNS("VPN / DNS", Icons.Rounded.Dns),
-    RESTRICTIONS("Restricciones", Icons.Rounded.Security)
+    RESTRICTIONS("Restricciones", Icons.Rounded.Security),
+    CONSOLE_ADB("Console ADB", Icons.Rounded.Terminal)
 }
 
 @Composable
@@ -342,7 +354,11 @@ fun AgentDashboardScreen(
 ) {
     val context = LocalContext.current
     val controller = remember(context) { LocalPolicyController(context) }
-    var selectedTab by remember { mutableIntStateOf(0) }
+    val visibleTabs = remember(isDeviceOwner) {
+        if (isDeviceOwner) DashboardTab.entries else listOf(DashboardTab.HOME, DashboardTab.VPN_DNS, DashboardTab.CONSOLE_ADB)
+    }
+    var selectedTab by remember { mutableStateOf(DashboardTab.HOME) }
+    val activeTab = if (selectedTab in visibleTabs) selectedTab else DashboardTab.HOME
     val guardSnapshot by GuardState.snapshot.collectAsStateWithLifecycle()
 
     BoxWithConstraints(
@@ -354,7 +370,7 @@ fun AgentDashboardScreen(
 
         @Composable
         fun TabContent(contentModifier: Modifier) {
-            when (DashboardTab.entries[selectedTab]) {
+            when (activeTab) {
                 DashboardTab.HOME -> {
                     LazyColumn(
                         modifier = contentModifier.fillMaxSize(),
@@ -505,6 +521,7 @@ fun AgentDashboardScreen(
                 }
                 DashboardTab.VPN_DNS -> VpnDnsTab(controller = controller, modifier = contentModifier)
                 DashboardTab.RESTRICTIONS -> RestrictionsTab(controller = controller, modifier = contentModifier)
+                DashboardTab.CONSOLE_ADB -> ConsoleAdbTab(isDeviceOwner = isDeviceOwner, modifier = contentModifier)
             }
         }
 
@@ -514,12 +531,19 @@ fun AgentDashboardScreen(
                     containerColor = PgSurface,
                     modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
                 ) {
-                    DashboardTab.entries.forEachIndexed { index, tab ->
+                    visibleTabs.forEach { tab ->
                         NavigationRailItem(
-                            selected = selectedTab == index,
-                            onClick = { selectedTab = index },
+                            selected = activeTab == tab,
+                            onClick = { selectedTab = tab },
                             icon = { Icon(tab.icon, contentDescription = tab.label) },
-                            label = { Text(tab.label, maxLines = 1) },
+                            label = {
+                                Text(
+                                    text = tab.label,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             modifier = Modifier.testTag("nav_tab_${tab.name}")
                         )
                     }
@@ -533,12 +557,19 @@ fun AgentDashboardScreen(
                     containerColor = PgSurface,
                     windowInsets = WindowInsets.navigationBars
                 ) {
-                    DashboardTab.entries.forEachIndexed { index, tab ->
+                    visibleTabs.forEach { tab ->
                         NavigationBarItem(
-                            selected = selectedTab == index,
-                            onClick = { selectedTab = index },
+                            selected = activeTab == tab,
+                            onClick = { selectedTab = tab },
                             icon = { Icon(tab.icon, contentDescription = tab.label) },
-                            label = { Text(tab.label, maxLines = 1) },
+                            label = {
+                                Text(
+                                    text = tab.label,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             modifier = Modifier.testTag("nav_tab_${tab.name}")
                         )
                     }
@@ -839,6 +870,54 @@ fun AppsFirewallSubScreen(
         }
         AppNetworkFirewallTab(
             controller = controller,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+fun ConsoleAdbSubScreen(
+    isDeviceOwner: Boolean,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BackHandler(onBack = onBack)
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(PgBg)
+            .windowInsetsPadding(WindowInsets.navigationBars)
+    ) {
+        Surface(
+            color = PgSurface,
+            border = BorderStroke(1.dp, PgLine),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("console_adb_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Volver"
+                    )
+                }
+                Text(
+                    text = "Console ADB",
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+        }
+        ConsoleAdbTab(
+            isDeviceOwner = isDeviceOwner,
             modifier = Modifier.weight(1f)
         )
     }

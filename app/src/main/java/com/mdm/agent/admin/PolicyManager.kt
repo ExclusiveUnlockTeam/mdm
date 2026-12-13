@@ -37,6 +37,9 @@ class PolicyManager(private val context: Context) {
         activity.stopLockTask()
         dpm.setLockTaskPackages(admin, emptyArray())
         clearRestrictions()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { dpm.setUserControlDisabledPackages(admin, emptyList()) }
+        }
         dpm.clearPackagePersistentPreferredActivities(admin, context.packageName)
         reopenClosedApps(emptyList())
     }
@@ -93,12 +96,18 @@ class PolicyManager(private val context: Context) {
         }.onFailure { Log.w("MDM-EU", "setPermissionPolicy failed: ${it.message}") }
         if (activeKiosk) {
             addRestrictions()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching { dpm.setUserControlDisabledPackages(admin, listOf(context.packageName)) }
+            }
             setPersistentHome()
             if (launchKiosk) {
                 context.startActivity(Intent(context, KioskActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
             }
         } else {
             clearRestrictions()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching { dpm.setUserControlDisabledPackages(admin, emptyList()) }
+            }
             dpm.clearPackagePersistentPreferredActivities(admin, context.packageName)
         }
     }
@@ -109,9 +118,8 @@ class PolicyManager(private val context: Context) {
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.READ_PHONE_STATE,
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && PermissionHelper.isNetworkOrVpnActivated(context)) {
             permissions.add(Manifest.permission.NEARBY_WIFI_DEVICES)
-            permissions.add(Manifest.permission.POST_NOTIFICATIONS)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             permissions.add(Manifest.permission.ACCESS_BACKGROUND_LOCATION)

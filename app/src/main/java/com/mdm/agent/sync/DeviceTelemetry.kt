@@ -59,7 +59,7 @@ object DeviceTelemetry {
             .put("wifi_rssi", wifi?.rssi ?: JSONObject.NULL)
             .put("wifi_link_mbps", wifi?.linkSpeed ?: JSONObject.NULL)
             .put("device_owner", context.getSystemService(DevicePolicyManager::class.java).isDeviceOwnerApp(context.packageName))
-        DeviceLocationTracker.metrics(context).forEach { (key, value) -> metrics.put(key, value ?: JSONObject.NULL) }
+        DeviceLocationTracker.currentMetrics(context).forEach { (key, value) -> metrics.put(key, value ?: JSONObject.NULL) }
 
         return Snapshot(batteryLevel, charging, volume, (brightness * 100f / 255).roundToInt().coerceIn(0, 100), metrics)
     }

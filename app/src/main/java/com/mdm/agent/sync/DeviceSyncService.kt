@@ -1,124 +1,57 @@
 package com.mdm.agent.sync
 
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import androidx.core.app.NotificationCompat
-import androidx.core.app.ServiceCompat
-import androidx.core.content.ContextCompat
-import com.mdm.agent.R
 import com.mdm.agent.storage.SecureStorage
 
 class DeviceSyncService : Service() {
-    override fun onCreate() {
-        super.onCreate()
-        instance = this
-        locationSessionCount = 0
-        createNotificationChannel()
-        runCatching { updateForeground(locationActive = false) }
-            .onFailure { stopSelf() }
-    }
-
-    override fun onDestroy() {
-        DeviceLocationTracker.stopContinuousTracking()
-        if (instance === this) instance = null
-        super.onDestroy()
-    }
-
-    private fun updateForeground(locationActive: Boolean) {
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_mymdm_logo)
-            .setContentTitle(getString(R.string.sync_notification_title))
-            .setContentText(getString(if (locationActive) R.string.location_notification_text else R.string.sync_notification_text))
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setOngoing(true)
-            .setSilent(true)
-            .build()
-        var serviceType = 0
-        if (locationActive &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            com.mdm.agent.admin.PermissionHelper.hasAnyLocationPermission(this)
-        ) {
-            serviceType = serviceType or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            serviceType = serviceType or if (com.mdm.agent.admin.PolicyManager(this).isDeviceOwner()) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED
-            } else {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            }
-        }
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType)
-    }
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!SecureStorage(this).hasEnrollment()) {
-            stopSelf()
-            return START_NOT_STICKY
+        clearLegacyNotifications(applicationContext)
+        if (SecureStorage(this).hasEnrollment()) {
+            val syncManager = DeviceSyncManager(applicationContext)
+            if (intent?.action == DeviceSyncManager.ACTION_SCHEDULED_SYNC) {
+                syncManager.runScheduled()
+            } else {
+                syncManager.start()
+            }
+        } else {
+            DeviceSyncManager.cancelScheduled(applicationContext)
         }
-        if (com.mdm.agent.admin.PermissionHelper.hasAnyLocationPermission(this)) {
-            runCatching { DeviceLocationTracker.startContinuousTracking(applicationContext) }
-        }
-        val syncManager = DeviceSyncManager(applicationContext)
-        if (intent?.action == DeviceSyncManager.ACTION_SCHEDULED_SYNC) syncManager.runScheduled() else syncManager.start()
-        return START_STICKY
+        stopSelf(startId)
+        return START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            return
-        }
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(
-            CHANNEL_ID,
-            getString(R.string.sync_notification_channel),
-            NotificationManager.IMPORTANCE_LOW,
-        ))
-    }
-
     companion object {
-        private const val CHANNEL_ID = "mymdm_management"
-        private const val NOTIFICATION_ID = 1001
-        @Volatile private var instance: DeviceSyncService? = null
-        private var locationSessionCount = 0
+        private const val LEGACY_CHANNEL_ID = "mymdm_management"
+        private const val LEGACY_NOTIFICATION_ID = 1001
 
-        @Synchronized
-        fun beginLocationSession(): Boolean {
-            val service = instance ?: return false
-            if (!com.mdm.agent.admin.PermissionHelper.hasAnyLocationPermission(service)) {
-                return false
-            }
-            return runCatching {
-                locationSessionCount++
-                service.updateForeground(locationActive = true)
-                true
-            }.getOrElse {
-                locationSessionCount = (locationSessionCount - 1).coerceAtLeast(0)
-                false
-            }
-        }
+        fun beginLocationSession(): Boolean = false
 
-        @Synchronized
-        fun endLocationSession() {
-            locationSessionCount = (locationSessionCount - 1).coerceAtLeast(0)
-            if (locationSessionCount == 0) {
-                instance?.let { service -> runCatching { service.updateForeground(locationActive = false) } }
-            }
-        }
+        fun endLocationSession() = Unit
 
         fun start(context: Context) {
-            if (!SecureStorage(context).hasEnrollment()) {
+            val appContext = context.applicationContext
+            clearLegacyNotifications(appContext)
+            if (!SecureStorage(appContext).hasEnrollment()) {
+                DeviceSyncManager.cancelScheduled(appContext)
                 return
             }
+            DeviceSyncManager(appContext).start()
+        }
+
+        internal fun clearLegacyNotifications(context: Context) {
             runCatching {
-                ContextCompat.startForegroundService(context, Intent(context, DeviceSyncService::class.java))
+                val nm = context.getSystemService(NotificationManager::class.java)
+                nm?.cancel(LEGACY_NOTIFICATION_ID)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    nm?.deleteNotificationChannel(LEGACY_CHANNEL_ID)
+                }
             }
         }
     }

@@ -2,9 +2,16 @@ package com.mdm.agent.sync
 
 import android.app.AlarmManager
 import android.app.PendingIntent
-import android.content.Context
 import android.app.admin.DevicePolicyManager
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
@@ -12,9 +19,9 @@ import android.util.Log
 import com.mdm.agent.admin.PolicyManager
 import com.mdm.agent.api.MyMDMApi
 import com.mdm.agent.api.models.Policy
-import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.kiosk.KioskScreenSnapshot
 import com.mdm.agent.library.DeviceLibraryManager
+import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.vpn.BlocklistRepository
 import com.mdm.agent.vpn.MdmVpnService
 import com.mdm.agent.vpn.Prefs
@@ -25,58 +32,106 @@ class DeviceSyncManager(private val context: Context) {
     data class Result(val attempted: Boolean, val changed: Boolean, val policy: Policy?, val error: String?)
 
     fun start() {
+        val appContext = context.applicationContext
+        val storage = SecureStorage(appContext)
+        if (!storage.hasEnrollment()) {
+            cancelScheduled(appContext)
+            return
+        }
         synchronized(lock) {
-            if (started) return
+            schedulerContext = appContext
+            if (started) {
+                ensureScheduledLocked(storage.policy())
+                return
+            }
             started = true
-            schedulerContext = context.applicationContext
-            executor.execute { DeviceSyncManager(context.applicationContext).syncOnce() }
+            ensureScheduledLocked(storage.policy())
+            if (isNetworkAvailable(appContext)) {
+                executor.execute {
+                    DeviceSyncManager(appContext).syncInBackground(fromJob = false)
+                }
+            }
         }
     }
 
     fun runScheduled() {
+        val appContext = context.applicationContext
         synchronized(lock) {
             started = true
-            schedulerContext = context.applicationContext
-            executor.execute { DeviceSyncManager(context.applicationContext).syncOnce() }
+            schedulerContext = appContext
+            executor.execute {
+                DeviceSyncManager(appContext).syncInBackground(fromJob = false)
+            }
         }
     }
 
-    fun syncOnce(): Result {
-        val result = performSync()
+    fun syncOnce(): Result = syncOnceInternal(manual = true, fromJob = false)
+
+    internal fun syncInBackground(fromJob: Boolean): Result =
+        syncOnceInternal(manual = false, fromJob = fromJob)
+
+    private fun syncOnceInternal(manual: Boolean, fromJob: Boolean): Result {
+        val appContext = context.applicationContext
+        synchronized(lock) {
+            schedulerContext = appContext
+        }
+        val result = performSync(manual = manual, fromJob = fromJob)
         reschedule(result.policy)
         return result
     }
 
-    private fun performSync(): Result = synchronized(syncExecutionLock) {
-        val powerManager = context.getSystemService(PowerManager::class.java)
-        val wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MDM-EU:DeviceSync").apply {
-            setReferenceCounted(false)
-            acquire(WAKE_LOCK_TIMEOUT_MS)
+    private fun performSync(manual: Boolean, fromJob: Boolean): Result = synchronized(syncExecutionLock) {
+        val appContext = context.applicationContext
+        val storage = SecureStorage(appContext)
+        val current = storage.policy()
+        if (!manual && !isNetworkAvailable(appContext)) {
+            Log.d("MDM-EU", "background sync skipped: network offline")
+            return@synchronized Result(attempted = false, changed = false, policy = current, error = null)
+        }
+        val powerManager = appContext.getSystemService(PowerManager::class.java)
+        val needWakeLock = !fromJob && !powerManager.isInteractive
+        val wakeLock = if (needWakeLock) {
+            powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MDM-EU:DeviceSync").apply {
+                setReferenceCounted(false)
+                acquire(WAKE_LOCK_TIMEOUT_MS)
+            }
+        } else {
+            null
         }
         try {
-            performSyncWhileAwake()
+            performSyncWhileAwake(powerManager)
         } finally {
-            if (wakeLock.isHeld) wakeLock.release()
+            if (wakeLock != null && wakeLock.isHeld) wakeLock.release()
         }
     }
 
-    private fun performSyncWhileAwake(): Result {
+    private fun performSyncWhileAwake(powerManager: PowerManager): Result {
         val appContext = context.applicationContext
         val storage = SecureStorage(appContext)
         val server = storage.serverUrl() ?: return Result(attempted = false, changed = false, policy = storage.policy(), error = "missing server URL")
         val credential = storage.credential() ?: return Result(attempted = false, changed = false, policy = storage.policy(), error = "missing device credential")
         val current = storage.policy()
+        val syncPrefs = appContext.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE)
         return try {
             val api = MyMDMApi(server, credential)
-            val location = runCatching { DeviceLocationTracker.requestNow(appContext) }
+            val location = runCatching { DeviceLocationTracker.refreshPassiveOrDue(appContext) }
                 .onFailure { Log.w("MDM-EU", "location refresh during sync failed: ${it.message}") }
                 .getOrElse { DeviceLocationTracker.currentMetrics(appContext) }
-            if (location["location_latitude"] != null && location["location_longitude"] != null) {
-                runCatching { api.updateLocation(location) }
-                    .onFailure { Log.w("MDM-EU", "location upload during sync failed: ${it.message}") }
+            val locationTimestamp = (location["location_timestamp"] as? Number)?.toLong() ?: 0L
+            val lastUploadedTs = syncPrefs.getLong(KEY_LAST_LOCATION_UPLOAD_TS, 0L)
+            if (location["location_latitude"] != null &&
+                location["location_longitude"] != null &&
+                locationTimestamp > lastUploadedTs
+            ) {
+                runCatching {
+                    api.updateLocation(location)
+                    syncPrefs.edit().putLong(KEY_LAST_LOCATION_UPLOAD_TS, locationTimestamp).apply()
+                }.onFailure { Log.w("MDM-EU", "location upload during sync failed: ${it.message}") }
             }
-            if (!KioskScreenSnapshot.captureCurrent()) {
-                Log.w("MDM-EU", "screen capture skipped because managed screen capture is unavailable")
+            if (powerManager.isInteractive) {
+                if (!KioskScreenSnapshot.captureCurrent()) {
+                    Log.d("MDM-EU", "screen capture skipped because managed screen capture is unavailable")
+                }
             }
             refreshRemoteDnsIfDue(appContext)
             val telemetry = DeviceTelemetry.collect(appContext)
@@ -90,6 +145,8 @@ class DeviceSyncManager(private val context: Context) {
                 telemetry.metrics,
             )
             storage.markSynced()
+            syncPrefs.edit().putInt(KEY_CONSECUTIVE_FAILURES, 0).apply()
+
             val resetId = heartbeat.optString("factory_reset").takeIf { it.isNotBlank() && it != "null" }
             if (resetId != null) {
                 val manager = appContext.getSystemService(DevicePolicyManager::class.java)
@@ -126,11 +183,13 @@ class DeviceSyncManager(private val context: Context) {
                 Log.i("MDM-EU", "policy applied revision=${policy.revision} kiosk=${policy.kioskEnabled}")
                 Result(attempted = true, changed = true, policy = policy, error = null)
             } else {
-                current?.let { DeviceLibraryManager(appContext).reconcile(api, it) }
+                DeviceLibraryManager(appContext).reconcile(api, current)
                 Result(attempted = true, changed = false, policy = current, error = null)
             }
         } catch (e: Exception) {
-            Log.e("MDM-EU", "sync failed: ${e.message}")
+            val failures = syncPrefs.getInt(KEY_CONSECUTIVE_FAILURES, 0) + 1
+            syncPrefs.edit().putInt(KEY_CONSECUTIVE_FAILURES, failures.coerceAtMost(10)).apply()
+            Log.e("MDM-EU", "sync failed (attempt #$failures): ${e.message}")
             current?.let { PolicyManager(appContext).apply(it) }
             Result(
                 attempted = true,
@@ -158,44 +217,161 @@ class DeviceSyncManager(private val context: Context) {
     }
 
     companion object {
-        private const val DEFAULT_SYNC_INTERVAL_MINUTES = 5L
+        internal const val DEFAULT_SYNC_INTERVAL_MINUTES = 15L
+        internal const val BACKGROUND_MIN_SYNC_INTERVAL_MINUTES = 15L
+        internal const val LOW_BATTERY_SYNC_INTERVAL_MINUTES = 30L
+        internal const val POWER_SAVE_SYNC_INTERVAL_MINUTES = 45L
+        internal const val LOW_BATTERY_THRESHOLD_PERCENT = 20
+        private const val MAX_FAILURE_BACKOFF_MINUTES = 120L
         private const val MAX_SYNC_INTERVAL_MINUTES = 1440L
         private const val REMOTE_DNS_SYNC_INTERVAL_MS = 30 * 60 * 1000L
+        private const val SYNC_PREFS = "sync_state"
+        private const val KEY_CONSECUTIVE_FAILURES = "consecutive_failures"
+        private const val KEY_LAST_LOCATION_UPLOAD_TS = "last_location_upload_ts"
+
         private val lock = Any()
         private val syncExecutionLock = Any()
         private var started = false
         private val executor = Executors.newSingleThreadExecutor()
         private var schedulerContext: Context? = null
 
-        private fun scheduleLocked(delayMinutes: Long) {
-            val appContext = schedulerContext ?: return
-            val alarmManager = appContext.getSystemService(AlarmManager::class.java)
-            val operation = PendingIntent.getForegroundService(
-                appContext,
-                SYNC_ALARM_REQUEST_CODE,
-                Intent(appContext, DeviceSyncService::class.java).setAction(ACTION_SCHEDULED_SYNC),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            alarmManager.cancel(operation)
-            alarmManager.setAndAllowWhileIdle(
-                AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                SystemClock.elapsedRealtime() + TimeUnit.MINUTES.toMillis(delayMinutes.coerceAtLeast(1)),
-                operation,
+        internal fun runFromJob(context: Context, onFinished: () -> Unit) {
+            val appContext = context.applicationContext
+            synchronized(lock) {
+                started = true
+                schedulerContext = appContext
+            }
+            executor.execute {
+                try {
+                    DeviceSyncManager(appContext).syncInBackground(fromJob = true)
+                } finally {
+                    onFinished()
+                }
+            }
+        }
+
+        internal fun cancelScheduled(context: Context) {
+            val appContext = context.applicationContext
+            cancelLegacyAlarm(appContext)
+            runCatching {
+                appContext.getSystemService(JobScheduler::class.java)?.cancel(SYNC_JOB_ID)
+            }
+        }
+
+        internal fun isNetworkAvailable(context: Context): Boolean {
+            val cm = context.getSystemService(ConnectivityManager::class.java) ?: return true
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
+
+        internal fun computeEffectiveSyncIntervalMinutes(
+            policyIntervalMinutes: Int?,
+            isPowerSaveMode: Boolean,
+            batteryPercent: Int?,
+            isCharging: Boolean,
+            isInteractiveScreenOn: Boolean,
+            consecutiveFailures: Int,
+        ): Long {
+            val requested = (policyIntervalMinutes?.toLong() ?: DEFAULT_SYNC_INTERVAL_MINUTES)
+                .coerceIn(1L, MAX_SYNC_INTERVAL_MINUTES)
+            var effective = requested
+            if (!isCharging) {
+                if (!isInteractiveScreenOn) {
+                    effective = maxOf(effective, BACKGROUND_MIN_SYNC_INTERVAL_MINUTES)
+                }
+                if (isPowerSaveMode) {
+                    effective = maxOf(effective, POWER_SAVE_SYNC_INTERVAL_MINUTES)
+                } else if (batteryPercent != null && batteryPercent <= LOW_BATTERY_THRESHOLD_PERCENT) {
+                    effective = maxOf(effective, LOW_BATTERY_SYNC_INTERVAL_MINUTES)
+                }
+            }
+            if (consecutiveFailures > 0) {
+                val multiplier = 1L shl consecutiveFailures.coerceAtMost(3)
+                val backedOff = (effective * multiplier).coerceAtMost(maxOf(effective, MAX_FAILURE_BACKOFF_MINUTES))
+                effective = maxOf(effective, backedOff)
+            }
+            return effective.coerceIn(1L, MAX_SYNC_INTERVAL_MINUTES)
+        }
+
+        private fun computeDelayMinutes(appContext: Context, policy: Policy?): Long {
+            val powerManager = appContext.getSystemService(PowerManager::class.java)
+            val batteryIntent = runCatching {
+                appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            }.getOrNull()
+            val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+            val batteryPct = if (level >= 0 && scale > 0) (level * 100 / scale).coerceIn(0, 100) else null
+            val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+            val failures = appContext.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE)
+                .getInt(KEY_CONSECUTIVE_FAILURES, 0)
+            return computeEffectiveSyncIntervalMinutes(
+                policyIntervalMinutes = policy?.syncIntervalMinutes,
+                isPowerSaveMode = powerManager?.isPowerSaveMode == true,
+                batteryPercent = batteryPct,
+                isCharging = charging,
+                isInteractiveScreenOn = powerManager?.isInteractive == true,
+                consecutiveFailures = failures,
             )
         }
 
+        private fun ensureScheduledLocked(policy: Policy?) {
+            val appContext = schedulerContext ?: return
+            val scheduler = appContext.getSystemService(JobScheduler::class.java) ?: return
+            if (scheduler.getPendingJob(SYNC_JOB_ID) != null) return
+            scheduleLocked(computeDelayMinutes(appContext, policy))
+        }
+
+        private fun scheduleLocked(delayMinutes: Long) {
+            val appContext = schedulerContext ?: return
+            cancelLegacyAlarm(appContext)
+            val scheduler = appContext.getSystemService(JobScheduler::class.java) ?: return
+            val delayMs = TimeUnit.MINUTES.toMillis(delayMinutes.coerceAtLeast(1L))
+            val flexMs = (delayMs / 3L).coerceIn(
+                TimeUnit.MINUTES.toMillis(2L),
+                TimeUnit.MINUTES.toMillis(15L),
+            )
+            val job = JobInfo.Builder(
+                SYNC_JOB_ID,
+                ComponentName(appContext, DeviceSyncJobService::class.java),
+            )
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setPersisted(true)
+                .setMinimumLatency(delayMs)
+                .setOverrideDeadline(delayMs + flexMs)
+                .setBackoffCriteria(TimeUnit.MINUTES.toMillis(5L), JobInfo.BACKOFF_POLICY_EXPONENTIAL)
+                .build()
+            scheduler.schedule(job)
+        }
+
+        private fun cancelLegacyAlarm(appContext: Context) {
+            runCatching {
+                val alarmManager = appContext.getSystemService(AlarmManager::class.java) ?: return
+                val intent = Intent(appContext, DeviceSyncService::class.java).setAction(ACTION_SCHEDULED_SYNC)
+                val flags = PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+                PendingIntent.getForegroundService(appContext, SYNC_ALARM_REQUEST_CODE, intent, flags)
+                    ?.let { alarmManager.cancel(it); it.cancel() }
+                PendingIntent.getService(appContext, SYNC_ALARM_REQUEST_CODE, intent, flags)
+                    ?.let { alarmManager.cancel(it); it.cancel() }
+            }
+        }
+
         private fun reschedule(policy: Policy?) = synchronized(lock) {
+            val appContext = schedulerContext ?: return@synchronized
+            if (!SecureStorage(appContext).hasEnrollment()) {
+                cancelScheduled(appContext)
+                return@synchronized
+            }
             started = true
-            schedulerContext = schedulerContext ?: return@synchronized
-            val delay = policy?.syncIntervalMinutes?.toLong()
-                ?.coerceIn(1, MAX_SYNC_INTERVAL_MINUTES)
-                ?: DEFAULT_SYNC_INTERVAL_MINUTES
+            val delay = computeDelayMinutes(appContext, policy)
             scheduleLocked(delay)
             Log.i("MDM-EU", "next sync scheduled in $delay minute(s)")
         }
 
         internal const val ACTION_SCHEDULED_SYNC = "com.mdm.agent.action.SCHEDULED_SYNC"
         private const val SYNC_ALARM_REQUEST_CODE = 4101
-        private const val WAKE_LOCK_TIMEOUT_MS = 3 * 60 * 1000L
+        private const val SYNC_JOB_ID = 4101
+        private const val WAKE_LOCK_TIMEOUT_MS = 45 * 1000L
     }
 }

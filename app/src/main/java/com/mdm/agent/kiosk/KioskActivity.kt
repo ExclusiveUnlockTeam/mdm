@@ -95,6 +95,7 @@ import com.mdm.agent.sync.DeviceSyncService
 import com.mdm.agent.ui.components.UnifiedPermissionsDialog
 import com.mdm.agent.ui.screens.AgentDashboardScreen
 import com.mdm.agent.ui.screens.AppsFirewallSubScreen
+import com.mdm.agent.ui.screens.ConsoleAdbSubScreen
 import com.mdm.agent.ui.screens.KioskAppEntry
 import com.mdm.agent.ui.screens.KioskAppsListScreen
 import com.mdm.agent.ui.screens.KioskLauncherItem
@@ -143,6 +144,7 @@ class KioskActivity : ComponentActivity() {
 
     private var showUnifiedPermissionsDialog by mutableStateOf(false)
     private var showAppsSectionState by mutableStateOf(false)
+    private var showConsoleAdbState by mutableStateOf(false)
     private var permissionBatchQueue by mutableStateOf<List<PermissionStep>>(emptyList())
     private var isBatchPermissionFlow by mutableStateOf(false)
     private var startupPermissionsRequested = false
@@ -164,6 +166,14 @@ class KioskActivity : ComponentActivity() {
     private val vpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
+        refreshTick++
+        onPermissionStepFinished()
+    }
+
+    private val batteryOptimizationLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        policyManager.restoreKioskPolicy(storage.policy())
         refreshTick++
         onPermissionStepFinished()
     }
@@ -281,7 +291,19 @@ class KioskActivity : ComponentActivity() {
                                 .putExtra(AdminActivity.EXTRA_OPEN_APPS, true)
                         )
                     } else {
+                        showConsoleAdbState = false
                         showAppsSectionState = true
+                    }
+                },
+                onOpenConsoleAdb = {
+                    if (activeKiosk) {
+                        startActivity(
+                            Intent(this@KioskActivity, AdminActivity::class.java)
+                                .putExtra(AdminActivity.EXTRA_OPEN_CONSOLE_ADB, true)
+                        )
+                    } else {
+                        showAppsSectionState = false
+                        showConsoleAdbState = true
                     }
                 },
                 onRequestExit = { showExitDialog() }
@@ -302,6 +324,13 @@ class KioskActivity : ComponentActivity() {
                         AppsFirewallSubScreen(
                             controller = controller,
                             onBack = { showAppsSectionState = false }
+                        )
+                    }
+
+                    showConsoleAdbState && !activeKiosk -> {
+                        ConsoleAdbSubScreen(
+                            isDeviceOwner = isDeviceOwner,
+                            onBack = { showConsoleAdbState = false }
                         )
                     }
 
@@ -1040,6 +1069,12 @@ class KioskActivity : ComponentActivity() {
                         return
                     }
                 }
+                PermissionStep.BATTERY_UNRESTRICTED -> {
+                    if (!PermissionHelper.isBatteryUnrestricted(this)) {
+                        openBatteryUnrestrictedSettings()
+                        return
+                    }
+                }
                 PermissionStep.VPN -> {
                     val vpnIntent = VpnService.prepare(this)
                     if (vpnIntent != null) {
@@ -1062,6 +1097,31 @@ class KioskActivity : ComponentActivity() {
             }
         }
         onPermissionStepFinished()
+    }
+
+    private fun openBatteryUnrestrictedSettings() {
+        val intent = PermissionHelper.batteryUnrestrictedIntent(this)
+        val component = intent?.resolveActivity(packageManager)
+        if (intent == null || component == null) {
+            Toast.makeText(this, "Ajuste de batería sin restricciones no disponible", Toast.LENGTH_LONG).show()
+            onPermissionStepFinished()
+            return
+        }
+        if (policyManager.isDeviceOwner()) {
+            if (!policyManager.allowTemporaryPackage(component.packageName)) {
+                Toast.makeText(this, "No se pudo autorizar Ajustes en modo kiosco", Toast.LENGTH_LONG).show()
+                onPermissionStepFinished()
+                return
+            }
+            policyManager.exitLockTask(this)
+        }
+        try {
+            batteryOptimizationLauncher.launch(intent)
+        } catch (error: Exception) {
+            policyManager.restoreKioskPolicy(storage.policy())
+            Toast.makeText(this, "No se pudo abrir ajuste de batería: ${error.message}", Toast.LENGTH_LONG).show()
+            onPermissionStepFinished()
+        }
     }
 
     private fun openInstallSourceSettings() {

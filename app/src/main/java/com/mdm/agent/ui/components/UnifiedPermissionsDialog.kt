@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.LocationOn
@@ -220,6 +221,7 @@ private fun PermissionChecklistRow(
     val icon: ImageVector = when (item.step) {
         PermissionStep.FOREGROUND_RUNTIME -> Icons.Rounded.Security
         PermissionStep.BACKGROUND_LOCATION -> Icons.Rounded.LocationOn
+        PermissionStep.BATTERY_UNRESTRICTED -> Icons.Rounded.BatteryChargingFull
         PermissionStep.VPN -> Icons.Rounded.VpnLock
         PermissionStep.INSTALL_PACKAGES -> Icons.Rounded.InstallMobile
         PermissionStep.ACCESSIBILITY -> Icons.Rounded.AccessibilityNew

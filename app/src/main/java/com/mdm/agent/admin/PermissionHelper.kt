@@ -5,6 +5,10 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.mdm.agent.kiosk.ManagedScreenCaptureService
 import com.mdm.agent.vpn.Prefs
@@ -12,6 +16,7 @@ import com.mdm.agent.vpn.Prefs
 enum class PermissionStep {
     FOREGROUND_RUNTIME,
     BACKGROUND_LOCATION,
+    BATTERY_UNRESTRICTED,
     VPN,
     INSTALL_PACKAGES,
     ACCESSIBILITY
@@ -33,11 +38,8 @@ object PermissionHelper {
         add(Manifest.permission.ACCESS_COARSE_LOCATION)
         add(Manifest.permission.ACCESS_FINE_LOCATION)
         add(Manifest.permission.READ_PHONE_STATE)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (includeNetwork) {
-                add(Manifest.permission.NEARBY_WIFI_DEVICES)
-            }
-            add(Manifest.permission.POST_NOTIFICATIONS)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && includeNetwork) {
+            add(Manifest.permission.NEARBY_WIFI_DEVICES)
         }
     }
 
@@ -48,11 +50,8 @@ object PermissionHelper {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             add("Ubicación en segundo plano" to Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (includeNetwork) {
-                add("Dispositivos Wi-Fi cercanos" to Manifest.permission.NEARBY_WIFI_DEVICES)
-            }
-            add("Notificaciones de servicio" to Manifest.permission.POST_NOTIFICATIONS)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && includeNetwork) {
+            add("Dispositivos Wi-Fi cercanos" to Manifest.permission.NEARBY_WIFI_DEVICES)
         }
     }
 
@@ -88,12 +87,33 @@ object PermissionHelper {
     fun isVpnPrepared(context: Context): Boolean =
         VpnService.prepare(context) == null
 
+    fun isBatteryUnrestricted(context: Context): Boolean =
+        context.getSystemService(PowerManager::class.java)
+            ?.isIgnoringBatteryOptimizations(context.packageName) ?: true
+
+    fun batteryUnrestrictedIntent(context: Context): Intent? {
+        val pm = context.packageManager
+        val direct = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:${context.packageName}")
+        )
+        if (direct.resolveActivity(pm) != null) return direct
+        val list = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        if (list.resolveActivity(pm) != null) return list
+        val details = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}")
+        )
+        return if (details.resolveActivity(pm) != null) details else null
+    }
+
     fun collectPermissionStatuses(context: Context, isDeviceOwner: Boolean): List<PermissionItemStatus> =
         collectPermissionStatuses(
             isDeviceOwner = isDeviceOwner,
             supportsBackgroundLocation = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q,
             foregroundRuntimeGranted = missingForegroundRuntimePermissions(context).isEmpty(),
             backgroundLocationGranted = isBackgroundLocationGranted(context),
+            batteryUnrestrictedGranted = isBatteryUnrestricted(context),
             vpnPrepared = isVpnPrepared(context),
             installPackagesGranted = isInstallPackagesGranted(context),
             accessibilityGranted = isAccessibilityCaptureGranted(context),
@@ -105,6 +125,7 @@ object PermissionHelper {
         supportsBackgroundLocation: Boolean,
         foregroundRuntimeGranted: Boolean,
         backgroundLocationGranted: Boolean,
+        batteryUnrestrictedGranted: Boolean = true,
         vpnPrepared: Boolean,
         installPackagesGranted: Boolean,
         accessibilityGranted: Boolean,
@@ -115,7 +136,7 @@ object PermissionHelper {
                 PermissionItemStatus(
                     step = PermissionStep.FOREGROUND_RUNTIME,
                     title = "Permisos de la app",
-                    subtitle = "Ubicación, teléfono y notificaciones.",
+                    subtitle = "Ubicación y estado del dispositivo.",
                     granted = foregroundRuntimeGranted
                 )
             )
@@ -130,6 +151,14 @@ object PermissionHelper {
                 )
             }
         }
+        add(
+            PermissionItemStatus(
+                step = PermissionStep.BATTERY_UNRESTRICTED,
+                title = "Segundo plano sin restricciones",
+                subtitle = "Permiso total en Android sin consumo extra de batería.",
+                granted = batteryUnrestrictedGranted
+            )
+        )
         if (includeVpn) {
             add(
                 PermissionItemStatus(
@@ -168,6 +197,7 @@ object PermissionHelper {
         supportsBackgroundLocation: Boolean,
         foregroundRuntimeGranted: Boolean,
         backgroundLocationGranted: Boolean,
+        batteryUnrestrictedGranted: Boolean = true,
         vpnPrepared: Boolean,
         installPackagesGranted: Boolean,
         accessibilityGranted: Boolean,
@@ -177,6 +207,7 @@ object PermissionHelper {
         supportsBackgroundLocation = supportsBackgroundLocation,
         foregroundRuntimeGranted = foregroundRuntimeGranted,
         backgroundLocationGranted = backgroundLocationGranted,
+        batteryUnrestrictedGranted = batteryUnrestrictedGranted,
         vpnPrepared = vpnPrepared,
         installPackagesGranted = installPackagesGranted,
         accessibilityGranted = accessibilityGranted,
