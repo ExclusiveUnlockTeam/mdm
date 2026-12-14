@@ -52,9 +52,11 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -150,6 +152,8 @@ fun KioskTopHeader(
     onOpenMaintenance: () -> Unit,
     onOpenAppsFirewall: () -> Unit,
     onOpenConsoleAdb: () -> Unit = {},
+    onOpenLauncherConfig: () -> Unit = {},
+    onOpenDashboard: (() -> Unit)? = null,
     onRequestExit: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -314,6 +318,28 @@ fun KioskTopHeader(
                         },
                         modifier = Modifier.testTag("menu_console_adb_item")
                     )
+                    if (!kioskActive) {
+                        DropdownMenuItem(
+                            text = { Text("Configurar Launcher") },
+                            leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenLauncherConfig()
+                            },
+                            modifier = Modifier.testTag("menu_launcher_config_item")
+                        )
+                        if (onOpenDashboard != null) {
+                            DropdownMenuItem(
+                                text = { Text("Panel MDM-EU") },
+                                leadingIcon = { Icon(Icons.Rounded.Home, contentDescription = null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onOpenDashboard()
+                                },
+                                modifier = Modifier.testTag("menu_dashboard_item")
+                            )
+                        }
+                    }
                     if (kioskActive) {
                         DropdownMenuItem(
                             text = { Text("Salir del modo kiosco") },
@@ -350,6 +376,11 @@ fun AgentDashboardScreen(
     isSyncing: Boolean,
     onEnrollmentChanged: () -> Unit,
     onSyncNow: () -> Unit,
+    onOpenLauncherConfig: () -> Unit = {},
+    onToggleCuratedLauncher: (Boolean) -> Unit = {},
+    onSetDefaultHome: () -> Unit = {},
+    curatedLauncherEnabled: Boolean = false,
+    isDefaultHome: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -460,6 +491,90 @@ fun AgentDashboardScreen(
                                                 color = PgOnAccent,
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                             )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
+                            val brandFamily = remember { com.mdm.agent.kiosk.MultiBrandLauncherHelper.currentBrandFamily() }
+                            Card(
+                                shape = RoundedCornerShape(18.dp),
+                                colors = CardDefaults.cardColors(containerColor = PgSurface),
+                                border = BorderStroke(1.dp, PgLine),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 640.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Surface(
+                                            color = if (curatedLauncherEnabled) PgOkSoft else PgAccentSoft,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.size(42.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Home,
+                                                    contentDescription = null,
+                                                    tint = if (curatedLauncherEnabled) PgOk else PgAccent
+                                                )
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Launcher Multimarcas", style = MaterialTheme.typography.titleMedium)
+                                            Text(
+                                                text = "${brandFamily.displayName} · Solo WhatsApp, Bancos, Play Store y Facebook",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = curatedLauncherEnabled,
+                                            onCheckedChange = onToggleCuratedLauncher,
+                                            modifier = Modifier.testTag("dashboard_launcher_switch")
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = onOpenLauncherConfig,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("dashboard_open_launcher_config_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Configurar")
+                                        }
+                                        Button(
+                                            onClick = onSetDefaultHome,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("dashboard_set_default_launcher_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isDefaultHome) Icons.Rounded.CheckCircle else Icons.Rounded.Home,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(if (isDefaultHome) "Inicio activo" else "Fijar Inicio")
                                         }
                                     }
                                 }

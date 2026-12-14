@@ -119,6 +119,10 @@ class LocalPolicyController(private val context: Context) {
     }
 
     fun setRestriction(restriction: Restriction, enabled: Boolean): Pair<Boolean, String> {
+        if (!enabled && AntiResetGuard.isAntiResetLockActive(appContext) && restriction.key in AntiResetGuard.PROTECTED_RESTRICTIONS) {
+            AntiResetGuard.enforceIfActive(appContext)
+            return false to "Bloqueo anti-restablecimiento QR activo: ${restriction.label} no puede desactivarse aquí."
+        }
         prefs.setRestrictionEnabled(restriction.key, enabled)
         if (!isDeviceOwner()) {
             return true to "${restriction.label} guardado en perfil local (sin Admin/Device Owner)."
@@ -138,12 +142,14 @@ class LocalPolicyController(private val context: Context) {
         }
         var applied = 0
         Restriction.entries.forEach { r ->
-            val enabled = prefs.isRestrictionEnabled(r.key)
+            val enabled = prefs.isRestrictionEnabled(r.key) ||
+                (AntiResetGuard.isAntiResetLockActive(appContext) && r.key in AntiResetGuard.PROTECTED_RESTRICTIONS)
             runCatching {
                 if (enabled) dpm.addUserRestriction(admin, r.key) else dpm.clearUserRestriction(admin, r.key)
                 applied++
             }
         }
+        AntiResetGuard.enforceIfActive(appContext)
         return true to "$applied restricciones sincronizadas con el sistema."
     }
 

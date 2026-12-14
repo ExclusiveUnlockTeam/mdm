@@ -38,10 +38,16 @@ class PolicyManager(private val context: Context) {
         dpm.setLockTaskPackages(admin, emptyArray())
         clearRestrictions()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            runCatching { dpm.setUserControlDisabledPackages(admin, emptyList()) }
+            val protectedPkgs = if (AntiResetGuard.isAntiResetLockActive(context)) {
+                listOf(context.packageName)
+            } else {
+                emptyList()
+            }
+            runCatching { dpm.setUserControlDisabledPackages(admin, protectedPkgs) }
         }
         dpm.clearPackagePersistentPreferredActivities(admin, context.packageName)
         reopenClosedApps(emptyList())
+        AntiResetGuard.enforceIfActive(context)
     }
 
     fun setAppClosed(packageName: String, closed: Boolean) = synchronized(sessionLock) {
@@ -106,10 +112,30 @@ class PolicyManager(private val context: Context) {
         } else {
             clearRestrictions()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                runCatching { dpm.setUserControlDisabledPackages(admin, emptyList()) }
+                val protectedPkgs = if (AntiResetGuard.isAntiResetLockActive(context)) {
+                    listOf(context.packageName)
+                } else {
+                    emptyList()
+                }
+                runCatching { dpm.setUserControlDisabledPackages(admin, protectedPkgs) }
             }
+            if (com.mdm.agent.vpn.Prefs(context).curatedLauncherEnabled) {
+                setPersistentHome()
+            } else {
+                dpm.clearPackagePersistentPreferredActivities(admin, context.packageName)
+            }
+        }
+        AntiResetGuard.enforceIfActive(context)
+    }
+
+    fun syncCuratedLauncherHome(enabled: Boolean): Boolean = synchronized(sessionLock) {
+        if (!isDeviceOwner()) return@synchronized false
+        if (enabled && !isPaused()) {
+            setPersistentHome()
+        } else {
             dpm.clearPackagePersistentPreferredActivities(admin, context.packageName)
         }
+        true
     }
 
     fun prepareAgentPermissions() {
@@ -276,6 +302,7 @@ class PolicyManager(private val context: Context) {
     }
 
     private fun clearRestrictions() {
+        val keepAntiReset = AntiResetGuard.isAntiResetLockActive(context)
         listOf(
             UserManager.DISALLOW_FACTORY_RESET,
             UserManager.DISALLOW_SAFE_BOOT,
@@ -285,7 +312,13 @@ class PolicyManager(private val context: Context) {
             UserManager.DISALLOW_MODIFY_ACCOUNTS,
             UserManager.DISALLOW_CONFIG_WIFI,
             UserManager.DISALLOW_CONFIG_BLUETOOTH
-        ).forEach { dpm.clearUserRestriction(admin, it) }
+        ).forEach { restriction ->
+            if (keepAntiReset && restriction in AntiResetGuard.PROTECTED_RESTRICTIONS) {
+                dpm.addUserRestriction(admin, restriction)
+            } else {
+                dpm.clearUserRestriction(admin, restriction)
+            }
+        }
     }
 
     companion object {

@@ -173,6 +173,73 @@ class Prefs(context: Context) {
         get() = prefs.getInt("remote_dns_count", 0)
         set(value) = prefs.edit().putInt("remote_dns_count", value).apply()
 
+    var curatedLauncherEnabled: Boolean
+        get() = prefs.getBoolean("curated_launcher_enabled", false)
+        set(value) = prefs.edit().putBoolean("curated_launcher_enabled", value).apply()
+
+    var launcherAllowWhatsapp: Boolean
+        get() = prefs.getBoolean("launcher_allow_whatsapp", true)
+        set(value) = prefs.edit().putBoolean("launcher_allow_whatsapp", value).apply()
+
+    var launcherAllowBanks: Boolean
+        get() = prefs.getBoolean("launcher_allow_banks", true)
+        set(value) = prefs.edit().putBoolean("launcher_allow_banks", value).apply()
+
+    var launcherAllowPlayStore: Boolean
+        get() = prefs.getBoolean("launcher_allow_play_store", true)
+        set(value) = prefs.edit().putBoolean("launcher_allow_play_store", value).apply()
+
+    var launcherAllowFacebook: Boolean
+        get() = prefs.getBoolean("launcher_allow_facebook", true)
+        set(value) = prefs.edit().putBoolean("launcher_allow_facebook", value).apply()
+
+    fun launcherExtraPackages(): Set<String> =
+        prefs.getStringSet("launcher_extra_pkgs", emptySet())?.toSet().orEmpty()
+
+    fun setLauncherExtraPackage(packageName: String, allowed: Boolean) {
+        val next = launcherExtraPackages().toMutableSet()
+        if (allowed) next.add(packageName) else next.remove(packageName)
+        prefs.edit().putStringSet("launcher_extra_pkgs", next).apply()
+    }
+
+    fun launcherExcludedPackages(): Set<String> =
+        prefs.getStringSet("launcher_excluded_pkgs", emptySet())?.toSet().orEmpty()
+
+    fun setLauncherExcludedPackage(packageName: String, excluded: Boolean) {
+        val next = launcherExcludedPackages().toMutableSet()
+        if (excluded) next.add(packageName) else next.remove(packageName)
+        prefs.edit().putStringSet("launcher_excluded_pkgs", next).apply()
+    }
+
+    var antiResetLockEnabled: Boolean
+        get() = prefs.getBoolean("anti_reset_lock_enabled", false)
+        set(value) = prefs.edit().putBoolean("anti_reset_lock_enabled", value).apply()
+
+    fun antiResetManualPackages(): Set<String> =
+        prefs.getStringSet("anti_reset_manual_pkgs", emptySet())?.toSet().orEmpty()
+
+    fun setAntiResetManualPackage(packageName: String, blocked: Boolean) {
+        val next = antiResetManualPackages().toMutableSet()
+        if (blocked) next.add(packageName) else next.remove(packageName)
+        prefs.edit().putStringSet("anti_reset_manual_pkgs", next).apply()
+    }
+
+    fun antiResetExcludedPackages(): Set<String> =
+        prefs.getStringSet("anti_reset_excluded_pkgs", emptySet())?.toSet().orEmpty()
+
+    fun setAntiResetExcludedPackage(packageName: String, excluded: Boolean) {
+        val next = antiResetExcludedPackages().toMutableSet()
+        if (excluded) next.add(packageName) else next.remove(packageName)
+        prefs.edit().putStringSet("anti_reset_excluded_pkgs", next).apply()
+    }
+
+    fun antiResetDetectedBlockedPackages(): Set<String> =
+        prefs.getStringSet("anti_reset_detected_blocked_pkgs", emptySet())?.toSet().orEmpty()
+
+    fun setAntiResetDetectedBlockedPackages(packages: Set<String>) {
+        prefs.edit().putStringSet("anti_reset_detected_blocked_pkgs", packages).apply()
+    }
+
     companion object {
         const val DEFAULT_REMOTE_DNS_URL = "https://exclusiveunlock.xyz/storage/dns.json"
     }

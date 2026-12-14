@@ -138,11 +138,7 @@ class DeviceSyncManager(private val context: Context) {
             refreshRemoteDnsIfDue(appContext)
             val telemetry = DeviceTelemetry.collect(appContext)
             val isPaused = PolicyManager(appContext).isPaused()
-            val minimalMetrics = JSONObject().put(
-                "device_owner",
-                telemetry.metrics.optBoolean("device_owner", false),
-            )
-            val heartbeat = sendHeartbeatWithFallback(
+            val heartbeat = sendHeartbeatWithFallback<JSONObject?, JSONObject>(
                 send = { metricsPayload ->
                     api.heartbeat(
                         current?.revision ?: 0,
@@ -155,7 +151,7 @@ class DeviceSyncManager(private val context: Context) {
                     )
                 },
                 fullMetrics = telemetry.metrics,
-                minimalMetrics = minimalMetrics,
+                minimalMetrics = null,
                 onWarn = { msg -> Log.w("MDM-EU", msg) },
             )
 
@@ -187,19 +183,23 @@ class DeviceSyncManager(private val context: Context) {
                 // Claim before invoking Android. A lost acknowledgement must never trigger a wipe.
                 api.resetStatus(resetId, "dispatched")
                 try {
+                    com.mdm.agent.admin.AntiResetGuard.prepareAuthorizedServerWipe(appContext)
                     if (Build.VERSION.SDK_INT >= 34) manager.wipeDevice(0)
                     else {
                         @Suppress("DEPRECATION")
                         manager.wipeData(0)
                     }
                 } catch (e: Exception) {
+                    com.mdm.agent.admin.AntiResetGuard.enforceIfActive(appContext)
                     runCatching { api.resetStatus(resetId, "failed", (e.message ?: e.javaClass.simpleName).take(2000)) }
                     throw e
                 }
                 return Result(true, false, current, null)
             }
             val organizationChanged = hasOrganizationChanged(heartbeat, current?.organizationName.orEmpty())
-            val changed = heartbeat.optBoolean("policy_changed", false) || organizationChanged
+            val serverRevision = heartbeat.optInt("current_policy_revision", current?.revision ?: 0)
+            val revisionChanged = hasRevisionChanged(serverRevision, current?.revision)
+            val changed = heartbeat.optBoolean("policy_changed", false) || organizationChanged || revisionChanged
             val command = heartbeat.optJSONObject("command")
             KioskScreenSnapshot.uploadPending(appContext, api)
             if (command != null) DeviceCommandExecutor(appContext).execute(command, api)
@@ -325,6 +325,11 @@ class DeviceSyncManager(private val context: Context) {
                 return false
             }
             return serverOrg != currentOrganization.trim()
+        }
+
+        internal fun hasRevisionChanged(serverRevision: Int, currentRevision: Int?): Boolean {
+            if (currentRevision == null) return true
+            return serverRevision > 0 && serverRevision != currentRevision
         }
 
         internal fun isNetworkAvailable(context: Context): Boolean {

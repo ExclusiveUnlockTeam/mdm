@@ -3,6 +3,7 @@ package com.mdm.agent.admin
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
@@ -48,10 +49,13 @@ class ProvisioningActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        setFinishOnTouchOutside(false)
         ProvisioningExtrasStore.fromIntent(intent)?.let { ProvisioningExtrasStore.save(this, it) }
+        AntiResetGuard.activateQrAntiResetLock(this)
 
         setContent {
             MdmeuTheme {
+                BackHandler(enabled = true) {}
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

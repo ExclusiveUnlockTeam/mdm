@@ -71,4 +71,12 @@ class SyncRecoveryTest {
         assertFalse(MyMDMApi.isRetryableServerStatus(401))
         assertFalse(MyMDMApi.isRetryableServerStatus(422))
     }
+
+    @Test
+    fun hasRevisionChanged_detectsServerRevisionMismatch() {
+        assertTrue(DeviceSyncManager.hasRevisionChanged(1, null))
+        assertTrue(DeviceSyncManager.hasRevisionChanged(3, 2))
+        assertFalse(DeviceSyncManager.hasRevisionChanged(2, 2))
+        assertFalse(DeviceSyncManager.hasRevisionChanged(0, 2))
+    }
 }

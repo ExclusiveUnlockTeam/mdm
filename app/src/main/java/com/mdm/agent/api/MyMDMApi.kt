@@ -44,8 +44,8 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
             .put("android_version", Build.VERSION.RELEASE ?: "")
             .put("sdk_version", Build.VERSION.SDK_INT)
             .put("agent_version", BuildConfig.VERSION_NAME)
-            .put("version_code", BuildConfig.VERSION_CODE)
-            .put("serial_number", serialNumber() ?: JSONObject.NULL)
+            .put("version_code", BuildConfig.VERSION_CODE.coerceAtLeast(0))
+            .put("serial_number", serialNumber()?.take(255) ?: JSONObject.NULL)
         val json = request("POST", "/api/v1/device/enroll", body, false)
         val deviceId = json.optString("device_id").takeIf { it.isNotBlank() && it != "null" }
             ?: json.optString("id").takeIf { it.isNotBlank() && it != "null" }
@@ -85,20 +85,22 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         batteryCharging: Boolean?,
         volumeLevel: Int,
         brightnessLevel: Int,
-        metrics: JSONObject
+        metrics: JSONObject?
     ): JSONObject {
         val body = JSONObject()
             .put("agent_version", BuildConfig.VERSION_NAME)
-            .put("version_code", BuildConfig.VERSION_CODE)
+            .put("version_code", BuildConfig.VERSION_CODE.coerceAtLeast(0))
             .put("android_version", Build.VERSION.RELEASE ?: "")
             .put("sdk_version", Build.VERSION.SDK_INT)
             .put("kiosk_active", kioskActive)
             .put("policy_revision", policyRevision)
-            .put("battery_level", batteryLevel ?: JSONObject.NULL)
+            .put("battery_level", batteryLevel?.coerceIn(0, 100) ?: JSONObject.NULL)
             .put("battery_charging", batteryCharging ?: JSONObject.NULL)
-            .put("volume_level", volumeLevel)
-            .put("brightness_level", brightnessLevel)
-            .put("metrics", metrics)
+            .put("volume_level", volumeLevel.coerceIn(0, 100))
+            .put("brightness_level", brightnessLevel.coerceIn(0, 100))
+        if (metrics != null) {
+            body.put("metrics", metrics)
+        }
         return request("POST", "/api/v1/device/heartbeat", body, true)
     }
 
@@ -127,12 +129,19 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
     }
 
     fun updateLocation(location: Map<String, Any?>) {
+        val lat = (location["location_latitude"] as? Number)?.toDouble()?.takeIf { it.isFinite() && it in -90.0..90.0 }
+            ?: error("Latitud inválida")
+        val lon = (location["location_longitude"] as? Number)?.toDouble()?.takeIf { it.isFinite() && it in -180.0..180.0 }
+            ?: error("Longitud inválida")
+        val acc = (location["location_accuracy_meters"] as? Number)?.toDouble()?.takeIf { it.isFinite() && it >= 0.0 }
+        val provider = location["location_provider"]?.toString()?.trim()?.take(64)?.takeIf { it.isNotEmpty() }
+        val ts = ((location["location_timestamp"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
         request("POST", "/api/v1/device/location", JSONObject()
-            .put("latitude", location["location_latitude"])
-            .put("longitude", location["location_longitude"])
-            .put("accuracy_meters", location["location_accuracy_meters"] ?: JSONObject.NULL)
-            .put("provider", location["location_provider"] ?: JSONObject.NULL)
-            .put("timestamp", location["location_timestamp"]), true)
+            .put("latitude", lat)
+            .put("longitude", lon)
+            .put("accuracy_meters", acc ?: JSONObject.NULL)
+            .put("provider", provider ?: JSONObject.NULL)
+            .put("timestamp", ts), true)
     }
 
     fun commandStatus(id: String, status: String, error: String? = null, metrics: Map<String, Any?>? = null) {
@@ -300,7 +309,7 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
             JSONObject()
                 .put("reset_id", id)
                 .put("status", status)
-                .put("error", error ?: JSONObject.NULL)
+                .put("error", error?.take(2000) ?: JSONObject.NULL)
 
         internal fun buildCommandStatusPayload(
             id: String,
@@ -310,7 +319,7 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         ): JSONObject = JSONObject()
             .put("command_id", id)
             .put("status", status)
-            .put("error", error ?: JSONObject.NULL)
+            .put("error", error?.take(2000) ?: JSONObject.NULL)
             .apply {
                 if (metrics != null) {
                     put("metrics", JSONObject().apply {

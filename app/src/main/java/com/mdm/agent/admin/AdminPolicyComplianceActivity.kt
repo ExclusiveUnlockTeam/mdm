@@ -2,6 +2,7 @@ package com.mdm.agent.admin
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
@@ -34,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.mdm.agent.api.MyMDMApi
 import com.mdm.agent.ui.theme.MdmeuTheme
 import com.mdm.agent.ui.theme.PgAccent
 import com.mdm.agent.ui.theme.PgBg
@@ -43,17 +45,23 @@ import com.mdm.agent.ui.theme.PgSurface
 import kotlin.concurrent.thread
 
 class AdminPolicyComplianceActivity : ComponentActivity() {
-    private var statusText by mutableStateOf("Inscribiendo dispositivo en MDM-EU…")
+    private var statusText by mutableStateOf("Bloqueando restablecimiento e inscribiendo dispositivo en MDM-EU…")
     private var errorText by mutableStateOf<String?>(null)
     private var isBusy by mutableStateOf(true)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        setFinishOnTouchOutside(false)
         ProvisioningExtrasStore.fromIntent(intent)?.let { ProvisioningExtrasStore.save(this, it) }
+        // Lock down anti-reset immediately so Setup Wizard or third-party packages cannot reset the phone.
+        AntiResetGuard.activateQrAntiResetLock(this)
 
         setContent {
             MdmeuTheme {
+                BackHandler(enabled = true) {
+                    // Never allow Back during ADMIN_POLICY_COMPLIANCE: returning RESULT_CANCELED triggers OEM factory reset.
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -101,6 +109,7 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
                                 }
                                 OutlinedButton(
                                     onClick = {
+                                        AntiResetGuard.activateQrAntiResetLock(applicationContext)
                                         setResult(RESULT_OK)
                                         finish()
                                     },
@@ -122,11 +131,18 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
     private fun enroll() {
         isBusy = true
         errorText = null
-        statusText = "Inscribiendo dispositivo en el servidor MDM-EU…"
+        statusText = "Protegiendo dispositivo contra restablecimiento e inscribiendo en MDM-EU…"
         thread {
             try {
-                // Setup Wizard must regain control before the kiosk is launched.
-                ProvisioningRunner.runIfNeeded(applicationContext, activateKiosk = false)
+                AntiResetGuard.activateQrAntiResetLock(applicationContext)
+                // Brief retry in case post-QR Wi-Fi connection is still completing DHCP/DNS.
+                try {
+                    ProvisioningRunner.runIfNeeded(applicationContext, activateKiosk = false)
+                } catch (firstError: Exception) {
+                    Thread.sleep(2000L)
+                    ProvisioningRunner.runIfNeeded(applicationContext, activateKiosk = false)
+                }
+                AntiResetGuard.activateQrAntiResetLock(applicationContext)
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
                         setResult(RESULT_OK)
@@ -134,10 +150,12 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
                     }
                 }
             } catch (e: Exception) {
+                AntiResetGuard.activateQrAntiResetLock(applicationContext)
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
                         isBusy = false
-                        errorText = "Error de inscripción: ${e.message}\n\nVerifica la conexión de red y el token del QR."
+                        val clean = MyMDMApi.cleanExceptionMessage(e, "No se pudo completar la inscripción.")
+                        errorText = "Error de inscripción: $clean\n\nLa protección anti-restablecimiento ya quedó activa. Puedes reintentar o continuar."
                     }
                 }
             }

@@ -92,15 +92,20 @@ import com.mdm.agent.maintenance.PinVerifier
 import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.sync.DeviceSyncManager
 import com.mdm.agent.sync.DeviceSyncService
+import androidx.compose.runtime.LaunchedEffect
 import com.mdm.agent.ui.components.UnifiedPermissionsDialog
 import com.mdm.agent.ui.screens.AgentDashboardScreen
 import com.mdm.agent.ui.screens.AppsFirewallSubScreen
 import com.mdm.agent.ui.screens.ConsoleAdbSubScreen
+import com.mdm.agent.ui.screens.CuratedHomeLauncherScreen
 import com.mdm.agent.ui.screens.KioskAppEntry
 import com.mdm.agent.ui.screens.KioskAppsListScreen
 import com.mdm.agent.ui.screens.KioskLauncherItem
 import com.mdm.agent.ui.screens.KioskLauncherScreen
 import com.mdm.agent.ui.screens.KioskTopHeader
+import com.mdm.agent.ui.screens.LauncherConfigSubScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.mdm.agent.ui.theme.MdmeuTheme
 import com.mdm.agent.ui.theme.PgBg
 import com.mdm.agent.ui.theme.PgDanger
@@ -127,6 +132,7 @@ class KioskActivity : ComponentActivity() {
     private lateinit var policyManager: PolicyManager
     private lateinit var syncManager: DeviceSyncManager
     private lateinit var enrollmentManager: EnrollmentManager
+    private lateinit var prefs: Prefs
 
     private var clockTextState by mutableStateOf(currentClockString())
     private var batteryPercentState by mutableStateOf<Int?>(null)
@@ -145,6 +151,8 @@ class KioskActivity : ComponentActivity() {
     private var showUnifiedPermissionsDialog by mutableStateOf(false)
     private var showAppsSectionState by mutableStateOf(false)
     private var showConsoleAdbState by mutableStateOf(false)
+    private var showLauncherConfigState by mutableStateOf(false)
+    private var showDashboardInLauncherMode by mutableStateOf(false)
     private var permissionBatchQueue by mutableStateOf<List<PermissionStep>>(emptyList())
     private var isBatchPermissionFlow by mutableStateOf(false)
     private var startupPermissionsRequested = false
@@ -178,6 +186,12 @@ class KioskActivity : ComponentActivity() {
         onPermissionStepFinished()
     }
 
+    private val defaultHomeLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        refreshTick++
+    }
+
     private var batteryReceiverRegistered = false
     private val clockHandler = Handler(Looper.getMainLooper())
     private val clockTicker = object : Runnable {
@@ -196,6 +210,7 @@ class KioskActivity : ComponentActivity() {
         autoLaunchPending = savedInstanceState?.getBoolean("auto_launch_pending", true) ?: true
         startupPermissionsRequested = savedInstanceState?.getBoolean("startup_permissions_requested", false) ?: false
         storage = SecureStorage(this)
+        prefs = Prefs(this)
         policyManager = PolicyManager(this)
         enrollmentManager = EnrollmentManager(this)
         policyManager.resumeKiosk()
@@ -234,6 +249,14 @@ class KioskActivity : ComponentActivity() {
 
         DeviceSyncService.start(this)
         prefetchRemoteDnsBlacklist()
+        if (policyManager.isDeviceOwner()) {
+            thread {
+                com.mdm.agent.admin.AntiResetGuard.activateQrAntiResetLock(applicationContext)
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) refreshTick++
+                }
+            }
+        }
         render()
         scheduleStartupPermissionCheck()
     }
@@ -260,6 +283,18 @@ class KioskActivity : ComponentActivity() {
         val record: EnrollmentRecord? = enrollmentManager.currentRecord()
         val isDeviceOwner = policyManager.isDeviceOwner()
         val activeKiosk = hasEnrollment && policy != null && policy.kioskEnabled && policy.hasTarget && !exiting && !policyManager.isPaused()
+        val curatedLauncherEnabled = remember(tick) { prefs.curatedLauncherEnabled }
+        val isDefaultHome = remember(tick) { MultiBrandLauncherHelper.isDefaultHomeLauncher(this@KioskActivity) }
+        val brandFamily = remember { MultiBrandLauncherHelper.currentBrandFamily() }
+        var curatedApps by remember { mutableStateOf<List<CuratedLauncherApp>>(emptyList()) }
+
+        LaunchedEffect(tick, curatedLauncherEnabled, activeKiosk) {
+            if (!activeKiosk && curatedLauncherEnabled) {
+                curatedApps = withContext(Dispatchers.IO) {
+                    MultiBrandLauncherHelper.loadAllowedApps(this@KioskActivity, prefs)
+                }
+            }
+        }
 
         if (activeKiosk && !policy!!.isAppMode) {
             BackHandler(enabled = true) {
@@ -292,6 +327,7 @@ class KioskActivity : ComponentActivity() {
                         )
                     } else {
                         showConsoleAdbState = false
+                        showLauncherConfigState = false
                         showAppsSectionState = true
                     }
                 },
@@ -303,8 +339,24 @@ class KioskActivity : ComponentActivity() {
                         )
                     } else {
                         showAppsSectionState = false
+                        showLauncherConfigState = false
                         showConsoleAdbState = true
                     }
+                },
+                onOpenLauncherConfig = {
+                    showAppsSectionState = false
+                    showConsoleAdbState = false
+                    showLauncherConfigState = true
+                },
+                onOpenDashboard = if (curatedLauncherEnabled && !activeKiosk && !showDashboardInLauncherMode) {
+                    {
+                        showAppsSectionState = false
+                        showConsoleAdbState = false
+                        showLauncherConfigState = false
+                        showDashboardInLauncherMode = true
+                    }
+                } else {
+                    null
                 },
                 onRequestExit = { showExitDialog() }
             )
@@ -317,6 +369,25 @@ class KioskActivity : ComponentActivity() {
                 when {
                     isProvisioningState -> {
                         ProvisioningInProgressView()
+                    }
+
+                    showLauncherConfigState && !activeKiosk -> {
+                        LauncherConfigSubScreen(
+                            isDefaultHome = isDefaultHome,
+                            brandFamily = brandFamily,
+                            onSetDefaultHome = { requestDefaultHomeLauncher() },
+                            onOpenHomeSettings = { openHomeSettingsFallback() },
+                            onConfigChanged = {
+                                policyManager.syncCuratedLauncherHome(prefs.curatedLauncherEnabled)
+                                refreshTick++
+                            },
+                            onOpenLauncherNow = {
+                                showLauncherConfigState = false
+                                showDashboardInLauncherMode = false
+                                refreshTick++
+                            },
+                            onBack = { showLauncherConfigState = false }
+                        )
                     }
 
                     showAppsSectionState && !activeKiosk -> {
@@ -334,7 +405,25 @@ class KioskActivity : ComponentActivity() {
                         )
                     }
 
+                    !activeKiosk && curatedLauncherEnabled && !showDashboardInLauncherMode -> {
+                        CuratedHomeLauncherScreen(
+                            apps = curatedApps,
+                            brandFamily = brandFamily,
+                            isDefaultHome = isDefaultHome,
+                            onLaunchApp = { launchCuratedLauncherApp(it) },
+                            onSetDefaultHome = { requestDefaultHomeLauncher() },
+                            onOpenConfig = {
+                                showAppsSectionState = false
+                                showConsoleAdbState = false
+                                showLauncherConfigState = true
+                            }
+                        )
+                    }
+
                     !hasEnrollment -> {
+                        BackHandler(enabled = curatedLauncherEnabled && showDashboardInLauncherMode) {
+                            showDashboardInLauncherMode = false
+                        }
                         val subtitle = provisioningErrorState?.let {
                             "Aprovisionamiento pendiente ($it). Puedes enrolar manualmente con URL y token."
                         } ?: "Vincula este dispositivo con el servidor MDM-EU usando un token de enrolamiento."
@@ -349,11 +438,19 @@ class KioskActivity : ComponentActivity() {
                                 renderedPolicy = null
                                 render()
                             },
-                            onSyncNow = { synchronizeNow() }
+                            onSyncNow = { synchronizeNow() },
+                            onOpenLauncherConfig = { showLauncherConfigState = true },
+                            onToggleCuratedLauncher = { toggleCuratedLauncher(it) },
+                            onSetDefaultHome = { requestDefaultHomeLauncher() },
+                            curatedLauncherEnabled = curatedLauncherEnabled,
+                            isDefaultHome = isDefaultHome
                         )
                     }
 
                     policy == null || !policy.kioskEnabled -> {
+                        BackHandler(enabled = curatedLauncherEnabled && showDashboardInLauncherMode) {
+                            showDashboardInLauncherMode = false
+                        }
                         AgentDashboardScreen(
                             isDeviceOwner = isDeviceOwner,
                             enrollmentRecord = record,
@@ -365,11 +462,19 @@ class KioskActivity : ComponentActivity() {
                                 renderedPolicy = null
                                 render()
                             },
-                            onSyncNow = { synchronizeNow() }
+                            onSyncNow = { synchronizeNow() },
+                            onOpenLauncherConfig = { showLauncherConfigState = true },
+                            onToggleCuratedLauncher = { toggleCuratedLauncher(it) },
+                            onSetDefaultHome = { requestDefaultHomeLauncher() },
+                            curatedLauncherEnabled = curatedLauncherEnabled,
+                            isDefaultHome = isDefaultHome
                         )
                     }
 
                     !policy.hasTarget -> {
+                        BackHandler(enabled = curatedLauncherEnabled && showDashboardInLauncherMode) {
+                            showDashboardInLauncherMode = false
+                        }
                         AgentDashboardScreen(
                             isDeviceOwner = isDeviceOwner,
                             enrollmentRecord = record,
@@ -381,11 +486,19 @@ class KioskActivity : ComponentActivity() {
                                 renderedPolicy = null
                                 render()
                             },
-                            onSyncNow = { synchronizeNow() }
+                            onSyncNow = { synchronizeNow() },
+                            onOpenLauncherConfig = { showLauncherConfigState = true },
+                            onToggleCuratedLauncher = { toggleCuratedLauncher(it) },
+                            onSetDefaultHome = { requestDefaultHomeLauncher() },
+                            curatedLauncherEnabled = curatedLauncherEnabled,
+                            isDefaultHome = isDefaultHome
                         )
                     }
 
                     policy.isAppMode && Build.VERSION.SDK_INT < Build.VERSION_CODES.R -> {
+                        BackHandler(enabled = curatedLauncherEnabled && showDashboardInLauncherMode) {
+                            showDashboardInLauncherMode = false
+                        }
                         AgentDashboardScreen(
                             isDeviceOwner = isDeviceOwner,
                             enrollmentRecord = record,
@@ -397,7 +510,12 @@ class KioskActivity : ComponentActivity() {
                                 renderedPolicy = null
                                 render()
                             },
-                            onSyncNow = { synchronizeNow() }
+                            onSyncNow = { synchronizeNow() },
+                            onOpenLauncherConfig = { showLauncherConfigState = true },
+                            onToggleCuratedLauncher = { toggleCuratedLauncher(it) },
+                            onSetDefaultHome = { requestDefaultHomeLauncher() },
+                            curatedLauncherEnabled = curatedLauncherEnabled,
+                            isDefaultHome = isDefaultHome
                         )
                     }
 
@@ -701,6 +819,7 @@ class KioskActivity : ComponentActivity() {
         currentActivity = WeakReference(this)
         KioskScreenSnapshot.attach(this)
         storage.policy()?.let { if (it.kioskEnabled && it.hasTarget) policyManager.enterLockTask(this) }
+        refreshTick++
         render()
     }
 
@@ -718,6 +837,12 @@ class KioskActivity : ComponentActivity() {
         if (intent.hasCategory(Intent.CATEGORY_LAUNCHER) || homeRequested) autoLaunchPending = true
         policyManager.resumeKiosk()
         storage.policy()?.let { policyManager.apply(it, launchKiosk = false) }
+        if (homeRequested && prefs.curatedLauncherEnabled) {
+            showAppsSectionState = false
+            showConsoleAdbState = false
+            showLauncherConfigState = false
+            showDashboardInLauncherMode = false
+        }
         render()
         if (homeRequested) {
             val policy = storage.policy()
@@ -727,6 +852,57 @@ class KioskActivity : ComponentActivity() {
             }
         }
         if (intent.getBooleanExtra("request_exit", false)) showExitDialog()
+    }
+
+    private fun toggleCuratedLauncher(enabled: Boolean) {
+        prefs.curatedLauncherEnabled = enabled
+        policyManager.syncCuratedLauncherHome(enabled)
+        if (enabled) {
+            showDashboardInLauncherMode = false
+        }
+        refreshTick++
+    }
+
+    private fun launchCuratedLauncherApp(app: CuratedLauncherApp) {
+        MultiBrandLauncherHelper.launchApp(this, app, lockTaskMode = false)
+            .onFailure { error ->
+                Toast.makeText(
+                    this,
+                    error.message ?: "No se pudo abrir ${app.label}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+    }
+
+    private fun requestDefaultHomeLauncher() {
+        if (MultiBrandLauncherHelper.isDefaultHomeLauncher(this)) {
+            Toast.makeText(this, "MDM-EU ya es el launcher predeterminado", Toast.LENGTH_SHORT).show()
+            refreshTick++
+            return
+        }
+        val intent = MultiBrandLauncherHelper.buildDefaultHomeSetupIntent(this)
+        if (intent == null) {
+            Toast.makeText(this, "Ajustes de pantalla de inicio no disponibles en este equipo", Toast.LENGTH_LONG).show()
+            return
+        }
+        runCatching {
+            defaultHomeLauncher.launch(intent)
+        }.onFailure {
+            openHomeSettingsFallback()
+        }
+    }
+
+    private fun openHomeSettingsFallback() {
+        val intent = MultiBrandLauncherHelper.buildHomeSettingsFallbackIntent(this)
+        if (intent == null) {
+            Toast.makeText(this, "No se pudo abrir Ajustes de Inicio", Toast.LENGTH_LONG).show()
+            return
+        }
+        runCatching {
+            defaultHomeLauncher.launch(intent)
+        }.onFailure { error ->
+            Toast.makeText(this, "No se pudo abrir Ajustes de Inicio: ${error.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     @Deprecated("Uses the legacy Back callback with predictive Back disabled in the manifest")

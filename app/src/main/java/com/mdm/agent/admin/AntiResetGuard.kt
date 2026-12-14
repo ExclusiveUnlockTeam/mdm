@@ -1,0 +1,417 @@
+package com.mdm.agent.admin
+
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.UserManager
+import android.util.Log
+import com.mdm.agent.vpn.Prefs
+
+enum class ResetThreatReason(val label: String) {
+    RESET_PERMISSION("Permiso MASTER_CLEAR / FACTORY_RESET"),
+    RETAIL_DEMO("Modo Demo / Auto-restablecimiento"),
+    RIVAL_DEVICE_ADMIN("Administrador de dispositivo externo"),
+    RESET_UTILITY_SIGNATURE("Paquete de restablecimiento / borrado"),
+    MANUAL_BLOCK("Bloqueado manualmente")
+}
+
+data class PackageInspectionInput(
+    val packageName: String,
+    val label: String,
+    val isSystemApp: Boolean,
+    val requestedPermissions: Set<String>,
+    val isActiveDeviceAdmin: Boolean,
+    val hasDeviceAdminReceiver: Boolean
+)
+
+data class ResetPackageThreat(
+    val packageName: String,
+    val label: String,
+    val reason: ResetThreatReason,
+    val isSystemApp: Boolean
+)
+
+object AntiResetPackagePolicy {
+    const val PERM_MASTER_CLEAR = "android.permission.MASTER_CLEAR"
+    const val PERM_FACTORY_RESET = "android.permission.FACTORY_RESET"
+
+    val KNOWN_RETAIL_DEMO_PACKAGES = setOf(
+        "com.android.retaildemo",
+        "com.samsung.android.retaildemo",
+        "com.sec.android.retaildemo",
+        "com.motorola.demo",
+        "com.motorola.retaildemo",
+        "com.miui.demo",
+        "com.xiaomi.retaildemo",
+        "com.huawei.retaildemo",
+        "com.honor.retaildemo",
+        "com.oppo.retaildemo",
+        "com.realme.retaildemo",
+        "com.vivo.retaildemo"
+    )
+
+    private val SAFE_CORE_EXACT_PACKAGES = setOf(
+        "android",
+        "com.android.systemui",
+        "com.android.settings",
+        "com.android.phone",
+        "com.android.server.telecom",
+        "com.android.packageinstaller",
+        "com.google.android.packageinstaller",
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller",
+        "com.android.managedprovisioning",
+        "com.google.android.setupwizard",
+        "com.android.setupwizard",
+        "com.sec.android.app.SecSetupWizard",
+        "com.miui.provision",
+        "com.android.vending",
+        "com.google.android.gms",
+        "com.google.android.gsf",
+        "com.google.android.webview",
+        "com.android.webview",
+        "com.android.keychain",
+        "com.android.shell",
+        "com.android.nfc",
+        "com.android.bluetooth",
+        "com.android.networkstack",
+        "com.google.android.networkstack",
+        "com.android.captiveportallogin",
+        "com.google.android.captiveportallogin",
+        "com.android.inputmethod.latin",
+        "com.google.android.inputmethod.latin"
+    )
+
+    private val SAFE_CORE_PREFIXES = listOf(
+        "com.android.providers.",
+        "com.android.internal.",
+        "com.whatsapp",
+        "com.facebook."
+    )
+
+    private val RESET_PACKAGE_KEYWORDS = listOf(
+        "factoryreset",
+        "factory_reset",
+        "masterclear",
+        "master_clear",
+        "wipedata",
+        "wipe_data",
+        "autowipe",
+        "auto_wipe",
+        "hardreset",
+        "hard_reset",
+        "resetphone",
+        "devicewipe",
+        "retaildemo",
+        "demomode"
+    )
+
+    private val RESET_LABEL_KEYWORDS = listOf(
+        "factory reset",
+        "master clear",
+        "wipe device",
+        "wipe data",
+        "hard reset",
+        "auto wipe",
+        "retail demo"
+    )
+
+    fun isProtectedCorePackage(packageName: String, ownPackageName: String): Boolean {
+        val pkg = packageName.trim().lowercase()
+        if (pkg.isEmpty() || pkg == ownPackageName.trim().lowercase()) return true
+        if (pkg in KNOWN_RETAIL_DEMO_PACKAGES) return false
+        if (pkg in SAFE_CORE_EXACT_PACKAGES) return true
+        return SAFE_CORE_PREFIXES.any { pkg.startsWith(it) }
+    }
+
+    fun inspect(
+        input: PackageInspectionInput,
+        ownPackageName: String,
+        manualBlockedPackages: Set<String> = emptySet(),
+        manualExcludedPackages: Set<String> = emptySet()
+    ): ResetPackageThreat? {
+        val pkg = input.packageName.trim()
+        val pkgLower = pkg.lowercase()
+        if (pkg.isEmpty() || pkgLower == ownPackageName.trim().lowercase()) return null
+        if (pkg in manualExcludedPackages || pkgLower in manualExcludedPackages) return null
+
+        if (pkg in manualBlockedPackages || pkgLower in manualBlockedPackages) {
+            return ResetPackageThreat(
+                packageName = pkg,
+                label = input.label.ifBlank { pkg },
+                reason = ResetThreatReason.MANUAL_BLOCK,
+                isSystemApp = input.isSystemApp
+            )
+        }
+
+        if (pkgLower in KNOWN_RETAIL_DEMO_PACKAGES) {
+            return ResetPackageThreat(
+                packageName = pkg,
+                label = input.label.ifBlank { pkg },
+                reason = ResetThreatReason.RETAIL_DEMO,
+                isSystemApp = input.isSystemApp
+            )
+        }
+
+        if (isProtectedCorePackage(pkg, ownPackageName)) return null
+
+        if (input.isActiveDeviceAdmin || (!input.isSystemApp && input.hasDeviceAdminReceiver)) {
+            return ResetPackageThreat(
+                packageName = pkg,
+                label = input.label.ifBlank { pkg },
+                reason = ResetThreatReason.RIVAL_DEVICE_ADMIN,
+                isSystemApp = input.isSystemApp
+            )
+        }
+
+        val hasResetPermission = input.requestedPermissions.any {
+            it == PERM_MASTER_CLEAR || it == PERM_FACTORY_RESET
+        }
+        if (hasResetPermission && !input.isSystemApp) {
+            return ResetPackageThreat(
+                packageName = pkg,
+                label = input.label.ifBlank { pkg },
+                reason = ResetThreatReason.RESET_PERMISSION,
+                isSystemApp = input.isSystemApp
+            )
+        }
+
+        val labelLower = input.label.lowercase()
+        val matchesSignature = RESET_PACKAGE_KEYWORDS.any { it in pkgLower } ||
+            (!input.isSystemApp && RESET_LABEL_KEYWORDS.any { it in labelLower })
+        if (matchesSignature) {
+            return ResetPackageThreat(
+                packageName = pkg,
+                label = input.label.ifBlank { pkg },
+                reason = ResetThreatReason.RESET_UTILITY_SIGNATURE,
+                isSystemApp = input.isSystemApp
+            )
+        }
+
+        // Also flag system packages outside core allowlist if they both request MASTER_CLEAR/FACTORY_RESET
+        // AND aren't core system/OEM settings/provisioning.
+        if (hasResetPermission && pkgLower !in SAFE_CORE_EXACT_PACKAGES &&
+            !pkgLower.contains("settings") &&
+            !pkgLower.contains("setupwizard") &&
+            !pkgLower.contains("recovery") &&
+            !pkgLower.contains("system")
+        ) {
+            return ResetPackageThreat(
+                packageName = pkg,
+                label = input.label.ifBlank { pkg },
+                reason = ResetThreatReason.RESET_PERMISSION,
+                isSystemApp = input.isSystemApp
+            )
+        }
+
+        return null
+    }
+}
+
+object AntiResetGuard {
+    private const val DP_PREFS = "mdmeu_anti_reset_dp"
+    private const val KEY_LOCK_ACTIVE = "anti_reset_lock_active"
+
+    val PROTECTED_RESTRICTIONS = listOf(
+        UserManager.DISALLOW_FACTORY_RESET,
+        UserManager.DISALLOW_SAFE_BOOT,
+        UserManager.DISALLOW_ADD_USER
+    )
+
+    fun isAntiResetLockActive(context: Context): Boolean {
+        val dpActive = runCatching {
+            context.applicationContext.createDeviceProtectedStorageContext()
+                .getSharedPreferences(DP_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_LOCK_ACTIVE, false)
+        }.getOrDefault(false)
+        if (dpActive) return true
+        return runCatching { Prefs(context).antiResetLockEnabled }.getOrDefault(false)
+    }
+
+    fun setAntiResetLockActive(context: Context, active: Boolean) {
+        val appContext = context.applicationContext
+        runCatching {
+            appContext.createDeviceProtectedStorageContext()
+                .getSharedPreferences(DP_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_LOCK_ACTIVE, active)
+                .commit()
+        }
+        runCatching {
+            val prefs = Prefs(appContext)
+            prefs.antiResetLockEnabled = active
+            if (active) {
+                prefs.setRestrictionEnabled(UserManager.DISALLOW_FACTORY_RESET, true)
+                prefs.setRestrictionEnabled(UserManager.DISALLOW_SAFE_BOOT, true)
+                prefs.setRestrictionEnabled(UserManager.DISALLOW_ADD_USER, true)
+            }
+        }
+    }
+
+    /**
+     * Activates hard anti-factory-reset restrictions immediately after QR provisioning
+     * and blocks any package capable of initiating an unauthorized reset.
+     */
+    fun activateQrAntiResetLock(context: Context): List<ResetPackageThreat> {
+        val appContext = context.applicationContext
+        setAntiResetLockActive(appContext, true)
+        return enforceRestrictionsAndBlockers(appContext)
+    }
+
+    fun enforceIfActive(context: Context): List<ResetPackageThreat> {
+        val appContext = context.applicationContext
+        if (!isAntiResetLockActive(appContext)) return emptyList()
+        return enforceRestrictionsAndBlockers(appContext)
+    }
+
+    fun enforceRestrictionsAndBlockers(context: Context): List<ResetPackageThreat> {
+        val appContext = context.applicationContext
+        val dpm = appContext.getSystemService(DevicePolicyManager::class.java) ?: return emptyList()
+        val admin = ComponentName(appContext, AdminReceiver::class.java)
+        if (!dpm.isDeviceOwnerApp(appContext.packageName)) return emptyList()
+
+        PROTECTED_RESTRICTIONS.forEach { restriction ->
+            runCatching { dpm.addUserRestriction(admin, restriction) }
+                .onFailure { Log.w("MDM-EU", "Failed to add $restriction: ${it.message}") }
+        }
+        runCatching {
+            dpm.setUninstallBlocked(admin, appContext.packageName, true)
+        }.onFailure { Log.w("MDM-EU", "Failed to block uninstall: ${it.message}") }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                dpm.setUserControlDisabledPackages(admin, listOf(appContext.packageName))
+            }.onFailure { Log.w("MDM-EU", "Failed to disable user control on agent: ${it.message}") }
+        }
+
+        return scanAndBlockResetPackages(appContext)
+    }
+
+    fun onPackageChanged(context: Context, packageName: String?) {
+        val appContext = context.applicationContext
+        if (!isAntiResetLockActive(appContext)) return
+        if (packageName.isNullOrBlank() || packageName == appContext.packageName) return
+        enforceRestrictionsAndBlockers(appContext)
+    }
+
+    fun scanAndBlockResetPackages(context: Context): List<ResetPackageThreat> {
+        val appContext = context.applicationContext
+        val dpm = appContext.getSystemService(DevicePolicyManager::class.java) ?: return emptyList()
+        val admin = ComponentName(appContext, AdminReceiver::class.java)
+        if (!dpm.isDeviceOwnerApp(appContext.packageName)) return emptyList()
+
+        val prefs = Prefs(appContext)
+        val manualBlocked = prefs.antiResetManualPackages()
+        val manualExcluded = prefs.antiResetExcludedPackages()
+        val activeAdmins = dpm.activeAdmins?.map { it.packageName }.orEmpty().toSet()
+
+        val pm = appContext.packageManager
+        val adminReceiverPkgs = queryDeviceAdminPackages(pm)
+        val packages = loadInstalledPackagesWithPermissions(pm)
+
+        val threats = packages.mapNotNull { pkgInfo ->
+            val appInfo = pkgInfo.applicationInfo ?: return@mapNotNull null
+            val pkgName = pkgInfo.packageName
+            val label = runCatching { pm.getApplicationLabel(appInfo).toString() }.getOrDefault(pkgName)
+            val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            val perms = pkgInfo.requestedPermissions?.toSet().orEmpty()
+            AntiResetPackagePolicy.inspect(
+                input = PackageInspectionInput(
+                    packageName = pkgName,
+                    label = label,
+                    isSystemApp = isSystem,
+                    requestedPermissions = perms,
+                    isActiveDeviceAdmin = pkgName in activeAdmins,
+                    hasDeviceAdminReceiver = pkgName in adminReceiverPkgs
+                ),
+                ownPackageName = appContext.packageName,
+                manualBlockedPackages = manualBlocked,
+                manualExcludedPackages = manualExcluded
+            )
+        }
+
+        val blockedSuccessfully = mutableSetOf<String>()
+        threats.forEach { threat ->
+            val suspendedOk = runCatching {
+                dpm.setPackagesSuspended(admin, arrayOf(threat.packageName), true).isEmpty()
+            }.getOrDefault(false)
+            val shouldHide = !threat.isSystemApp ||
+                threat.reason == ResetThreatReason.RETAIL_DEMO ||
+                threat.reason == ResetThreatReason.MANUAL_BLOCK
+            val hiddenOk = if (shouldHide) {
+                runCatching {
+                    dpm.setApplicationHidden(admin, threat.packageName, true)
+                }.getOrDefault(false)
+            } else {
+                false
+            }
+            if (suspendedOk || hiddenOk) {
+                blockedSuccessfully.add(threat.packageName)
+                Log.i("MDM-EU", "AntiResetGuard blocked ${threat.packageName} (${threat.reason.name})")
+            }
+        }
+
+        prefs.setAntiResetDetectedBlockedPackages(blockedSuccessfully)
+        return threats
+    }
+
+    fun unblockPackage(context: Context, packageName: String) {
+        val appContext = context.applicationContext
+        val prefs = Prefs(appContext)
+        prefs.setAntiResetManualPackage(packageName, false)
+        prefs.setAntiResetExcludedPackage(packageName, true)
+        val dpm = appContext.getSystemService(DevicePolicyManager::class.java) ?: return
+        val admin = ComponentName(appContext, AdminReceiver::class.java)
+        if (dpm.isDeviceOwnerApp(appContext.packageName)) {
+            runCatching { dpm.setApplicationHidden(admin, packageName, false) }
+            runCatching { dpm.setPackagesSuspended(admin, arrayOf(packageName), false) }
+        }
+        scanAndBlockResetPackages(appContext)
+    }
+
+    fun prepareAuthorizedServerWipe(context: Context) {
+        val appContext = context.applicationContext
+        val dpm = appContext.getSystemService(DevicePolicyManager::class.java) ?: return
+        val admin = ComponentName(appContext, AdminReceiver::class.java)
+        if (!dpm.isDeviceOwnerApp(appContext.packageName)) return
+        runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_FACTORY_RESET) }
+    }
+
+    private fun queryDeviceAdminPackages(pm: PackageManager): Set<String> {
+        val intent = Intent("android.app.action.DEVICE_ADMIN_ENABLED")
+        val receivers = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryBroadcastReceivers(
+                    intent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryBroadcastReceivers(intent, PackageManager.MATCH_ALL)
+            }
+        }.getOrDefault(emptyList())
+        return receivers.mapNotNull { it.activityInfo?.packageName }.toSet()
+    }
+
+    private fun loadInstalledPackagesWithPermissions(pm: PackageManager): List<PackageInfo> {
+        val flags = PackageManager.GET_PERMISSIONS or if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            PackageManager.MATCH_UNINSTALLED_PACKAGES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_UNINSTALLED_PACKAGES
+        }
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstalledPackages(flags)
+            }
+        }.getOrDefault(emptyList())
+    }
+}

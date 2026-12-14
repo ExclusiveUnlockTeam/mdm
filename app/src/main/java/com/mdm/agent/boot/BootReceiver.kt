@@ -25,6 +25,7 @@ class BootReceiver : BroadcastReceiver() {
             if (localController.isDeviceOwner()) {
                 localController.applyAllSavedRestrictions()
                 localController.syncManualBlacklist()
+                com.mdm.agent.admin.AntiResetGuard.enforceIfActive(context)
             }
             if (Prefs(context).vpnEnabled && VpnService.prepare(context) == null) {
                 MdmVpnService.startOrRebuild(context)

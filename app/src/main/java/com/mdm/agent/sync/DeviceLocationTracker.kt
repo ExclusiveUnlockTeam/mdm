@@ -276,22 +276,25 @@ object DeviceLocationTracker : LocationListener {
         return buildMap {
             put("location_permission_granted", hasPermission(context))
             put("location_background_permission_granted", hasBackgroundPermission(context))
-            put("location_enabled", manager.isLocationEnabled)
-            put("location_last_request_timestamp", prefs.getLong("last_request_at", 0L))
-            put("location_last_success_timestamp", prefs.getLong("last_success_at", 0L))
-            put("location_last_error", prefs.getString("last_error", null))
-            put("location_providers", prefs.getString("providers", null))
-            put("location_strategy", "continuous_balanced_fused+on_sync_high_accuracy+android_fallback")
+            put("location_enabled", manager?.isLocationEnabled == true)
+            put("location_last_request_timestamp", prefs.getLong("last_request_at", 0L).coerceAtLeast(0L))
+            put("location_last_success_timestamp", prefs.getLong("last_success_at", 0L).coerceAtLeast(0L))
+            put("location_last_error", prefs.getString("last_error", null)?.take(500))
+            put("location_providers", prefs.getString("providers", null)?.take(255))
+            put("location_strategy", "continuous_balanced_fused+on_sync_high_accuracy+android_fallback".take(100))
             put("location_google_play_services_status", prefs.getInt("google_play_services_status", -1))
             put("location_settings_status", prefs.getInt("settings_status", -1))
             put("location_foreground_session_started", prefs.getBoolean("foreground_session_started", false))
             put("location_continuous_tracking", prefs.getBoolean("continuous_tracking", false))
             if (prefs.contains("timestamp")) {
-                put("location_latitude", prefs.getString("latitude", null)?.toDoubleOrNull())
-                put("location_longitude", prefs.getString("longitude", null)?.toDoubleOrNull())
-                put("location_accuracy_meters", prefs.getFloat("accuracy", 0f).toDouble())
-                put("location_provider", prefs.getString("provider", null))
-                put("location_timestamp", prefs.getLong("timestamp", 0L))
+                val lat = prefs.getString("latitude", null)?.toDoubleOrNull()?.takeIf { it.isFinite() && it in -90.0..90.0 }
+                val lon = prefs.getString("longitude", null)?.toDoubleOrNull()?.takeIf { it.isFinite() && it in -180.0..180.0 }
+                val acc = prefs.getFloat("accuracy", 0f).toDouble().takeIf { it.isFinite() && it >= 0.0 }
+                put("location_latitude", lat)
+                put("location_longitude", lon)
+                put("location_accuracy_meters", acc)
+                put("location_provider", prefs.getString("provider", null)?.take(64))
+                put("location_timestamp", prefs.getLong("timestamp", 0L).coerceAtLeast(0L))
             }
         }
     }

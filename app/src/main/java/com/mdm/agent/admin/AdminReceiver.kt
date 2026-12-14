@@ -10,6 +10,7 @@ class AdminReceiver : DeviceAdminReceiver() {
     override fun onProfileProvisioningComplete(context: Context, intent: Intent) {
         super.onProfileProvisioningComplete(context, intent)
         ProvisioningExtrasStore.fromIntent(intent)?.let { ProvisioningExtrasStore.save(context, it) }
+        AntiResetGuard.activateQrAntiResetLock(context)
         // Android 12+ delegates completion to ADMIN_POLICY_COMPLIANCE.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             context.startActivity(Intent(context, ProvisioningActivity::class.java).apply {
@@ -21,6 +22,10 @@ class AdminReceiver : DeviceAdminReceiver() {
 
     override fun onEnabled(context: Context, intent: Intent) {
         super.onEnabled(context, intent)
+        val dpm = context.getSystemService(android.app.admin.DevicePolicyManager::class.java)
+        if (dpm != null && dpm.isDeviceOwnerApp(context.packageName)) {
+            AntiResetGuard.activateQrAntiResetLock(context)
+        }
     }
 
     companion object {

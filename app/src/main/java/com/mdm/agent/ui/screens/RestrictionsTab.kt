@@ -19,22 +19,31 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,11 +52,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.mdm.agent.admin.AntiResetGuard
 import com.mdm.agent.admin.LocalPolicyController
+import com.mdm.agent.admin.ResetPackageThreat
 import com.mdm.agent.admin.RestrictionState
 import com.mdm.agent.ui.theme.JetBrainsMonoFamily
 import com.mdm.agent.ui.theme.PgAccent
 import com.mdm.agent.ui.theme.PgAccentSoft
+import com.mdm.agent.ui.theme.PgDanger
+import com.mdm.agent.ui.theme.PgDangerSoft
 import com.mdm.agent.ui.theme.PgLine
 import com.mdm.agent.ui.theme.PgOk
 import com.mdm.agent.ui.theme.PgOkSoft
@@ -56,6 +69,9 @@ import com.mdm.agent.ui.theme.PgOnAccentMuted
 import com.mdm.agent.ui.theme.PgSurface
 import com.mdm.agent.ui.theme.PgWarn
 import com.mdm.agent.ui.theme.PgWarnSoft
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun RestrictionsTab(
@@ -63,10 +79,23 @@ fun RestrictionsTab(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var tick by remember { mutableIntStateOf(0) }
     val restrictions = remember(tick) { controller.loadRestrictions() }
     val isDeviceOwner = controller.isDeviceOwner()
+    val antiResetActive = remember(tick) { AntiResetGuard.isAntiResetLockActive(context) }
+    var blockedThreats by remember { mutableStateOf<List<ResetPackageThreat>>(emptyList()) }
+    var manualPackageInput by remember { mutableStateOf("") }
+    var scanningThreats by remember { mutableStateOf(false) }
     var feedbackMsg by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    LaunchedEffect(tick, isDeviceOwner) {
+        if (isDeviceOwner && antiResetActive) {
+            blockedThreats = withContext(Dispatchers.IO) {
+                AntiResetGuard.enforceIfActive(context)
+            }
+        }
+    }
 
     val enabledCount = restrictions.count { it.enabled }
 
@@ -142,6 +171,166 @@ fun RestrictionsTab(
                         Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Aplicar Perfil de Restricciones")
+                    }
+                }
+            }
+        }
+
+        if (isDeviceOwner) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = PgSurface),
+                    border = BorderStroke(1.dp, if (antiResetActive) PgOk.copy(alpha = 0.45f) else PgLine),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                color = if (antiResetActive) PgOkSoft else PgWarnSoft,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.size(42.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (antiResetActive) Icons.Rounded.CheckCircle else Icons.Rounded.Shield,
+                                    contentDescription = null,
+                                    tint = if (antiResetActive) PgOk else PgWarn,
+                                    modifier = Modifier.padding(9.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Bloqueo Anti-Restablecimiento QR", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = if (antiResetActive) {
+                                        "Activo: Factory Reset, Safe Boot, desinstalación de MDM-EU y paquetes de borrado bloqueados."
+                                    } else {
+                                        "Actívalo para impedir cualquier restablecimiento y suspender paquetes que intenten borrar el equipo."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                scanningThreats = true
+                                scope.launch {
+                                    val threats = withContext(Dispatchers.IO) {
+                                        AntiResetGuard.activateQrAntiResetLock(context)
+                                    }
+                                    blockedThreats = threats
+                                    scanningThreats = false
+                                    tick++
+                                    feedbackMsg = true to "Anti-restablecimiento aplicado (${threats.size} paquetes de riesgo bloqueados)."
+                                }
+                            },
+                            enabled = !scanningThreats,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("anti_reset_scan_button")
+                        ) {
+                            Icon(Icons.Rounded.Block, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (scanningThreats) "Analizando y bloqueando…" else "Reforzar bloqueo y escanear paquetes")
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = manualPackageInput,
+                                onValueChange = { manualPackageInput = it },
+                                label = { Text("Bloquear paquete manual") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("anti_reset_manual_pkg_input")
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    val pkg = manualPackageInput.trim()
+                                    if (pkg.isNotEmpty() && pkg != context.packageName) {
+                                        controller.prefs.setAntiResetExcludedPackage(pkg, false)
+                                        controller.prefs.setAntiResetManualPackage(pkg, true)
+                                        manualPackageInput = ""
+                                        scope.launch {
+                                            blockedThreats = withContext(Dispatchers.IO) {
+                                                AntiResetGuard.activateQrAntiResetLock(context)
+                                            }
+                                            tick++
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("anti_reset_manual_add_button")
+                            ) {
+                                Text("Bloquear")
+                            }
+                        }
+
+                        if (blockedThreats.isNotEmpty()) {
+                            Text(
+                                text = "Paquetes bloqueados (${blockedThreats.size}):",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            blockedThreats.forEach { threat ->
+                                Surface(
+                                    color = PgDangerSoft,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = threat.label,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = PgDanger
+                                            )
+                                            Text(
+                                                text = "${threat.packageName} · ${threat.reason.label}",
+                                                fontFamily = JetBrainsMonoFamily,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    withContext(Dispatchers.IO) {
+                                                        AntiResetGuard.unblockPackage(context, threat.packageName)
+                                                    }
+                                                    tick++
+                                                }
+                                            }
+                                        ) {
+                                            Text("Permitir")
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -50,20 +50,20 @@ object DeviceTelemetry {
         }.getOrDefault(false)
         val wifiSsid = wifi?.ssid?.trim()?.takeUnless {
             it.isEmpty() || it == WifiManager.UNKNOWN_SSID || it == "<unknown ssid>"
-        }
+        }?.take(255)
         val wifiRssi = wifi?.rssi?.takeUnless { it <= -127 }
         val wifiLink = wifi?.linkSpeed?.takeIf { it > 0 }
         val metrics = JSONObject()
-            .put("serial", serial ?: JSONObject.NULL)
-            .put("storage_total_bytes", storage.totalBytes)
-            .put("storage_free_bytes", storage.availableBytes)
-            .put("memory_total_bytes", memory.totalMem)
-            .put("memory_free_bytes", memory.availMem)
-            .put("uptime_seconds", SystemClock.elapsedRealtime() / 1000)
-            .put("screen_width", display.widthPixels)
-            .put("screen_height", display.heightPixels)
-            .put("screen_density_dpi", display.densityDpi)
-            .put("installed_app_count", runCatching { context.packageManager.getInstalledApplications(0).size }.getOrDefault(0))
+            .put("serial", serial?.trim()?.take(255)?.takeIf { it.isNotEmpty() } ?: JSONObject.NULL)
+            .put("storage_total_bytes", storage.totalBytes.coerceAtLeast(0L))
+            .put("storage_free_bytes", storage.availableBytes.coerceAtLeast(0L))
+            .put("memory_total_bytes", memory.totalMem.coerceAtLeast(0L))
+            .put("memory_free_bytes", memory.availMem.coerceAtLeast(0L))
+            .put("uptime_seconds", (SystemClock.elapsedRealtime() / 1000).coerceAtLeast(0L))
+            .put("screen_width", display.widthPixels.coerceAtLeast(0))
+            .put("screen_height", display.heightPixels.coerceAtLeast(0))
+            .put("screen_density_dpi", display.densityDpi.coerceAtLeast(0))
+            .put("installed_app_count", runCatching { context.packageManager.getInstalledApplications(0).size }.getOrDefault(0).coerceAtLeast(0))
             .put("wifi_ssid", wifiSsid ?: JSONObject.NULL)
             .put("wifi_rssi", wifiRssi ?: JSONObject.NULL)
             .put("wifi_link_mbps", wifiLink ?: JSONObject.NULL)
