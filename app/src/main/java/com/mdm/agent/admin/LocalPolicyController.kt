@@ -108,12 +108,18 @@ class LocalPolicyController(private val context: Context) {
 
     fun loadRestrictions(): List<RestrictionState> {
         val deviceOwner = isDeviceOwner()
+        val systemRestrictions = if (deviceOwner) {
+            runCatching { dpm.getUserRestrictions(admin) }.getOrNull()
+        } else {
+            null
+        }
         return Restriction.entries.map { r ->
             val saved = prefs.isRestrictionEnabled(r.key)
+            val actualEnforced = deviceOwner && (systemRestrictions?.getBoolean(r.key, false) == true)
             RestrictionState(
                 restriction = r,
-                enabled = saved,
-                enforcedBySystem = deviceOwner && saved
+                enabled = saved || actualEnforced,
+                enforcedBySystem = actualEnforced
             )
         }
     }

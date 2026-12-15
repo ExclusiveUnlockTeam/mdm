@@ -1,8 +1,12 @@
 package com.mdm.agent.console
 
+import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.Intent
+import android.os.UserManager
 import android.provider.Settings
+import com.mdm.agent.admin.AdminReceiver
+import com.mdm.agent.vpn.Prefs
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
@@ -14,6 +18,16 @@ data class ConsoleExecutionResult(
     val exitCode: Int,
     val durationMs: Long,
 )
+
+data class AdbVerificationStatus(
+    val adbEnabled: Boolean,
+    val developerOptionsEnabled: Boolean,
+    val debuggingRestrictedByPolicy: Boolean,
+    val isDeviceOwner: Boolean,
+) {
+    val isReadyForAdb: Boolean
+        get() = adbEnabled && !debuggingRestrictedByPolicy
+}
 
 object AdbConsoleRunner {
     private const val COMMAND_TIMEOUT_SECONDS = 12L
@@ -34,6 +48,87 @@ object AdbConsoleRunner {
     fun isAdbEnabled(context: Context): Boolean = runCatching {
         Settings.Global.getInt(context.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
     }.getOrDefault(false)
+
+    fun isDeveloperOptionsEnabled(context: Context): Boolean = runCatching {
+        Settings.Global.getInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
+    }.getOrDefault(false)
+
+    fun isDebuggingRestrictedByPolicy(context: Context): Boolean {
+        val um = context.getSystemService(UserManager::class.java)
+        val userRestricted = runCatching {
+            um?.hasUserRestriction(UserManager.DISALLOW_DEBUGGING_FEATURES) == true
+        }.getOrDefault(false)
+        if (userRestricted) return true
+
+        val dpm = context.getSystemService(DevicePolicyManager::class.java) ?: return false
+        if (!dpm.isDeviceOwnerApp(context.packageName)) return false
+        return runCatching {
+            dpm.getUserRestrictions(AdminReceiver.getComponentName(context))
+                .getBoolean(UserManager.DISALLOW_DEBUGGING_FEATURES, false)
+        }.getOrDefault(false)
+    }
+
+    fun verifyAdbStatus(context: Context): AdbVerificationStatus {
+        val dpm = context.getSystemService(DevicePolicyManager::class.java)
+        val isDo = dpm?.isDeviceOwnerApp(context.packageName) == true
+        return AdbVerificationStatus(
+            adbEnabled = isAdbEnabled(context),
+            developerOptionsEnabled = isDeveloperOptionsEnabled(context),
+            debuggingRestrictedByPolicy = isDebuggingRestrictedByPolicy(context),
+            isDeviceOwner = isDo,
+        )
+    }
+
+    fun enableAdbViaDeviceOwner(context: Context): Pair<Boolean, String> {
+        val appContext = context.applicationContext
+        val dpm = appContext.getSystemService(DevicePolicyManager::class.java)
+            ?: return false to "DevicePolicyManager no disponible."
+        if (!dpm.isDeviceOwnerApp(appContext.packageName)) {
+            return false to "MDM-EU debe ser Device Owner para activar ADB por política."
+        }
+        val admin = AdminReceiver.getComponentName(appContext)
+        return runCatching {
+            dpm.clearUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES)
+            Prefs(appContext).setRestrictionEnabled(UserManager.DISALLOW_DEBUGGING_FEATURES, false)
+            runCatching {
+                dpm.setGlobalSetting(admin, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, "1")
+            }
+            dpm.setGlobalSetting(admin, Settings.Global.ADB_ENABLED, "1")
+
+            val status = verifyAdbStatus(appContext)
+            when {
+                status.debuggingRestrictedByPolicy ->
+                    false to "DISALLOW_DEBUGGING_FEATURES sigue activo en el sistema."
+                !status.adbEnabled ->
+                    false to "El sistema rechazó o ignoró adb_enabled = 1."
+                else ->
+                    true to "ADB activado y verificado (adb_enabled = 1)."
+            }
+        }.getOrElse { err ->
+            false to (err.message ?: "No se pudo activar ADB.")
+        }
+    }
+
+    fun disableAdbViaDeviceOwner(context: Context): Pair<Boolean, String> {
+        val appContext = context.applicationContext
+        val dpm = appContext.getSystemService(DevicePolicyManager::class.java)
+            ?: return false to "DevicePolicyManager no disponible."
+        if (!dpm.isDeviceOwnerApp(appContext.packageName)) {
+            return false to "MDM-EU debe ser Device Owner para desactivar ADB por política."
+        }
+        val admin = AdminReceiver.getComponentName(appContext)
+        return runCatching {
+            dpm.setGlobalSetting(admin, Settings.Global.ADB_ENABLED, "0")
+            val stillEnabled = isAdbEnabled(appContext)
+            if (!stillEnabled) {
+                true to "ADB desactivado y verificado (adb_enabled = 0)."
+            } else {
+                false to "adb_enabled sigue en 1 en el sistema."
+            }
+        }.getOrElse { err ->
+            false to (err.message ?: "No se pudo desactivar ADB.")
+        }
+    }
 
     fun developerSettingsIntent(context: Context): Intent? {
         val intent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)

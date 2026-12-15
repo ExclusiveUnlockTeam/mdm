@@ -28,10 +28,13 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DeveloperMode
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -46,8 +49,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +69,9 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.mdm.agent.console.AdbConsoleRunner
 import com.mdm.agent.console.ConsoleExecutionResult
 import com.mdm.agent.ui.theme.JetBrainsMonoFamily
@@ -97,6 +105,7 @@ fun ConsoleAdbTab(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
 
@@ -104,7 +113,21 @@ fun ConsoleAdbTab(
     var isRunning by remember { mutableStateOf(false) }
     val history = remember { mutableStateListOf<ConsoleExecutionResult>() }
     val terminalScrollState = rememberScrollState()
-    val adbEnabled = remember { AdbConsoleRunner.isAdbEnabled(context) }
+    var statusTick by remember { mutableIntStateOf(0) }
+    var adbFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                statusTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val adbStatus = remember(statusTick) { AdbConsoleRunner.verifyAdbStatus(context) }
+    val adbEnabled = adbStatus.adbEnabled
     val devSettingsIntent = remember { AdbConsoleRunner.developerSettingsIntent(context) }
 
     LaunchedEffect(history.size) {
@@ -216,6 +239,125 @@ fun ConsoleAdbTab(
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (adbEnabled) PgOk else PgWarn,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            color = if (adbStatus.isReadyForAdb) PgOkSoft else PgWarnSoft,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (adbStatus.isReadyForAdb) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
+                                    contentDescription = null,
+                                    tint = if (adbStatus.isReadyForAdb) PgOk else PgWarn,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Column {
+                                    Text(
+                                        text = if (adbStatus.adbEnabled) "adb_enabled = 1 (Activo)" else "adb_enabled = 0 (Inactivo)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (adbStatus.adbEnabled) PgOk else PgWarn,
+                                    )
+                                    Text(
+                                        text = if (adbStatus.debuggingRestrictedByPolicy) {
+                                            "Bloqueado por DISALLOW_DEBUGGING_FEATURES"
+                                        } else {
+                                            "Opciones desarrollador: ${if (adbStatus.developerOptionsEnabled) "ON" else "OFF"} · Política libre"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PgInk,
+                                    )
+                                }
+                            }
+                        }
+
+                        IconButton(
+                            onClick = {
+                                statusTick++
+                                val fresh = AdbConsoleRunner.verifyAdbStatus(context)
+                                adbFeedback = fresh.isReadyForAdb to if (fresh.isReadyForAdb) {
+                                    "Verificado: ADB activo y sin restricciones."
+                                } else if (fresh.debuggingRestrictedByPolicy) {
+                                    "Bloqueado por DISALLOW_DEBUGGING_FEATURES."
+                                } else {
+                                    "ADB desactivado (adb_enabled = 0)."
+                                }
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("verify_adb_status_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Verificar estado ADB",
+                                tint = PgOnAccent,
+                            )
+                        }
+                    }
+
+                    if (isDeviceOwner) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = {
+                                    val res = AdbConsoleRunner.enableAdbViaDeviceOwner(context)
+                                    adbFeedback = res
+                                    statusTick++
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("console_enable_adb_button"),
+                            ) {
+                                Text("Activar y verificar ADB")
+                            }
+                            if (adbStatus.adbEnabled) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val res = AdbConsoleRunner.disableAdbViaDeviceOwner(context)
+                                        adbFeedback = res
+                                        statusTick++
+                                    },
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("console_disable_adb_button"),
+                                ) {
+                                    Text("Desactivar", color = PgOnAccent)
+                                }
+                            }
+                        }
+                    }
+
+                    if (adbFeedback != null) {
+                        val (ok, msg) = adbFeedback!!
+                        Surface(
+                            color = if (ok) PgOkSoft else PgWarnSoft,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (ok) PgOk else PgWarn,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                             )
                         }
                     }

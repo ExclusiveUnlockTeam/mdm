@@ -42,4 +42,32 @@ class AdbConsoleRunnerTest {
         assertTrue(presets.any { (_, cmd) -> cmd == "adb shell cmd appops set $pkg RUN_ANY_IN_BACKGROUND allow" })
         assertTrue(presets.any { (_, cmd) -> cmd == "adb shell am set-standby-bucket $pkg active" })
     }
+
+    @Test
+    fun adbVerificationStatus_requiresEnabledAndUnrestrictedPolicy() {
+        assertTrue(
+            AdbVerificationStatus(
+                adbEnabled = true,
+                developerOptionsEnabled = true,
+                debuggingRestrictedByPolicy = false,
+                isDeviceOwner = true,
+            ).isReadyForAdb
+        )
+        assertTrue(
+            !AdbVerificationStatus(
+                adbEnabled = true,
+                developerOptionsEnabled = true,
+                debuggingRestrictedByPolicy = true,
+                isDeviceOwner = true,
+            ).isReadyForAdb
+        )
+        assertTrue(
+            !AdbVerificationStatus(
+                adbEnabled = false,
+                developerOptionsEnabled = true,
+                debuggingRestrictedByPolicy = false,
+                isDeviceOwner = true,
+            ).isReadyForAdb
+        )
+    }
 }

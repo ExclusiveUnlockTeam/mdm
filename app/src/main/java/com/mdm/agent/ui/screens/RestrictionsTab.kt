@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.mdm.agent.admin.AntiResetGuard
+import com.mdm.agent.admin.AntiResetVerificationStatus
 import com.mdm.agent.admin.LocalPolicyController
 import com.mdm.agent.admin.ResetPackageThreat
 import com.mdm.agent.admin.RestrictionState
@@ -84,6 +85,7 @@ fun RestrictionsTab(
     val restrictions = remember(tick) { controller.loadRestrictions() }
     val isDeviceOwner = controller.isDeviceOwner()
     val antiResetActive = remember(tick) { AntiResetGuard.isAntiResetLockActive(context) }
+    val antiResetVerification = remember(tick) { AntiResetGuard.verifyStatus(context) }
     var blockedThreats by remember { mutableStateOf<List<ResetPackageThreat>>(emptyList()) }
     var manualPackageInput by remember { mutableStateOf("") }
     var scanningThreats by remember { mutableStateOf(false) }
@@ -210,8 +212,10 @@ fun RestrictionsTab(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Bloqueo Anti-Restablecimiento QR", style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    text = if (antiResetActive) {
-                                        "Activo: Factory Reset, Safe Boot, desinstalación de MDM-EU y paquetes de borrado bloqueados."
+                                    text = if (antiResetVerification.isFullyProtected) {
+                                        "Verificado (${antiResetVerification.protectedLayers}/${antiResetVerification.totalLayers}): Factory Reset, Safe Boot, desinstalación y paquetes de borrado bloqueados."
+                                    } else if (antiResetActive) {
+                                        "Activo (${antiResetVerification.protectedLayers}/${antiResetVerification.totalLayers} capas verificadas). Pulsa Reforzar para verificar todo."
                                     } else {
                                         "Actívalo para impedir cualquier restablecimiento y suspender paquetes que intenten borrar el equipo."
                                     },
@@ -220,6 +224,8 @@ fun RestrictionsTab(
                                 )
                             }
                         }
+
+                        AntiResetVerificationSummary(verification = antiResetVerification)
 
                         Button(
                             onClick = {
@@ -369,6 +375,43 @@ fun RestrictionsTab(
                     }
                 }
             )
+        }
+    }
+}
+
+@Composable
+private fun AntiResetVerificationSummary(verification: AntiResetVerificationStatus) {
+    val layers = listOf(
+        "DISALLOW_FACTORY_RESET" to verification.disallowFactoryReset,
+        "DISALLOW_SAFE_BOOT" to verification.disallowSafeBoot,
+        "DISALLOW_ADD_USER" to verification.disallowAddUser,
+        "Desinstalación MDM-EU bloqueada" to verification.uninstallBlocked,
+        "Forzar detención bloqueada" to verification.forceStopBlocked,
+    )
+    Surface(
+        color = if (verification.isFullyProtected) PgOkSoft else PgWarnSoft,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("anti_reset_verification_summary"),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "Verificación real en DevicePolicyManager (${verification.protectedLayers}/${verification.totalLayers})",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (verification.isFullyProtected) PgOk else PgWarn,
+            )
+            layers.forEach { (label, active) ->
+                Text(
+                    text = "${if (active) "✓" else "•"} $label",
+                    fontFamily = if (label.startsWith("DISALLOW_")) JetBrainsMonoFamily else MaterialTheme.typography.bodySmall.fontFamily,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (active) PgOk else PgWarn,
+                )
+            }
         }
     }
 }

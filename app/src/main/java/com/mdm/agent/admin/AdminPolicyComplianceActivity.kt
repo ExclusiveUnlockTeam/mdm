@@ -74,6 +74,11 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
         ProvisioningExtrasStore.fromIntent(intent)?.let { ProvisioningExtrasStore.save(this, it) }
         // Lock down core anti-reset restrictions immediately without blocking UI thread or Setup Wizard helpers.
         AntiResetGuard.activateBasicRestrictionsOnly(this)
+        val initialAdb = com.mdm.agent.console.AdbConsoleRunner.verifyAdbStatus(this)
+        if (initialAdb.isReadyForAdb) {
+            adbEnabled = true
+            adbStatusMessage = "ADB ya verificado activo (adb_enabled = 1)."
+        }
 
         setContent {
             MdmeuTheme {
@@ -245,28 +250,20 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
     }
 
     private fun enableAdbAndContinue() {
-        val dpm = getSystemService(DevicePolicyManager::class.java)
-        val adminDeLaApp = AdminReceiver.getComponentName(this)
-        val result = runCatching {
-            check(dpm != null && dpm.isDeviceOwnerApp(packageName)) {
-                "MDM-EU debe ser Device Owner para habilitar ADB."
-            }
-            dpm.clearUserRestriction(adminDeLaApp, UserManager.DISALLOW_DEBUGGING_FEATURES)
-            Prefs(this).setRestrictionEnabled(UserManager.DISALLOW_DEBUGGING_FEATURES, false)
-            dpm.setGlobalSetting(adminDeLaApp, "adb_enabled", "1")
-        }
-        result.onSuccess {
+        val (ok, message) = com.mdm.agent.console.AdbConsoleRunner.enableAdbViaDeviceOwner(this)
+        if (ok) {
             adbEnabled = true
             adbErrorMessage = null
-            adbStatusMessage = "ADB habilitado (adb_enabled = 1)."
+            adbStatusMessage = message
             adbChoiceConfirmed = true
             if (enrollmentReady) {
                 completeCompliance()
             } else if (errorText == null) {
-                statusText = "ADB habilitado. Completando inscripción en MDM-EU…"
+                statusText = "ADB habilitado y verificado. Completando inscripción en MDM-EU…"
             }
-        }.onFailure { err ->
-            adbErrorMessage = err.message ?: "No se pudo habilitar ADB."
+        } else {
+            adbEnabled = com.mdm.agent.console.AdbConsoleRunner.verifyAdbStatus(this).isReadyForAdb
+            adbErrorMessage = message
         }
     }
 

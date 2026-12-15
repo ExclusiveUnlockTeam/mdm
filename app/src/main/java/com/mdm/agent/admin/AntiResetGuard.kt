@@ -226,6 +226,56 @@ object AntiResetPackagePolicy {
     }
 }
 
+data class AntiResetVerificationStatus(
+    val isDeviceOwner: Boolean,
+    val lockPersisted: Boolean,
+    val disallowFactoryReset: Boolean,
+    val disallowSafeBoot: Boolean,
+    val disallowAddUser: Boolean,
+    val uninstallBlocked: Boolean,
+    val forceStopBlocked: Boolean,
+    val blockedPackagesCount: Int,
+    val protectedLayers: Int,
+    val totalLayers: Int,
+    val isFullyProtected: Boolean,
+)
+
+object AntiResetVerificationPolicy {
+    fun build(
+        isDeviceOwner: Boolean,
+        lockPersisted: Boolean,
+        disallowFactoryReset: Boolean,
+        disallowSafeBoot: Boolean,
+        disallowAddUser: Boolean,
+        uninstallBlocked: Boolean,
+        forceStopBlocked: Boolean,
+        blockedPackagesCount: Int,
+    ): AntiResetVerificationStatus {
+        val checks = listOf(
+            disallowFactoryReset,
+            disallowSafeBoot,
+            disallowAddUser,
+            uninstallBlocked,
+            forceStopBlocked,
+        )
+        val passed = checks.count { it }
+        val total = checks.size
+        return AntiResetVerificationStatus(
+            isDeviceOwner = isDeviceOwner,
+            lockPersisted = lockPersisted,
+            disallowFactoryReset = disallowFactoryReset,
+            disallowSafeBoot = disallowSafeBoot,
+            disallowAddUser = disallowAddUser,
+            uninstallBlocked = uninstallBlocked,
+            forceStopBlocked = forceStopBlocked,
+            blockedPackagesCount = blockedPackagesCount,
+            protectedLayers = passed,
+            totalLayers = total,
+            isFullyProtected = isDeviceOwner && lockPersisted && passed == total,
+        )
+    }
+}
+
 object AntiResetGuard {
     private const val DP_PREFS = "mdmeu_anti_reset_dp"
     private const val KEY_LOCK_ACTIVE = "anti_reset_lock_active"
@@ -407,6 +457,58 @@ object AntiResetGuard {
         val admin = ComponentName(appContext, AdminReceiver::class.java)
         if (!dpm.isDeviceOwnerApp(appContext.packageName)) return
         runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_FACTORY_RESET) }
+    }
+
+    fun verifyStatus(context: Context): AntiResetVerificationStatus {
+        val appContext = context.applicationContext
+        val dpm = appContext.getSystemService(DevicePolicyManager::class.java)
+        val admin = ComponentName(appContext, AdminReceiver::class.java)
+        val isDo = dpm?.isDeviceOwnerApp(appContext.packageName) == true
+        val lockPersisted = isAntiResetLockActive(appContext)
+        val prefs = Prefs(appContext)
+        val blockedCount = prefs.antiResetDetectedBlockedPackages().size
+
+        if (!isDo) {
+            return AntiResetVerificationPolicy.build(
+                isDeviceOwner = false,
+                lockPersisted = lockPersisted,
+                disallowFactoryReset = false,
+                disallowSafeBoot = false,
+                disallowAddUser = false,
+                uninstallBlocked = false,
+                forceStopBlocked = false,
+                blockedPackagesCount = blockedCount,
+            )
+        }
+
+        val restrictions = runCatching { dpm.getUserRestrictions(admin) }.getOrNull()
+        val um = appContext.getSystemService(UserManager::class.java)
+        fun hasRestriction(key: String): Boolean =
+            restrictions?.getBoolean(key, false) == true ||
+                runCatching { um?.hasUserRestriction(key) == true }.getOrDefault(false)
+
+        val uninstallBlocked = runCatching {
+            dpm.isUninstallBlocked(admin, appContext.packageName)
+        }.getOrDefault(false)
+
+        val forceStopBlocked = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                appContext.packageName in dpm.getUserControlDisabledPackages(admin)
+            }.getOrDefault(false)
+        } else {
+            true
+        }
+
+        return AntiResetVerificationPolicy.build(
+            isDeviceOwner = true,
+            lockPersisted = lockPersisted,
+            disallowFactoryReset = hasRestriction(UserManager.DISALLOW_FACTORY_RESET),
+            disallowSafeBoot = hasRestriction(UserManager.DISALLOW_SAFE_BOOT),
+            disallowAddUser = hasRestriction(UserManager.DISALLOW_ADD_USER),
+            uninstallBlocked = uninstallBlocked,
+            forceStopBlocked = forceStopBlocked,
+            blockedPackagesCount = blockedCount,
+        )
     }
 
     private fun queryDeviceAdminPackages(pm: PackageManager): Set<String> {

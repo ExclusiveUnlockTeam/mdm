@@ -3,6 +3,7 @@ package com.mdm.agent.admin
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import java.util.concurrent.Executors
 
 class AntiResetPackageReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -12,7 +13,19 @@ class AntiResetPackageReceiver : BroadcastReceiver() {
             action == Intent.ACTION_PACKAGE_CHANGED
         ) {
             val pkg = intent.data?.schemeSpecificPart
-            AntiResetGuard.onPackageChanged(context, pkg)
+            val pending = goAsync()
+            val appContext = context.applicationContext
+            executor.execute {
+                try {
+                    AntiResetGuard.onPackageChanged(appContext, pkg)
+                } finally {
+                    pending.finish()
+                }
+            }
         }
+    }
+
+    companion object {
+        private val executor = Executors.newSingleThreadExecutor()
     }
 }

@@ -1,11 +1,14 @@
 package org.mymdm.agent.admin
 
 import com.mdm.agent.admin.AntiResetPackagePolicy
+import com.mdm.agent.admin.AntiResetVerificationPolicy
 import com.mdm.agent.admin.PackageInspectionInput
 import com.mdm.agent.admin.ResetThreatReason
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AntiResetPackagePolicyTest {
@@ -120,5 +123,35 @@ class AntiResetPackagePolicyTest {
             manualExcludedPackages = setOf("com.carrier.autowipe.helper")
         )
         assertNull(excluded)
+    }
+
+    @Test
+    fun `verifies full vs incomplete anti-reset protection layers`() {
+        val full = AntiResetVerificationPolicy.build(
+            isDeviceOwner = true,
+            lockPersisted = true,
+            disallowFactoryReset = true,
+            disallowSafeBoot = true,
+            disallowAddUser = true,
+            uninstallBlocked = true,
+            forceStopBlocked = true,
+            blockedPackagesCount = 2,
+        )
+        assertTrue(full.isFullyProtected)
+        assertEquals(5, full.protectedLayers)
+        assertEquals(5, full.totalLayers)
+
+        val missingForceStop = AntiResetVerificationPolicy.build(
+            isDeviceOwner = true,
+            lockPersisted = true,
+            disallowFactoryReset = true,
+            disallowSafeBoot = true,
+            disallowAddUser = true,
+            uninstallBlocked = true,
+            forceStopBlocked = false,
+            blockedPackagesCount = 0,
+        )
+        assertFalse(missingForceStop.isFullyProtected)
+        assertEquals(4, missingForceStop.protectedLayers)
     }
 }
