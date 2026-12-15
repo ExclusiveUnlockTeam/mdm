@@ -15,7 +15,13 @@ class SecureStorage(context: Context) {
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
     )
 
-    fun saveEnrollment(serverUrl: String, deviceId: String, credential: String, policy: Policy) {
+    fun saveEnrollment(
+        serverUrl: String,
+        deviceId: String,
+        credential: String,
+        policy: Policy,
+        enrolledViaQr: Boolean = false
+    ) {
         val nextCount = tokenUsageCount() + 1
         check(prefs.edit()
             .putString("server_url", serverUrl)
@@ -24,20 +30,22 @@ class SecureStorage(context: Context) {
             .putString("policy", policy.toJson().toString())
             .putLong("last_sync", System.currentTimeMillis())
             .putInt("token_usage_count", nextCount)
+            .putBoolean("enrolled_via_qr", enrolledViaQr)
             .commit()) { "Unable to persist enrollment" }
     }
 
     fun serverUrl(): String? = prefs.getString("server_url", null)
     fun deviceId(): String? = prefs.getString("device_id", null)
     fun credential(): String? = prefs.getString("credential", null)
+    fun enrolledViaQr(): Boolean = prefs.getBoolean("enrolled_via_qr", false)
     fun tokenUsageCount(): Int = prefs.getInt("token_usage_count", if (hasEnrollment()) 1 else 0)
-    fun savePolicy(policy: Policy) = prefs.edit().putString("policy", policy.toJson().toString()).putLong("last_sync", System.currentTimeMillis()).apply()
+    fun savePolicy(policy: Policy) = prefs.edit().putString("policy", policy.toJson().toString()).putLong("last_sync", System.currentTimeMillis()).commit()
     fun policy(): Policy? = prefs.getString("policy", null)?.let { Policy.fromJson(JSONObject(it)) }
     fun policyJsonFormatted(): String? = prefs.getString("policy", null)?.let { raw ->
         runCatching { JSONObject(raw).toString(2) }.getOrDefault(raw)
     }
     fun lastSync(): Long = prefs.getLong("last_sync", 0L)
-    fun markSynced() = prefs.edit().putLong("last_sync", System.currentTimeMillis()).apply()
+    fun markSynced() = prefs.edit().putLong("last_sync", System.currentTimeMillis()).commit()
     fun hasEnrollment(): Boolean = serverUrl() != null && credential() != null
     fun savePendingUpdateCommand(id: String?) = prefs.edit().putString("pending_update_command", id).commit()
     fun pendingUpdateCommand(): String? = prefs.getString("pending_update_command", null)
@@ -50,6 +58,7 @@ class SecureStorage(context: Context) {
             .remove("policy")
             .remove("last_sync")
             .remove("token_usage_count")
+            .remove("enrolled_via_qr")
             .remove("pending_update_command")
             .commit()) { "Unable to clear enrollment" }
     }

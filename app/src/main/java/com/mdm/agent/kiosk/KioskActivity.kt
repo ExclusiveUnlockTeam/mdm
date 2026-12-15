@@ -274,7 +274,7 @@ class KioskActivity : ComponentActivity() {
         prefetchRemoteDnsBlacklist()
         if (policyManager.isDeviceOwner()) {
             thread {
-                com.mdm.agent.admin.AntiResetGuard.activateQrAntiResetLock(applicationContext)
+                com.mdm.agent.admin.AntiResetGuard.enforceIfActive(applicationContext)
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) refreshTick++
                 }
@@ -416,9 +416,18 @@ class KioskActivity : ComponentActivity() {
                         BackHandler(enabled = curatedLauncherEnabled && showDashboardInLauncherMode) {
                             showDashboardInLauncherMode = false
                         }
+                        val hasQrProvisioning = ProvisioningExtrasStore.load(this@KioskActivity) != null
                         val subtitle = provisioningErrorState?.let {
-                            "Aprovisionamiento pendiente ($it). Puedes enrolar manualmente con URL y token."
-                        } ?: "Vincula este dispositivo con el servidor MDM-EU usando un token de enrolamiento."
+                            if (hasQrProvisioning) {
+                                "Aprovisionamiento QR pendiente ($it). Reintenta vincular con el servidor."
+                            } else {
+                                "Aprovisionamiento pendiente ($it). Puedes enrolar manualmente con URL y token."
+                            }
+                        } ?: if (hasQrProvisioning) {
+                            "Aprovisionamiento QR detectado. Completa la vinculación con el servidor MDM-EU."
+                        } else {
+                            "Vincula este dispositivo con el servidor MDM-EU usando un token de enrolamiento."
+                        }
                         AgentDashboardScreen(
                             isDeviceOwner = isDeviceOwner,
                             enrollmentRecord = null,

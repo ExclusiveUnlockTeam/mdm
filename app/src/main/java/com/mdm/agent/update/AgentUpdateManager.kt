@@ -97,9 +97,6 @@ class AgentUpdateManager(private val context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 setPackageSource(PackageInstaller.PACKAGE_SOURCE_STORE)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                setRequestUpdateOwnership(true)
-            }
         }
         val sessionId = installer.createSession(params)
         try {
@@ -174,6 +171,14 @@ class AgentUpdateManager(private val context: Context) {
         private const val PENDING_FILE = "pending_file"
         private const val PENDING_STARTED_AT = "pending_started_at"
         private const val PENDING_TIMEOUT_MS = 60 * 60 * 1000L
+
+        fun isUpdateInProgress(context: Context): Boolean {
+            val prefs = context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+            val sha = prefs.getString(PENDING_SHA256, null)
+            if (sha.isNullOrBlank()) return false
+            val startedAt = prefs.getLong(PENDING_STARTED_AT, 0L)
+            return startedAt > 0L && (System.currentTimeMillis() - startedAt) < PENDING_TIMEOUT_MS
+        }
 
         internal fun isVerificationFailure(message: String?): Boolean = message.orEmpty()
             .contains("VERIFICATION_FAILURE", ignoreCase = true)

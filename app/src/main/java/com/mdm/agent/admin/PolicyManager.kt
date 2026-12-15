@@ -36,7 +36,7 @@ class PolicyManager(private val context: Context) {
         check(context.getSharedPreferences("kiosk_session", Context.MODE_PRIVATE).edit().putBoolean("paused", true).commit())
         activity.stopLockTask()
         dpm.setLockTaskPackages(admin, emptyArray())
-        clearRestrictions()
+        clearRestrictions(respectSavedPrefs = false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val prefs = com.mdm.agent.vpn.Prefs(context)
             val protectedPkgs = AntiBypassPolicy.userControlDisabledPackagesFor(
@@ -117,7 +117,7 @@ class PolicyManager(private val context: Context) {
                 context.startActivity(Intent(context, KioskActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
             }
         } else {
-            clearRestrictions()
+            clearRestrictions(respectSavedPrefs = true)
             val prefs = com.mdm.agent.vpn.Prefs(context)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val protectedPkgs = AntiBypassPolicy.userControlDisabledPackagesFor(
@@ -317,6 +317,8 @@ class PolicyManager(private val context: Context) {
     }
 
     private fun addRestrictions() {
+        val prefs = com.mdm.agent.vpn.Prefs(context)
+        val updateInProgress = com.mdm.agent.update.AgentUpdateManager.isUpdateInProgress(context)
         val restrictions = listOf(
             UserManager.DISALLOW_FACTORY_RESET,
             UserManager.DISALLOW_SAFE_BOOT,
@@ -327,11 +329,26 @@ class PolicyManager(private val context: Context) {
             UserManager.DISALLOW_CONFIG_WIFI,
             UserManager.DISALLOW_CONFIG_BLUETOOTH
         )
-        restrictions.forEach { dpm.addUserRestriction(admin, it) }
+        restrictions.forEach { restriction ->
+            val shouldAdd = shouldEnforceKioskRestriction(
+                key = restriction,
+                override = prefs.restrictionOverride(restriction),
+                savedEnabled = prefs.isRestrictionEnabled(restriction),
+                allowAppUpdates = prefs.allowAppUpdates,
+                updateInProgress = updateInProgress,
+            )
+            if (shouldAdd) {
+                dpm.addUserRestriction(admin, restriction)
+            } else {
+                dpm.clearUserRestriction(admin, restriction)
+            }
+        }
     }
 
-    private fun clearRestrictions() {
+    private fun clearRestrictions(respectSavedPrefs: Boolean = true) {
         val keepAntiReset = AntiResetGuard.isAntiResetLockActive(context)
+        val prefs = com.mdm.agent.vpn.Prefs(context)
+        val updateInProgress = com.mdm.agent.update.AgentUpdateManager.isUpdateInProgress(context)
         listOf(
             UserManager.DISALLOW_FACTORY_RESET,
             UserManager.DISALLOW_SAFE_BOOT,
@@ -342,7 +359,13 @@ class PolicyManager(private val context: Context) {
             UserManager.DISALLOW_CONFIG_WIFI,
             UserManager.DISALLOW_CONFIG_BLUETOOTH
         ).forEach { restriction ->
-            if (keepAntiReset && restriction in AntiResetGuard.PROTECTED_RESTRICTIONS) {
+            val explicitOverride = prefs.restrictionOverride(restriction)
+            val protected = keepAntiReset &&
+                restriction in AntiResetGuard.PROTECTED_RESTRICTIONS &&
+                explicitOverride != false
+            val savedByUser = respectSavedPrefs && prefs.isRestrictionEnabled(restriction)
+            val blockedByUpdate = restriction == UserManager.DISALLOW_INSTALL_APPS && updateInProgress
+            if ((protected || savedByUser) && !blockedByUpdate) {
                 dpm.addUserRestriction(admin, restriction)
             } else {
                 dpm.clearUserRestriction(admin, restriction)
@@ -352,5 +375,35 @@ class PolicyManager(private val context: Context) {
 
     companion object {
         private val sessionLock = Any()
+
+        fun shouldEnforceKioskRestriction(
+            key: String,
+            override: Boolean?,
+            savedEnabled: Boolean,
+            allowAppUpdates: Boolean,
+            updateInProgress: Boolean,
+        ): Boolean {
+            if (key == UserManager.DISALLOW_INSTALL_APPS) {
+                if (updateInProgress) return false
+                if (override != null) return override
+                return shouldBlockAppInstalls(
+                    allowAppUpdates = allowAppUpdates,
+                    explicitInstallRestriction = savedEnabled,
+                    updateInProgress = false,
+                )
+            }
+            if (override != null) return override
+            return true
+        }
+
+        fun shouldBlockAppInstalls(
+            allowAppUpdates: Boolean,
+            explicitInstallRestriction: Boolean,
+            updateInProgress: Boolean,
+        ): Boolean {
+            if (updateInProgress) return false
+            if (explicitInstallRestriction) return true
+            return !allowAppUpdates
+        }
     }
 }

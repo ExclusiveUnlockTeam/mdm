@@ -279,6 +279,9 @@ object AntiResetVerificationPolicy {
 object AntiResetGuard {
     private const val DP_PREFS = "mdmeu_anti_reset_dp"
     private const val KEY_LOCK_ACTIVE = "anti_reset_lock_active"
+    private const val KEY_DP_ANTI_BYPASS_PROTECTED = "anti_bypass_protected_dp"
+    private const val KEY_DP_ADB_ENABLED_BY_ADMIN = "adb_enabled_by_admin_dp"
+    private const val KEY_DP_RESTRICTION_OVERRIDE_PREFIX = "dp_override_"
 
     val PROTECTED_RESTRICTIONS = listOf(
         UserManager.DISALLOW_FACTORY_RESET,
@@ -286,32 +289,106 @@ object AntiResetGuard {
         UserManager.DISALLOW_ADD_USER
     )
 
+    private fun dpPrefs(context: Context) =
+        context.applicationContext.createDeviceProtectedStorageContext()
+            .getSharedPreferences(DP_PREFS, Context.MODE_PRIVATE)
+
+    fun syncDirectBootFlags(
+        context: Context,
+        antiBypassProtected: Boolean? = null,
+        adbEnabledByAdmin: Boolean? = null,
+    ) {
+        runCatching {
+            val edit = dpPrefs(context).edit()
+            if (antiBypassProtected != null) {
+                edit.putBoolean(KEY_DP_ANTI_BYPASS_PROTECTED, antiBypassProtected)
+            }
+            if (adbEnabledByAdmin != null) {
+                edit.putBoolean(KEY_DP_ADB_ENABLED_BY_ADMIN, adbEnabledByAdmin)
+            }
+            edit.commit()
+        }
+    }
+
+    fun syncDirectBootRestrictionOverride(context: Context, key: String, enabled: Boolean?) {
+        runCatching {
+            val edit = dpPrefs(context).edit()
+            val dpKey = "$KEY_DP_RESTRICTION_OVERRIDE_PREFIX$key"
+            if (enabled == null) {
+                edit.remove(dpKey)
+            } else {
+                edit.putString(dpKey, enabled.toString())
+            }
+            edit.commit()
+        }
+    }
+
     fun isAntiResetLockActive(context: Context): Boolean {
         val dpActive = runCatching {
-            context.applicationContext.createDeviceProtectedStorageContext()
-                .getSharedPreferences(DP_PREFS, Context.MODE_PRIVATE)
-                .getBoolean(KEY_LOCK_ACTIVE, false)
+            dpPrefs(context).getBoolean(KEY_LOCK_ACTIVE, false)
         }.getOrDefault(false)
         if (dpActive) return true
+        val um = context.applicationContext.getSystemService(UserManager::class.java)
+        if (um != null && !um.isUserUnlocked) return false
         return runCatching { Prefs(context).antiResetLockEnabled }.getOrDefault(false)
     }
 
-    fun setAntiResetLockActive(context: Context, active: Boolean) {
+    fun setAntiResetLockActive(context: Context, active: Boolean, resetOverrides: Boolean = false) {
         val appContext = context.applicationContext
         runCatching {
-            appContext.createDeviceProtectedStorageContext()
-                .getSharedPreferences(DP_PREFS, Context.MODE_PRIVATE)
-                .edit()
-                .putBoolean(KEY_LOCK_ACTIVE, active)
-                .commit()
+            val dpEdit = dpPrefs(appContext).edit().putBoolean(KEY_LOCK_ACTIVE, active)
+            if (active && resetOverrides) {
+                PROTECTED_RESTRICTIONS.forEach { key ->
+                    dpEdit.putString("$KEY_DP_RESTRICTION_OVERRIDE_PREFIX$key", "true")
+                }
+            }
+            dpEdit.commit()
         }
-        runCatching {
-            val prefs = Prefs(appContext)
-            prefs.antiResetLockEnabled = active
-            if (active) {
-                prefs.setRestrictionEnabled(UserManager.DISALLOW_FACTORY_RESET, true)
-                prefs.setRestrictionEnabled(UserManager.DISALLOW_SAFE_BOOT, true)
-                prefs.setRestrictionEnabled(UserManager.DISALLOW_ADD_USER, true)
+        val um = appContext.getSystemService(UserManager::class.java)
+        if (um == null || um.isUserUnlocked) {
+            runCatching {
+                val prefs = Prefs(appContext)
+                prefs.antiResetLockEnabled = active
+                if (active) {
+                    PROTECTED_RESTRICTIONS.forEach { key ->
+                        if (resetOverrides || prefs.restrictionOverride(key) != false) {
+                            prefs.setRestrictionEnabled(key, true)
+                            if (resetOverrides) {
+                                prefs.setRestrictionOverride(key, true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Safe to invoke during LOCKED_BOOT_COMPLETED before user unlock: reads only Device Protected
+     * Storage and re-asserts DPM hardware/reset/ADB/anti-force-stop locks immediately.
+     */
+    fun enforceCoreOnLockedBoot(context: Context) {
+        val appContext = context.applicationContext
+        val dpm = appContext.getSystemService(DevicePolicyManager::class.java) ?: return
+        if (!dpm.isDeviceOwnerApp(appContext.packageName)) return
+        val admin = ComponentName(appContext, AdminReceiver::class.java)
+        val dp = runCatching { dpPrefs(appContext) }.getOrNull()
+        val dpLockActive = dp?.getBoolean(KEY_LOCK_ACTIVE, false) == true
+        val dpAntiBypassProtected = dp?.getBoolean(KEY_DP_ANTI_BYPASS_PROTECTED, false) == true
+        val dpAdbEnabled = dp?.getBoolean(KEY_DP_ADB_ENABLED_BY_ADMIN, false) == true
+
+        if (dpLockActive) {
+            applyCoreRestrictions(appContext)
+        } else if (dpAntiBypassProtected) {
+            runCatching { dpm.setUninstallBlocked(admin, appContext.packageName, true) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching { dpm.setUserControlDisabledPackages(admin, listOf(appContext.packageName)) }
+            }
+        }
+        if (dpAdbEnabled) {
+            runCatching {
+                dpm.clearUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES)
+                dpm.setGlobalSetting(admin, android.provider.Settings.Global.ADB_ENABLED, "1")
             }
         }
     }
@@ -322,7 +399,7 @@ object AntiResetGuard {
      */
     fun activateBasicRestrictionsOnly(context: Context) {
         val appContext = context.applicationContext
-        setAntiResetLockActive(appContext, true)
+        setAntiResetLockActive(appContext, true, resetOverrides = false)
         applyCoreRestrictions(appContext)
     }
 
@@ -330,9 +407,9 @@ object AntiResetGuard {
      * Activates hard anti-factory-reset restrictions immediately after QR provisioning
      * and blocks any package capable of initiating an unauthorized reset.
      */
-    fun activateQrAntiResetLock(context: Context): List<ResetPackageThreat> {
+    fun activateQrAntiResetLock(context: Context, resetOverrides: Boolean = false): List<ResetPackageThreat> {
         val appContext = context.applicationContext
-        setAntiResetLockActive(appContext, true)
+        setAntiResetLockActive(appContext, true, resetOverrides = resetOverrides)
         return enforceRestrictionsAndBlockers(appContext)
     }
 
@@ -347,9 +424,25 @@ object AntiResetGuard {
         val admin = ComponentName(appContext, AdminReceiver::class.java)
         if (!dpm.isDeviceOwnerApp(appContext.packageName)) return false
 
+        val um = appContext.getSystemService(UserManager::class.java)
+        val unlocked = um == null || um.isUserUnlocked
+        val prefs = if (unlocked) runCatching { Prefs(appContext) }.getOrNull() else null
+
+        val dp = runCatching { dpPrefs(appContext) }.getOrNull()
+
         PROTECTED_RESTRICTIONS.forEach { restriction ->
-            runCatching { dpm.addUserRestriction(admin, restriction) }
-                .onFailure { Log.w("MDM-EU", "Failed to add $restriction: ${it.message}") }
+            val explicitOverride = prefs?.restrictionOverride(restriction)
+                ?: when (dp?.getString("$KEY_DP_RESTRICTION_OVERRIDE_PREFIX$restriction", null)) {
+                    "true" -> true
+                    "false" -> false
+                    else -> null
+                }
+            if (explicitOverride == false) {
+                runCatching { dpm.clearUserRestriction(admin, restriction) }
+            } else {
+                runCatching { dpm.addUserRestriction(admin, restriction) }
+                    .onFailure { Log.w("MDM-EU", "Failed to add $restriction: ${it.message}") }
+            }
         }
         runCatching {
             dpm.setUninstallBlocked(admin, appContext.packageName, true)

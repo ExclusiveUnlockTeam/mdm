@@ -91,10 +91,10 @@ fun RestrictionsTab(
     var scanningThreats by remember { mutableStateOf(false) }
     var feedbackMsg by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
-    LaunchedEffect(tick, isDeviceOwner) {
-        if (isDeviceOwner && antiResetActive) {
+    LaunchedEffect(isDeviceOwner) {
+        if (isDeviceOwner && AntiResetGuard.isAntiResetLockActive(context)) {
             blockedThreats = withContext(Dispatchers.IO) {
-                AntiResetGuard.enforceIfActive(context)
+                AntiResetGuard.scanAndBlockResetPackages(context)
             }
         }
     }
@@ -232,7 +232,7 @@ fun RestrictionsTab(
                                 scanningThreats = true
                                 scope.launch {
                                     val threats = withContext(Dispatchers.IO) {
-                                        AntiResetGuard.activateQrAntiResetLock(context)
+                                        AntiResetGuard.activateQrAntiResetLock(context, resetOverrides = true)
                                     }
                                     blockedThreats = threats
                                     scanningThreats = false

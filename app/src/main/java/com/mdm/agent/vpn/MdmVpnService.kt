@@ -256,6 +256,7 @@ class MdmVpnService : VpnService() {
             @Suppress("DEPRECATION")
             stopForeground(true)
         }
+        runCatching { getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID) }
     }
 
     private fun startForegroundCompat() {
@@ -283,6 +284,8 @@ class MdmVpnService : VpnService() {
             .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
             .setShowWhen(false)
+            .setOnlyAlertOnce(true)
+            .setLocalOnly(true)
             .setOngoing(true)
             .setSilent(true)
             .build()
@@ -301,6 +304,10 @@ class MdmVpnService : VpnService() {
                 setSound(null, null)
                 enableLights(false)
                 enableVibration(false)
+                setBypassDnd(false)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    setAllowBubbles(false)
+                }
                 lockscreenVisibility = Notification.VISIBILITY_SECRET
             }
             nm.createNotificationChannel(channel)

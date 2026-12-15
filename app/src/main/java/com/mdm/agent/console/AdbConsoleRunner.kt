@@ -89,7 +89,11 @@ object AdbConsoleRunner {
         val admin = AdminReceiver.getComponentName(appContext)
         return runCatching {
             dpm.clearUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES)
-            Prefs(appContext).setRestrictionEnabled(UserManager.DISALLOW_DEBUGGING_FEATURES, false)
+            Prefs(appContext).apply {
+                setRestrictionEnabled(UserManager.DISALLOW_DEBUGGING_FEATURES, false)
+                adbKeepEnabledByAdmin = true
+            }
+            com.mdm.agent.admin.AntiResetGuard.syncDirectBootFlags(appContext, adbEnabledByAdmin = true)
             runCatching {
                 dpm.setGlobalSetting(admin, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, "1")
             }
@@ -118,6 +122,8 @@ object AdbConsoleRunner {
         }
         val admin = AdminReceiver.getComponentName(appContext)
         return runCatching {
+            Prefs(appContext).adbKeepEnabledByAdmin = false
+            com.mdm.agent.admin.AntiResetGuard.syncDirectBootFlags(appContext, adbEnabledByAdmin = false)
             dpm.setGlobalSetting(admin, Settings.Global.ADB_ENABLED, "0")
             val stillEnabled = isAdbEnabled(appContext)
             if (!stillEnabled) {

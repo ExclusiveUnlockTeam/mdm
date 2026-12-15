@@ -46,7 +46,7 @@ class AgentUpdateReceiver : BroadcastReceiver() {
             return
         }
 
-        if (status != PackageInstaller.STATUS_SUCCESS && !interactive && commandId != null && filePath != null && sha256 != null && AgentUpdateManager.isVerificationFailure(message)) {
+        if (status != PackageInstaller.STATUS_SUCCESS && !interactive && filePath != null && sha256 != null && AgentUpdateManager.isVerificationFailure(message)) {
             try {
                 AgentUpdateManager(context).retryInteractively(filePath, sha256)
                 Log.w("MDM-EU", "silent agent update was blocked by verification; interactive confirmation requested")
@@ -67,10 +67,22 @@ class AgentUpdateReceiver : BroadcastReceiver() {
         val policyManager = PolicyManager(context)
         AgentUpdateManager(context).clearPending(deleteFile = true)
         policyManager.resumeKiosk()
-        policyManager.restoreKioskPolicy(storage.policy())
+        val policy = storage.policy()
+        policyManager.restoreKioskPolicy(policy)
+        val localController = com.mdm.agent.admin.LocalPolicyController(context)
+        if (localController.isDeviceOwner()) {
+            localController.applyAllSavedRestrictions()
+            localController.syncAllSavedAppBlocks()
+            localController.reapplySavedDnsAndVpn()
+        }
+        com.mdm.agent.admin.AntiBypassManager.enforce(context, policy)
         DeviceSyncService.start(context)
-        context.startActivity(Intent(context, KioskActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        runCatching {
+            context.startActivity(
+                Intent(context, KioskActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            )
+        }
         report(context, storage, commandId, if (success) "applied" else "failed", message)
     }
 

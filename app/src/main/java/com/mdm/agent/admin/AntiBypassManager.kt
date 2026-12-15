@@ -432,6 +432,10 @@ object AntiBypassManager {
         }
 
         val shouldBlockUninstall = antiResetActive || (prefs.antiBypassEnabled && prefs.antiBypassBlockForceStop)
+        AntiResetGuard.syncDirectBootFlags(
+            appContext,
+            antiBypassProtected = shouldBlockUninstall,
+        )
         if (shouldBlockUninstall) {
             runCatching {
                 dpm.setUninstallBlocked(admin, appContext.packageName, true)

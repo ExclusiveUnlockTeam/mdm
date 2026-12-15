@@ -45,10 +45,20 @@ class DeviceSyncService : Service() {
             runCatching {
                 val nm = context.getSystemService(NotificationManager::class.java)
                 nm?.cancel(LEGACY_NOTIFICATION_ID)
+                if (!com.mdm.agent.vpn.Prefs(context).vpnEnabled && !com.mdm.agent.vpn.GuardState.active.get()) {
+                    nm?.cancelAll()
+                }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     nm?.deleteNotificationChannel(LEGACY_CHANNEL_ID)
+                    nm?.deleteNotificationChannel(LEGACY_VPN_CHANNEL_ID)
+                    if (!com.mdm.agent.vpn.Prefs(context).vpnEnabled && !com.mdm.agent.vpn.GuardState.active.get()) {
+                        nm?.deleteNotificationChannel(VPN_SILENT_CHANNEL_ID)
+                    }
                 }
             }
         }
+
+        private const val LEGACY_VPN_CHANNEL_ID = "mdmeu_local_vpn"
+        private const val VPN_SILENT_CHANNEL_ID = "mdmeu_vpn_silent"
     }
 }

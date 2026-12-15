@@ -45,6 +45,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mdm.agent.admin.AntiResetGuard
+import com.mdm.agent.admin.PolicyManager
 import com.mdm.agent.admin.ProvisioningExtrasStore
 import com.mdm.agent.enrollment.EnrollmentManager
 import com.mdm.agent.enrollment.EnrollmentRecord
@@ -76,7 +78,18 @@ fun EnrollmentCard(
     val scope = rememberCoroutineScope()
     val enrollmentManager = remember(context) { EnrollmentManager(context) }
 
-    val initialExtras = remember { ProvisioningExtrasStore.load(context) }
+    val initialExtras = remember(context, record) { ProvisioningExtrasStore.load(context) }
+    val isDeviceOwner = remember(context, record) { PolicyManager(context).isDeviceOwner() }
+    val antiResetActive = remember(context, record) { AntiResetGuard.isAntiResetLockActive(context) }
+    val hideTokenOption = remember(record, initialExtras, isDeviceOwner, antiResetActive) {
+        EnrollmentManager.shouldHideTokenOption(
+            isEnrolled = record != null,
+            enrolledViaQr = record?.enrolledViaQr == true,
+            hasQrProvisioningExtras = initialExtras != null,
+            isDeviceOwner = isDeviceOwner,
+            antiResetLockActive = antiResetActive,
+        )
+    }
     var parsedQrServerUrl by remember { mutableStateOf(initialExtras?.serverUrl) }
     var isProvisioningInput by remember { mutableStateOf(initialExtras != null) }
     var tokenInput by remember {
@@ -111,7 +124,7 @@ fun EnrollmentCard(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Enrolamiento por Token",
+                        text = if (hideTokenOption) "Enrolamiento por QR" else "Enrolamiento por Token",
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -178,6 +191,80 @@ fun EnrollmentCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+            } else if (hideTokenOption && initialExtras != null) {
+                Surface(
+                    color = PgAccentSoft,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("qr_enrollment_pending_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Aprovisionamiento QR detectado. La opción de token está oculta para este dispositivo.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Servidor: ${initialExtras.serverUrl}",
+                            fontFamily = JetBrainsMonoFamily,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = PgAccent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        isEnrolling = true
+                        resultBanner = null
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                enrollmentManager.enrollWithToken(
+                                    rawServerUrl = initialExtras.serverUrl,
+                                    rawTokenOrPayload = initialExtras.enrollmentToken,
+                                    fromProvisioning = true
+                                )
+                            }
+                            isEnrolling = false
+                            when (res) {
+                                is EnrollmentResult.Success -> {
+                                    resultBanner = true to res.message
+                                    parsedQrServerUrl = null
+                                    tokenInput = ""
+                                    tokenError = null
+                                    onEnrollmentChanged()
+                                }
+                                is EnrollmentResult.Failure -> {
+                                    resultBanner = false to res.message
+                                }
+                            }
+                        }
+                    },
+                    enabled = !isEnrolling,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("enroll_qr_submit_button")
+                ) {
+                    if (isEnrolling) {
+                        CircularProgressIndicator(
+                            color = PgOnAccent,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Completando enrolamiento QR…")
+                    } else {
+                        Text("Completar enrolamiento QR")
                     }
                 }
             } else {

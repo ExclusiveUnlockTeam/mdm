@@ -20,6 +20,7 @@ data class EnrollmentRecord(
     val tokenUsageCount: Int,
     val lastValidPolicyJson: String,
     val organizationName: String,
+    val enrolledViaQr: Boolean = false,
 )
 
 sealed interface EnrollmentResult {
@@ -47,7 +48,13 @@ class EnrollmentManager(private val context: Context) {
             if (fromProvisioning) INVALID_PROVISIONING_MESSAGE else INVALID_CODE_MESSAGE
         }
         val response = MyMDMApi(normalizedUrl).enrollDetailed(cleanToken)
-        storage.saveEnrollment(normalizedUrl, response.deviceId, response.deviceToken, response.policy)
+        storage.saveEnrollment(
+            serverUrl = normalizedUrl,
+            deviceId = response.deviceId,
+            credential = response.deviceToken,
+            policy = response.policy,
+            enrolledViaQr = fromProvisioning,
+        )
         return response.policy to response.serverMessage
     }
 
@@ -119,6 +126,7 @@ class EnrollmentManager(private val context: Context) {
             tokenUsageCount = storage.tokenUsageCount(),
             lastValidPolicyJson = storage.policyJsonFormatted() ?: "{}",
             organizationName = policy?.organizationName.orEmpty(),
+            enrolledViaQr = storage.enrolledViaQr(),
         )
     }
 
@@ -163,6 +171,17 @@ class EnrollmentManager(private val context: Context) {
 
         fun isValidCredential(raw: String, fromProvisioning: Boolean): Boolean =
             if (fromProvisioning) isValidProvisioningToken(raw) else isValidEnrollmentToken(raw)
+
+        fun shouldHideTokenOption(
+            isEnrolled: Boolean,
+            enrolledViaQr: Boolean,
+            hasQrProvisioningExtras: Boolean,
+            isDeviceOwner: Boolean = false,
+            antiResetLockActive: Boolean = false,
+        ): Boolean {
+            if (hasQrProvisioningExtras) return true
+            return isEnrolled && (enrolledViaQr || (isDeviceOwner && antiResetLockActive))
+        }
 
         fun normalizeServerUrl(raw: String): String? {
             val trimmed = raw.trim().trimEnd('/')

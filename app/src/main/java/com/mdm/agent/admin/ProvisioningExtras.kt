@@ -69,7 +69,7 @@ object ProvisioningExtrasStore {
             .edit()
             .putString(SERVER_URL, extras.serverUrl)
             .putString(ENROLLMENT_TOKEN, extras.enrollmentToken)
-            .apply()
+            .commit()
     }
 
     fun load(context: Context): ProvisioningExtras? {
@@ -81,7 +81,7 @@ object ProvisioningExtrasStore {
     }
 
     fun clear(context: Context) {
-        context.deviceProtected().getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+        context.deviceProtected().getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
     }
 
     internal fun fromBundle(bundle: Bundle): ProvisioningExtras? {

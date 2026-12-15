@@ -130,6 +130,7 @@ class AdminActivity : ComponentActivity() {
     private var activeSettingsRequest = REQUEST_NONE
     private var refreshTick by mutableIntStateOf(0)
     private var isSyncing by mutableStateOf(false)
+    private var isCheckingUpdate by mutableStateOf(false)
     private var selectedAdminTab by mutableIntStateOf(0)
     private var permissionBatchQueue by mutableStateOf<List<PermissionStep>>(emptyList())
     private var isBatchPermissionFlow by mutableStateOf(false)
@@ -613,10 +614,15 @@ class AdminActivity : ComponentActivity() {
             }
 
             item {
+                val updatesReady = installSourceAllowed || isDeviceOwner
                 PermissionStatusCard(
-                    title = "Instalación de aplicaciones gestionadas",
-                    description = "Autoriza a MDM-EU a instalar APK de la biblioteca y actualizaciones.",
-                    granted = installSourceAllowed,
+                    title = "Actualizaciones e instalación de APK",
+                    description = if (prefs.allowAppUpdates) {
+                        "Permitido: la app puede recibir actualizaciones (servidor MDM, ADB o Play Store) sin perder la configuración."
+                    } else {
+                        "Autoriza a MDM-EU a instalar APK de la biblioteca y actualizaciones."
+                    },
+                    granted = updatesReady && prefs.allowAppUpdates,
                     actionLabel = if (!installSourceAllowed) "Autorizar instalación APK" else null,
                     onAction = { openInstallSourceSettings() }
                 )
@@ -717,6 +723,51 @@ class AdminActivity : ComponentActivity() {
                                     .height(48.dp)
                             ) {
                                 Text("Ir al kiosco")
+                            }
+                        }
+                        if (storage.hasEnrollment() && isDeviceOwner) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (!isCheckingUpdate) {
+                                        isCheckingUpdate = true
+                                        Toast.makeText(this@AdminActivity, "Buscando actualización…", Toast.LENGTH_SHORT).show()
+                                        thread {
+                                            val outcome = runCatching {
+                                                val server = storage.serverUrl() ?: error("Sin URL de servidor")
+                                                val cred = storage.credential() ?: error("Sin credencial")
+                                                val api = com.mdm.agent.api.MyMDMApi(server, cred)
+                                                com.mdm.agent.update.AgentUpdateManager(this@AdminActivity)
+                                                    .checkAndInstall(api, force = true)
+                                            }
+                                            runOnUiThread {
+                                                if (!isFinishing && !isDestroyed) {
+                                                    isCheckingUpdate = false
+                                                    val msg = outcome.fold(
+                                                        onSuccess = { started ->
+                                                            if (started) "Actualización encontrada; instalando en segundo plano…"
+                                                            else "La app ya está actualizada."
+                                                        },
+                                                        onFailure = { err ->
+                                                            com.mdm.agent.api.MyMDMApi.cleanExceptionMessage(
+                                                                err,
+                                                                "No se pudo verificar actualizaciones."
+                                                            )
+                                                        }
+                                                    )
+                                                    Toast.makeText(this@AdminActivity, msg, Toast.LENGTH_LONG).show()
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = !isCheckingUpdate,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("check_agent_update_button")
+                            ) {
+                                Text(if (isCheckingUpdate) "Buscando actualización…" else "Buscar actualización de la app")
                             }
                         }
                         Button(

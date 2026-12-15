@@ -125,17 +125,38 @@ class LocalPolicyController(private val context: Context) {
     }
 
     fun setRestriction(restriction: Restriction, enabled: Boolean): Pair<Boolean, String> {
-        if (!enabled && AntiResetGuard.isAntiResetLockActive(appContext) && restriction.key in AntiResetGuard.PROTECTED_RESTRICTIONS) {
-            AntiResetGuard.enforceIfActive(appContext)
-            return false to "Bloqueo anti-restablecimiento QR activo: ${restriction.label} no puede desactivarse aquí."
-        }
-        prefs.setRestrictionEnabled(restriction.key, enabled)
         if (!isDeviceOwner()) {
+            prefs.setRestrictionEnabled(restriction.key, enabled)
+            prefs.setRestrictionOverride(restriction.key, enabled)
+            AntiResetGuard.syncDirectBootRestrictionOverride(appContext, restriction.key, enabled)
+            if (restriction == Restriction.DEBUGGING && enabled) {
+                prefs.adbKeepEnabledByAdmin = false
+                AntiResetGuard.syncDirectBootFlags(appContext, adbEnabledByAdmin = false)
+            }
             return true to "${restriction.label} guardado en perfil local (sin Admin/Device Owner)."
+        }
+        if (restriction == Restriction.CONFIG_PRIVATE_DNS && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return false to "${restriction.label} requiere Android 10 o superior."
         }
         return runCatching {
             if (enabled) dpm.addUserRestriction(admin, restriction.key)
             else dpm.clearUserRestriction(admin, restriction.key)
+
+            val enforcedAfter = runCatching {
+                dpm.getUserRestrictions(admin).getBoolean(restriction.key, enabled)
+            }.getOrDefault(enabled)
+
+            if (enforcedAfter != enabled) {
+                return false to "Android no permitió ${if (enabled) "activar" else "desactivar"} ${restriction.label}."
+            }
+
+            prefs.setRestrictionEnabled(restriction.key, enabled)
+            prefs.setRestrictionOverride(restriction.key, enabled)
+            AntiResetGuard.syncDirectBootRestrictionOverride(appContext, restriction.key, enabled)
+            if (restriction == Restriction.DEBUGGING && enabled) {
+                prefs.adbKeepEnabledByAdmin = false
+                AntiResetGuard.syncDirectBootFlags(appContext, adbEnabledByAdmin = false)
+            }
             true to "${restriction.label} ${if (enabled) "aplicado" else "desactivado"} por sistema."
         }.getOrElse { error ->
             false to (error.message ?: "No se pudo aplicar ${restriction.detail}")
@@ -146,12 +167,22 @@ class LocalPolicyController(private val context: Context) {
         if (!isDeviceOwner()) {
             return true to "Restricciones guardadas en perfil local (modo sin Admin)."
         }
+        val updateInProgress = com.mdm.agent.update.AgentUpdateManager.isUpdateInProgress(appContext)
+        val antiResetActive = AntiResetGuard.isAntiResetLockActive(appContext)
         var applied = 0
         Restriction.entries.forEach { r ->
-            val enabled = prefs.isRestrictionEnabled(r.key) ||
-                (AntiResetGuard.isAntiResetLockActive(appContext) && r.key in AntiResetGuard.PROTECTED_RESTRICTIONS)
+            if (r == Restriction.CONFIG_PRIVATE_DNS && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                return@forEach
+            }
+            val shouldAdd = resolveRestrictionEnabled(
+                key = r.key,
+                savedEnabled = prefs.isRestrictionEnabled(r.key),
+                override = prefs.restrictionOverride(r.key),
+                antiResetActive = antiResetActive,
+                updateInProgress = updateInProgress,
+            )
             runCatching {
-                if (enabled) dpm.addUserRestriction(admin, r.key) else dpm.clearUserRestriction(admin, r.key)
+                if (shouldAdd) dpm.addUserRestriction(admin, r.key) else dpm.clearUserRestriction(admin, r.key)
                 applied++
             }
         }
@@ -257,12 +288,51 @@ class LocalPolicyController(private val context: Context) {
         }
         var okCount = 0
         manual.forEach { pkg ->
-            runCatching {
-                dpm.setPackagesSuspended(admin, arrayOf(pkg), true)
-                okCount++
+            if (pkg != appContext.packageName) {
+                runCatching {
+                    dpm.setPackagesSuspended(admin, arrayOf(pkg), true)
+                    okCount++
+                }
             }
         }
         return true to "$okCount paquetes suspendidos vía Device Owner."
+    }
+
+    fun syncAllSavedAppBlocks() {
+        if (!isDeviceOwner()) return
+        syncManualBlacklist()
+        prefs.suspendedPackages().forEach { pkg ->
+            if (pkg != appContext.packageName) {
+                runCatching { dpm.setPackagesSuspended(admin, arrayOf(pkg), true) }
+            }
+        }
+        prefs.hiddenPackages().forEach { pkg ->
+            if (pkg != appContext.packageName) {
+                runCatching { dpm.setApplicationHidden(admin, pkg, true) }
+            }
+        }
+    }
+
+    fun reapplySavedDnsAndVpn() {
+        if (!isDeviceOwner()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            when (currentPrivateDnsMode()) {
+                PrivateDnsMode.OPPORTUNISTIC -> runCatching {
+                    dpm.setGlobalPrivateDnsModeOpportunistic(admin)
+                }
+                PrivateDnsMode.SPECIFIED_HOST -> {
+                    val host = prefs.privateDnsHost.trim()
+                    if (host.isNotBlank()) {
+                        runCatching { dpm.setGlobalPrivateDnsModeSpecifiedHost(admin, host) }
+                    }
+                }
+                PrivateDnsMode.OFF -> Unit
+            }
+        }
+        val vpnPkg = prefs.alwaysOnVpnPackage.trim()
+        if (vpnPkg.isNotBlank()) {
+            runCatching { dpm.setAlwaysOnVpnPackage(admin, vpnPkg, prefs.alwaysOnVpnLockdown) }
+        }
     }
 
     fun applyAutoDns(): Pair<Boolean, String> {
@@ -431,4 +501,20 @@ class LocalPolicyController(private val context: Context) {
     }
 
     fun prepareVpnIntent(): Intent? = VpnService.prepare(appContext)
+
+    companion object {
+        fun resolveRestrictionEnabled(
+            key: String,
+            savedEnabled: Boolean,
+            override: Boolean?,
+            antiResetActive: Boolean,
+            updateInProgress: Boolean,
+            protectedKeys: Collection<String> = AntiResetGuard.PROTECTED_RESTRICTIONS,
+        ): Boolean {
+            if (key == UserManager.DISALLOW_INSTALL_APPS && updateInProgress) return false
+            if (override != null) return override
+            if (savedEnabled) return true
+            return antiResetActive && key in protectedKeys
+        }
+    }
 }
