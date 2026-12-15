@@ -13,7 +13,7 @@ object ProvisioningRunner {
         val storage = SecureStorage(appContext)
         val policyManager = PolicyManager(appContext)
         if (!policyManager.isDeviceOwner()) error("MDM-EU is not Device Owner")
-        AntiResetGuard.activateQrAntiResetLock(appContext)
+        AntiResetGuard.activateBasicRestrictionsOnly(appContext)
         policyManager.prepareAgentPermissions()
         val policy = if (storage.hasEnrollment()) {
             storage.policy() ?: error("Device enrolled but local policy is missing")
@@ -26,10 +26,13 @@ object ProvisioningRunner {
                 fromProvisioning = true
             )
         }
-        policyManager.apply(policy, launchKiosk = activateKiosk)
-        AntiResetGuard.activateQrAntiResetLock(appContext)
+        if (activateKiosk) {
+            policyManager.apply(policy, launchKiosk = true)
+            AntiResetGuard.activateQrAntiResetLock(appContext)
+            AntiBypassManager.enforce(appContext, policy)
+            DeviceSyncService.start(appContext)
+        }
         ProvisioningExtrasStore.clear(appContext)
-        DeviceSyncService.start(appContext)
         return policy
     }
 }

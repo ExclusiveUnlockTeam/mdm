@@ -44,7 +44,13 @@ object DeviceTelemetry {
         val storage = StatFs(Environment.getDataDirectory().path)
         val display = context.resources.displayMetrics
         val wifi = runCatching { context.applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo }.getOrNull()
-        val serial = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) runCatching { Build.getSerial() }.getOrNull() else null
+        val serial = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { Build.getSerial() }.getOrNull()?.trim()?.takeUnless {
+                it.isBlank() || it.equals(Build.UNKNOWN, ignoreCase = true)
+            }
+        } else {
+            null
+        }
         val isDeviceOwner = runCatching {
             context.getSystemService(DevicePolicyManager::class.java)?.isDeviceOwnerApp(context.packageName) == true
         }.getOrDefault(false)
@@ -54,7 +60,7 @@ object DeviceTelemetry {
         val wifiRssi = wifi?.rssi?.takeUnless { it <= -127 }
         val wifiLink = wifi?.linkSpeed?.takeIf { it > 0 }
         val metrics = JSONObject()
-            .put("serial", serial?.trim()?.take(255)?.takeIf { it.isNotEmpty() } ?: JSONObject.NULL)
+            .put("serial", serial?.take(255) ?: JSONObject.NULL)
             .put("storage_total_bytes", storage.totalBytes.coerceAtLeast(0L))
             .put("storage_free_bytes", storage.availableBytes.coerceAtLeast(0L))
             .put("memory_total_bytes", memory.totalMem.coerceAtLeast(0L))

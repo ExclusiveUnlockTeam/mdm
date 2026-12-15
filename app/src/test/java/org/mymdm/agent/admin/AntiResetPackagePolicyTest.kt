@@ -80,6 +80,11 @@ class AntiResetPackagePolicyTest {
             PackageInspectionInput("com.android.systemui", "System UI", true, emptySet(), false, false),
             PackageInspectionInput("com.android.managedprovisioning", "Work Setup", true, emptySet(), false, false),
             PackageInspectionInput("com.google.android.setupwizard", "Setup Wizard", true, emptySet(), false, false),
+            PackageInspectionInput("com.google.android.apps.restore", "Android Restore", true, setOf(AntiResetPackagePolicy.PERM_MASTER_CLEAR), false, false),
+            PackageInspectionInput("com.google.android.apps.work.clouddpc", "CloudDPC", true, setOf(AntiResetPackagePolicy.PERM_MASTER_CLEAR), true, true),
+            PackageInspectionInput("com.samsung.klmsagent", "Knox Agent", true, setOf(AntiResetPackagePolicy.PERM_FACTORY_RESET), true, true),
+            PackageInspectionInput("com.miui.cloudservice", "Xiaomi Cloud", true, setOf(AntiResetPackagePolicy.PERM_MASTER_CLEAR), true, true),
+            PackageInspectionInput("com.android.dynsystem", "Dynamic System", true, setOf(AntiResetPackagePolicy.PERM_MASTER_CLEAR), false, false),
             PackageInspectionInput("com.google.android.gms", "Google Play Services", true, emptySet(), false, false),
             PackageInspectionInput("com.whatsapp", "WhatsApp", false, emptySet(), false, false)
         )

@@ -2,6 +2,19 @@ package com.mdm.agent.api.models
 
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToInt
+
+private fun JSONObject.optNonNullString(key: String): String? {
+    if (!has(key) || isNull(key)) return null
+    val value = opt(key)?.toString()?.trim() ?: return null
+    return value.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+}
+
+private fun JSONArray.optNonNullStringAt(index: Int): String? {
+    if (isNull(index)) return null
+    val value = opt(index)?.toString()?.trim() ?: return null
+    return value.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+}
 
 data class LibraryItem(
     val id: String,
@@ -29,16 +42,20 @@ data class LibraryItem(
 
     companion object {
         fun fromJson(json: JSONObject): LibraryItem = LibraryItem(
-            id = json.getString("id"),
-            type = json.getString("type"),
-            name = json.getString("name"),
-            packageName = json.optString("package_name").takeIf { it.isNotBlank() && it != "null" },
-            versionName = json.optString("version_name").takeIf { it.isNotBlank() && it != "null" },
-            versionCode = if (json.has("version_code") && !json.isNull("version_code")) json.getLong("version_code") else null,
-            fileName = json.optString("file_name", "contenu"),
-            mimeType = json.optString("mime_type", "application/octet-stream"),
-            sha256 = json.getString("sha256"),
-            sizeBytes = json.optLong("size_bytes", 0L)
+            id = json.optNonNullString("id") ?: json.optLong("id", 0L).toString(),
+            type = json.optNonNullString("type") ?: "file",
+            name = json.optNonNullString("name") ?: json.optNonNullString("file_name") ?: "Elemento",
+            packageName = json.optNonNullString("package_name"),
+            versionName = json.optNonNullString("version_name"),
+            versionCode = if (json.has("version_code") && !json.isNull("version_code")) {
+                json.optLong("version_code", -1L).takeIf { it >= 0L }
+            } else {
+                null
+            },
+            fileName = json.optNonNullString("file_name") ?: "contenu",
+            mimeType = json.optNonNullString("mime_type") ?: "application/octet-stream",
+            sha256 = json.optNonNullString("sha256") ?: "",
+            sizeBytes = json.optLong("size_bytes", 0L).coerceAtLeast(0L)
         )
     }
 }
@@ -102,29 +119,43 @@ data class Policy(
             val apps = source.optJSONArray("allowed_apps") ?: JSONArray()
             val library = source.optJSONArray("library_items") ?: JSONArray()
             return Policy(
-                revision = source.getInt("revision"),
+                revision = if (source.has("revision") && !source.isNull("revision")) source.optInt("revision", 1) else 1,
                 kioskEnabled = source.optBoolean("kiosk_enabled", false),
-                kioskType = source.optString("kiosk_type", "web"),
-                url = source.optString("url", ""),
-                allowedOrigins = (0 until origins.length()).map { origins.getString(it) },
-                orientation = source.optString("orientation", "auto"),
+                kioskType = source.optNonNullString("kiosk_type") ?: "web",
+                url = source.optNonNullString("url") ?: "",
+                allowedOrigins = (0 until origins.length()).mapNotNull { origins.optNonNullStringAt(it) },
+                orientation = source.optNonNullString("orientation") ?: "auto",
                 keepScreenOn = source.optBoolean("keep_screen_on", true),
                 adminPinEnabled = source.optBoolean("admin_pin_enabled", false),
-                adminPinHash = if (source.has("admin_pin_hash") && !source.isNull("admin_pin_hash")) source.getString("admin_pin_hash") else null,
-                allowedApps = (0 until apps.length()).map { apps.getString(it) }.distinct(),
-                libraryItems = (0 until library.length()).map { LibraryItem.fromJson(library.getJSONObject(it)) }.distinctBy { it.sha256 },
+                adminPinHash = source.optNonNullString("admin_pin_hash"),
+                allowedApps = (0 until apps.length()).mapNotNull { apps.optNonNullStringAt(it) }.distinct(),
+                libraryItems = (0 until library.length()).mapNotNull { idx ->
+                    library.optJSONObject(idx)
+                        ?.let { runCatching { LibraryItem.fromJson(it) }.getOrNull() }
+                        ?.takeIf { it.sha256.isNotBlank() }
+                }.distinctBy { it.sha256 },
                 syncIntervalMinutes = normalizeSyncInterval(source.optInt("sync_interval_minutes", 5)),
-                launcherBackgroundColor = normalizedBackgroundColor(source.optString("launcher_background_color", "#7E7F7B")),
-                launcherBackground = source.optJSONObject("launcher_background")?.let(LibraryItem::fromJson),
+                launcherBackgroundColor = normalizedBackgroundColor(source.optNonNullString("launcher_background_color") ?: "#7E7F7B"),
+                launcherBackground = source.optJSONObject("launcher_background")
+                    ?.let { runCatching { LibraryItem.fromJson(it) }.getOrNull() }
+                    ?.takeIf { it.sha256.isNotBlank() },
                 launcherAutoGrantPermissions = source.optBoolean("launcher_auto_grant_permissions", true),
                 defaultVolume = source.optNullablePercentage("default_volume"),
                 defaultBrightness = source.optNullablePercentage("default_brightness"),
-                organizationName = source.optString("organization_name", "").takeUnless { it == "null" }?.trim().orEmpty()
+                organizationName = source.optNonNullString("organization_name").orEmpty()
             )
         }
 
-        private fun JSONObject.optNullablePercentage(key: String): Int? =
-            if (has(key) && !isNull(key)) getInt(key).coerceIn(0, 100) else null
+        private fun JSONObject.optNullablePercentage(key: String): Int? {
+            if (!has(key) || isNull(key)) return null
+            val raw = opt(key)
+            val value = when (raw) {
+                is Number -> raw.toDouble().takeIf { it.isFinite() }?.roundToInt()
+                is String -> raw.trim().toDoubleOrNull()?.takeIf { it.isFinite() }?.roundToInt()
+                else -> null
+            }
+            return value?.coerceIn(0, 100)
+        }
 
         fun normalizeSyncInterval(value: Int): Int = value.coerceIn(1, 1440)
 

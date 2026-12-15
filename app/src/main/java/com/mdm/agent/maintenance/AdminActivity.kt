@@ -82,6 +82,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mdm.agent.BuildConfig
+import com.mdm.agent.admin.AntiBypassManager
 import com.mdm.agent.admin.LocalPolicyController
 import com.mdm.agent.admin.PermissionHelper
 import com.mdm.agent.admin.PermissionStep
@@ -91,11 +92,13 @@ import com.mdm.agent.kiosk.KioskActivity
 import com.mdm.agent.kiosk.ManagedScreenCaptureService
 import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.sync.DeviceSyncManager
+import com.mdm.agent.ui.components.AntiBypassCard
 import com.mdm.agent.ui.components.EnrollmentCard
 import com.mdm.agent.ui.screens.AppNetworkFirewallTab
 import com.mdm.agent.ui.screens.ConsoleAdbTab
 import com.mdm.agent.ui.screens.RestrictionsTab
 import com.mdm.agent.ui.screens.VpnDnsTab
+import com.mdm.agent.vpn.Prefs
 import com.mdm.agent.ui.theme.JetBrainsMonoFamily
 import com.mdm.agent.ui.theme.MdmeuTheme
 import com.mdm.agent.ui.theme.PgAccent
@@ -172,6 +175,7 @@ class AdminActivity : ComponentActivity() {
         policyManager = PolicyManager(this)
         enrollmentManager = EnrollmentManager(this)
         localController = LocalPolicyController(this)
+        AntiBypassManager.enforce(this, storage.policy())
         if (intent.getBooleanExtra(EXTRA_OPEN_APPS, false)) {
             selectedAdminTab = TAB_HIDDEN_APPS
         } else if (intent.getBooleanExtra(EXTRA_OPEN_CONSOLE_ADB, false)) {
@@ -437,6 +441,8 @@ class AdminActivity : ComponentActivity() {
         val batteryUnrestricted = PermissionHelper.isBatteryUnrestricted(this)
         val vpnPrepared = PermissionHelper.isVpnPrepared(this)
         val isDeviceOwner = policyManager.isDeviceOwner()
+        val antiBypassStatus = remember(tick) { AntiBypassManager.currentStatus(this@AdminActivity) }
+        val prefs = remember { Prefs(this@AdminActivity) }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -709,6 +715,46 @@ class AdminActivity : ComponentActivity() {
                     }
                 }
             }
+
+            item {
+                AntiBypassCard(
+                    status = antiBypassStatus,
+                    onToggleMaster = { enabled ->
+                        prefs.antiBypassEnabled = enabled
+                        AntiBypassManager.enforce(this@AdminActivity, storage.policy())
+                        refreshTick++
+                    },
+                    onToggleWatchdog = { enabled ->
+                        prefs.antiBypassWatchdogEnabled = enabled
+                        AntiBypassManager.enforce(this@AdminActivity, storage.policy())
+                        refreshTick++
+                    },
+                    onToggleBlockForceStop = { enabled ->
+                        prefs.antiBypassBlockForceStop = enabled
+                        AntiBypassManager.enforce(this@AdminActivity, storage.policy())
+                        refreshTick++
+                    },
+                    onApplyHardening = {
+                        prefs.antiBypassEnabled = true
+                        val updated = AntiBypassManager.enforce(this@AdminActivity, storage.policy())
+                        refreshTick++
+                        if (!PermissionHelper.isBatteryUnrestricted(this@AdminActivity)) {
+                            openBatteryUnrestrictedSettings()
+                        } else {
+                            Toast.makeText(
+                                this@AdminActivity,
+                                "Blindaje Anti-Bypass aplicado (${updated.assessment.protectedLayers}/${updated.assessment.totalLayers} capas).",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    onRequestBatteryUnrestricted = { openBatteryUnrestrictedSettings() },
+                    onOpenAppDetails = { openApplicationDetails() },
+                    onOpenDataSaver = { openDataSaverSettings() },
+                    onOpenOemPowerSettings = { openOemPowerSettings() },
+                    modifier = Modifier.widthIn(max = 640.dp)
+                )
+            }
         }
     }
 
@@ -827,6 +873,24 @@ class AdminActivity : ComponentActivity() {
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")),
             REQUEST_APP_DETAILS,
         )
+    }
+
+    private fun openDataSaverSettings() {
+        val intent = AntiBypassManager.dataSaverExemptionIntent(this)
+        if (intent == null) {
+            showUnavailable("Ajuste de datos en segundo plano no disponible")
+            return
+        }
+        openProtectedSettings(intent, REQUEST_DATA_SAVER)
+    }
+
+    private fun openOemPowerSettings() {
+        val intent = AntiBypassManager.oemPowerIntent(this)
+        if (intent == null) {
+            showUnavailable("Ajustes de batería del fabricante no disponibles")
+            return
+        }
+        openProtectedSettings(intent, REQUEST_OEM_POWER)
     }
 
     private fun openProtectedSettings(intent: Intent, requestCode: Int) {
@@ -994,5 +1058,7 @@ class AdminActivity : ComponentActivity() {
         private const val REQUEST_ACCESSIBILITY = 3001
         private const val REQUEST_APP_DETAILS = 3002
         private const val REQUEST_INSTALL_SOURCE = 3003
+        private const val REQUEST_DATA_SAVER = 3004
+        private const val REQUEST_OEM_POWER = 3005
     }
 }

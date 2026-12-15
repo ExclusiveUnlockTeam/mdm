@@ -39,5 +39,7 @@ class AdbConsoleRunnerTest {
         assertTrue(presets.isNotEmpty())
         assertTrue(presets.any { (_, cmd) -> cmd == "adb shell dpm set-device-owner $pkg/.admin.AdminReceiver" })
         assertTrue(presets.any { (_, cmd) -> cmd == "adb shell dumpsys deviceidle whitelist +$pkg" })
+        assertTrue(presets.any { (_, cmd) -> cmd == "adb shell cmd appops set $pkg RUN_ANY_IN_BACKGROUND allow" })
+        assertTrue(presets.any { (_, cmd) -> cmd == "adb shell am set-standby-bucket $pkg active" })
     }
 }

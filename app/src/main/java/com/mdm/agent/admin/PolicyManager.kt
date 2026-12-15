@@ -38,16 +38,21 @@ class PolicyManager(private val context: Context) {
         dpm.setLockTaskPackages(admin, emptyArray())
         clearRestrictions()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val protectedPkgs = if (AntiResetGuard.isAntiResetLockActive(context)) {
-                listOf(context.packageName)
-            } else {
-                emptyList()
-            }
+            val prefs = com.mdm.agent.vpn.Prefs(context)
+            val protectedPkgs = AntiBypassPolicy.userControlDisabledPackagesFor(
+                ownPackageName = context.packageName,
+                isDeviceOwner = true,
+                antiBypassEnabled = prefs.antiBypassEnabled,
+                blockForceStopEnabled = prefs.antiBypassBlockForceStop,
+                antiResetLockActive = AntiResetGuard.isAntiResetLockActive(context),
+                kioskActive = false,
+            )
             runCatching { dpm.setUserControlDisabledPackages(admin, protectedPkgs) }
         }
         dpm.clearPackagePersistentPreferredActivities(admin, context.packageName)
         reopenClosedApps(emptyList())
         AntiResetGuard.enforceIfActive(context)
+        AntiBypassManager.scheduleWatchdogIfEnabled(context)
     }
 
     fun setAppClosed(packageName: String, closed: Boolean) = synchronized(sessionLock) {
@@ -111,21 +116,26 @@ class PolicyManager(private val context: Context) {
             }
         } else {
             clearRestrictions()
+            val prefs = com.mdm.agent.vpn.Prefs(context)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val protectedPkgs = if (AntiResetGuard.isAntiResetLockActive(context)) {
-                    listOf(context.packageName)
-                } else {
-                    emptyList()
-                }
+                val protectedPkgs = AntiBypassPolicy.userControlDisabledPackagesFor(
+                    ownPackageName = context.packageName,
+                    isDeviceOwner = true,
+                    antiBypassEnabled = prefs.antiBypassEnabled,
+                    blockForceStopEnabled = prefs.antiBypassBlockForceStop,
+                    antiResetLockActive = AntiResetGuard.isAntiResetLockActive(context),
+                    kioskActive = false,
+                )
                 runCatching { dpm.setUserControlDisabledPackages(admin, protectedPkgs) }
             }
-            if (com.mdm.agent.vpn.Prefs(context).curatedLauncherEnabled) {
+            if (prefs.curatedLauncherEnabled) {
                 setPersistentHome()
             } else {
                 dpm.clearPackagePersistentPreferredActivities(admin, context.packageName)
             }
         }
         AntiResetGuard.enforceIfActive(context)
+        AntiBypassManager.enforce(context, policy)
     }
 
     fun syncCuratedLauncherHome(enabled: Boolean): Boolean = synchronized(sessionLock) {

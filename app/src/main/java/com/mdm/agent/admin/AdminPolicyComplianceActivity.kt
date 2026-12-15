@@ -72,8 +72,8 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
         enableEdgeToEdge()
         setFinishOnTouchOutside(false)
         ProvisioningExtrasStore.fromIntent(intent)?.let { ProvisioningExtrasStore.save(this, it) }
-        // Lock down anti-reset immediately so Setup Wizard or third-party packages cannot reset the phone.
-        AntiResetGuard.activateQrAntiResetLock(this)
+        // Lock down core anti-reset restrictions immediately without blocking UI thread or Setup Wizard helpers.
+        AntiResetGuard.activateBasicRestrictionsOnly(this)
 
         setContent {
             MdmeuTheme {
@@ -283,7 +283,17 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
     }
 
     private fun completeCompliance() {
-        AntiResetGuard.activateQrAntiResetLock(applicationContext)
+        val appContext = applicationContext
+        AntiResetGuard.activateBasicRestrictionsOnly(appContext)
+        thread {
+            val storage = com.mdm.agent.storage.SecureStorage(appContext)
+            if (storage.hasEnrollment()) {
+                storage.policy()?.let { PolicyManager(appContext).apply(it, launchKiosk = false) }
+                com.mdm.agent.sync.DeviceSyncService.start(appContext)
+            }
+            AntiResetGuard.activateQrAntiResetLock(appContext)
+            AntiBypassManager.enforce(appContext)
+        }
         if (!isFinishing && !isDestroyed) {
             setResult(RESULT_OK)
             finish()
@@ -297,15 +307,14 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
         statusText = "Protegiendo dispositivo contra restablecimiento e inscribiendo en MDM-EU…"
         thread {
             try {
-                AntiResetGuard.activateQrAntiResetLock(applicationContext)
-                // Brief retry in case post-QR Wi-Fi connection is still completing DHCP/DNS.
-                try {
+                AntiResetGuard.activateBasicRestrictionsOnly(applicationContext)
+                // Retry briefly in case post-QR Wi-Fi connection is still completing DHCP/DNS.
+                val enrolledPolicy = try {
                     ProvisioningRunner.runIfNeeded(applicationContext, activateKiosk = false)
                 } catch (_: Exception) {
                     Thread.sleep(2000L)
                     ProvisioningRunner.runIfNeeded(applicationContext, activateKiosk = false)
                 }
-                AntiResetGuard.activateQrAntiResetLock(applicationContext)
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
                         isBusy = false
@@ -313,12 +322,16 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
                         if (adbChoiceConfirmed) {
                             completeCompliance()
                         } else {
-                            statusText = "Dispositivo inscrito. Presiona ENABLE ADB o SKIP para continuar."
+                            statusText = if (enrolledPolicy != null) {
+                                "Dispositivo inscrito. Presiona ENABLE ADB o SKIP para continuar."
+                            } else {
+                                "Listo para finalizar. Presiona ENABLE ADB o SKIP para continuar."
+                            }
                         }
                     }
                 }
             } catch (e: Exception) {
-                AntiResetGuard.activateQrAntiResetLock(applicationContext)
+                AntiResetGuard.activateBasicRestrictionsOnly(applicationContext)
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
                         isBusy = false

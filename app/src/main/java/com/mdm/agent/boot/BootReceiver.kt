@@ -33,6 +33,7 @@ class BootReceiver : BroadcastReceiver() {
             if (SecureStorage(context).hasEnrollment()) {
                 context.startActivity(Intent(context, KioskActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
+            com.mdm.agent.admin.AntiBypassManager.enforce(context, policy)
             DeviceSyncService.start(context)
         }
     }

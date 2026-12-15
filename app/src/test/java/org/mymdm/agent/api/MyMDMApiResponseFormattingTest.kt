@@ -53,4 +53,22 @@ class MyMDMApiResponseFormattingTest {
             MyMDMApi.cleanExceptionMessage(offline)
         )
     }
+
+    @Test
+    fun formatServerResponseMessage_stripsUtf8BomFromJsonErrors() {
+        val withBom = "\uFEFF{\"message\":\"Something went wrong\"}"
+        assertEquals(
+            "Something went wrong (HTTP 500)",
+            MyMDMApi.formatServerResponseMessage(500, withBom)
+        )
+    }
+
+    @Test
+    fun isRetryableServerStatus_coversCloudflare52xAndOrigin5xx() {
+        assertEquals(true, MyMDMApi.isRetryableServerStatus(500))
+        assertEquals(true, MyMDMApi.isRetryableServerStatus(520))
+        assertEquals(true, MyMDMApi.isRetryableServerStatus(522))
+        assertEquals(true, MyMDMApi.isRetryableServerStatus(524))
+        assertEquals(false, MyMDMApi.isRetryableServerStatus(400))
+    }
 }

@@ -53,6 +53,7 @@
             </intent-filter>
         </receiver>
 
+        <receiver android:name=".sync.AntiBypassWatchdogReceiver" android:enabled="true" android:exported="false" />
         <receiver android:name=".update.AgentUpdateReceiver" android:exported="false" />
         <receiver android:name=".library.LibraryInstallReceiver" android:exported="false" />
 
@@ -175,6 +176,10 @@
         </intent>
         <intent>
             <action android:name="android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS" />
+            <data android:scheme="package" />
         </intent>
         <intent>
             <action android:name="android.settings.APPLICATION_DEVELOPMENT_SETTINGS" />

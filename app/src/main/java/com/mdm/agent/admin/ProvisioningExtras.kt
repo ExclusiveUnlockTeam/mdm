@@ -19,7 +19,9 @@ object ProvisioningExtrasStore {
         "com.mdmeu.agent.SERVER_URL",
         "com.mdm.agent.SERVER_URL",
         "server_url",
-        "serverUrl"
+        "serverUrl",
+        "base_url",
+        "server"
     )
     private val TOKEN_KEYS = listOf(
         "com.mdmeu.agent.ENROLL_TOKEN",

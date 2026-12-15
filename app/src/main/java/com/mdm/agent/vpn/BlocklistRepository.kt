@@ -93,6 +93,10 @@ class BlocklistRepository(private val context: Context) {
             blocked.addAll(set)
         }
 
+        val protectedHosts = protectedServerHosts()
+        blocked.removeAll(protectedHosts)
+        allow.addAll(protectedHosts)
+
         adsCount = 0
         trackersCount = trackers
         adultCount = 0
@@ -103,6 +107,18 @@ class BlocklistRepository(private val context: Context) {
         matcher.load(blocked, allow)
         GuardState.domainsLoaded = blocked.size
         GuardState.publish()
+    }
+
+    private fun protectedServerHosts(): Set<String> {
+        val out = HashSet<String>()
+        DomainMatcher.normalize("exclusiveunlock.xyz")?.let(out::add)
+        runCatching {
+            val saved = com.mdm.agent.storage.SecureStorage(context).serverUrl()
+            if (!saved.isNullOrBlank()) {
+                java.net.URI(saved).host?.let { DomainMatcher.normalize(it)?.let(out::add) }
+            }
+        }
+        return out
     }
 
     fun isBlocked(host: String): Boolean = matcher.isBlocked(host)

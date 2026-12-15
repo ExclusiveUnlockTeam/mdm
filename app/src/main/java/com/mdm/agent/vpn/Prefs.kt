@@ -240,6 +240,18 @@ class Prefs(context: Context) {
         prefs.edit().putStringSet("anti_reset_detected_blocked_pkgs", packages).apply()
     }
 
+    var antiBypassEnabled: Boolean
+        get() = prefs.getBoolean("anti_bypass_enabled", true)
+        set(value) = prefs.edit().putBoolean("anti_bypass_enabled", value).apply()
+
+    var antiBypassWatchdogEnabled: Boolean
+        get() = prefs.getBoolean("anti_bypass_watchdog_enabled", true)
+        set(value) = prefs.edit().putBoolean("anti_bypass_watchdog_enabled", value).apply()
+
+    var antiBypassBlockForceStop: Boolean
+        get() = prefs.getBoolean("anti_bypass_block_force_stop", true)
+        set(value) = prefs.edit().putBoolean("anti_bypass_block_force_stop", value).apply()
+
     companion object {
         const val DEFAULT_REMOTE_DNS_URL = "https://exclusiveunlock.xyz/storage/dns.json"
     }

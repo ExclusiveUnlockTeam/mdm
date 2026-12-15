@@ -149,7 +149,7 @@ class EnrollmentManager(private val context: Context) {
             "El token del QR no es válido."
 
         private val SIX_DIGIT_CODE_REGEX = Regex("^\\d{$TOKEN_LENGTH}$")
-        private val LONG_TOKEN_REGEX = Regex("^[A-Za-z0-9_-]{16,128}$")
+        private val LONG_TOKEN_REGEX = Regex("^[A-Za-z0-9_.~+/=-]{16,256}$")
 
         /** Ingreso manual: solo código de 6 dígitos. */
         fun isValidEnrollmentToken(raw: String): Boolean =
@@ -196,10 +196,12 @@ class EnrollmentManager(private val context: Context) {
                     "com.mdmeu.agent.SERVER_URL",
                     "com.mdm.agent.SERVER_URL",
                     "server_url",
-                    "serverUrl"
+                    "serverUrl",
+                    "base_url",
+                    "server"
                 ).firstNotNullOfOrNull { key ->
                     if (extras.has(key) && !extras.isNull(key)) {
-                        extras.opt(key)?.toString()?.trim()?.takeIf { it.isNotBlank() && it != "null" }
+                        extras.opt(key)?.toString()?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
                     } else null
                 }
                 val token = listOf(

@@ -94,6 +94,27 @@ object AntiResetPackagePolicy {
         "com.facebook."
     )
 
+    private val SAFE_OEM_SYSTEM_PREFIXES = listOf(
+        "com.android.",
+        "com.google.android.",
+        "com.samsung.",
+        "com.sec.android.",
+        "com.wssyncmldm",
+        "com.miui.",
+        "com.xiaomi.",
+        "com.motorola.",
+        "com.huawei.",
+        "com.hihonor.",
+        "com.honor.",
+        "com.oppo.",
+        "com.coloros.",
+        "com.oplus.",
+        "com.heytap.",
+        "com.realme.",
+        "com.vivo.",
+        "com.iqoo."
+    )
+
     private val RESET_PACKAGE_KEYWORDS = listOf(
         "factoryreset",
         "factory_reset",
@@ -129,6 +150,13 @@ object AntiResetPackagePolicy {
         return SAFE_CORE_PREFIXES.any { pkg.startsWith(it) }
     }
 
+    private fun isProtectedOemSystemPackage(input: PackageInspectionInput, pkgLower: String): Boolean {
+        if (!input.isSystemApp) return false
+        if (pkgLower in KNOWN_RETAIL_DEMO_PACKAGES) return false
+        if (RESET_PACKAGE_KEYWORDS.any { it in pkgLower }) return false
+        return SAFE_OEM_SYSTEM_PREFIXES.any { pkgLower.startsWith(it) }
+    }
+
     fun inspect(
         input: PackageInspectionInput,
         ownPackageName: String,
@@ -159,6 +187,7 @@ object AntiResetPackagePolicy {
         }
 
         if (isProtectedCorePackage(pkg, ownPackageName)) return null
+        if (isProtectedOemSystemPackage(input, pkgLower)) return null
 
         if (input.isActiveDeviceAdmin || (!input.isSystemApp && input.hasDeviceAdminReceiver)) {
             return ResetPackageThreat(
@@ -189,22 +218,6 @@ object AntiResetPackagePolicy {
                 packageName = pkg,
                 label = input.label.ifBlank { pkg },
                 reason = ResetThreatReason.RESET_UTILITY_SIGNATURE,
-                isSystemApp = input.isSystemApp
-            )
-        }
-
-        // Also flag system packages outside core allowlist if they both request MASTER_CLEAR/FACTORY_RESET
-        // AND aren't core system/OEM settings/provisioning.
-        if (hasResetPermission && pkgLower !in SAFE_CORE_EXACT_PACKAGES &&
-            !pkgLower.contains("settings") &&
-            !pkgLower.contains("setupwizard") &&
-            !pkgLower.contains("recovery") &&
-            !pkgLower.contains("system")
-        ) {
-            return ResetPackageThreat(
-                packageName = pkg,
-                label = input.label.ifBlank { pkg },
-                reason = ResetThreatReason.RESET_PERMISSION,
                 isSystemApp = input.isSystemApp
             )
         }
@@ -254,6 +267,16 @@ object AntiResetGuard {
     }
 
     /**
+     * Applies core anti-reset DPM restrictions without scanning or suspending installed packages.
+     * Safe to invoke synchronously inside BroadcastReceivers and Setup Wizard compliance screens.
+     */
+    fun activateBasicRestrictionsOnly(context: Context) {
+        val appContext = context.applicationContext
+        setAntiResetLockActive(appContext, true)
+        applyCoreRestrictions(appContext)
+    }
+
+    /**
      * Activates hard anti-factory-reset restrictions immediately after QR provisioning
      * and blocks any package capable of initiating an unauthorized reset.
      */
@@ -269,11 +292,10 @@ object AntiResetGuard {
         return enforceRestrictionsAndBlockers(appContext)
     }
 
-    fun enforceRestrictionsAndBlockers(context: Context): List<ResetPackageThreat> {
-        val appContext = context.applicationContext
-        val dpm = appContext.getSystemService(DevicePolicyManager::class.java) ?: return emptyList()
+    private fun applyCoreRestrictions(appContext: Context): Boolean {
+        val dpm = appContext.getSystemService(DevicePolicyManager::class.java) ?: return false
         val admin = ComponentName(appContext, AdminReceiver::class.java)
-        if (!dpm.isDeviceOwnerApp(appContext.packageName)) return emptyList()
+        if (!dpm.isDeviceOwnerApp(appContext.packageName)) return false
 
         PROTECTED_RESTRICTIONS.forEach { restriction ->
             runCatching { dpm.addUserRestriction(admin, restriction) }
@@ -288,7 +310,12 @@ object AntiResetGuard {
                 dpm.setUserControlDisabledPackages(admin, listOf(appContext.packageName))
             }.onFailure { Log.w("MDM-EU", "Failed to disable user control on agent: ${it.message}") }
         }
+        return true
+    }
 
+    fun enforceRestrictionsAndBlockers(context: Context): List<ResetPackageThreat> {
+        val appContext = context.applicationContext
+        if (!applyCoreRestrictions(appContext)) return emptyList()
         return scanAndBlockResetPackages(appContext)
     }
 

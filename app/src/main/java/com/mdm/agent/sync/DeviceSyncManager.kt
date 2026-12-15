@@ -47,11 +47,38 @@ class DeviceSyncManager(private val context: Context) {
                 return
             }
             started = true
-            ensureScheduledLocked(storage.policy())
+            val currentPolicy = storage.policy()
+            ensureScheduledLocked(currentPolicy)
+            com.mdm.agent.admin.AntiBypassManager.scheduleWatchdogIfEnabled(appContext, currentPolicy)
             if (isNetworkAvailable(appContext)) {
                 executor.execute {
                     DeviceSyncManager(appContext).syncInBackground(fromJob = false)
                 }
+            }
+        }
+    }
+
+    fun ensureAliveFromWatchdog(triggerSyncIfDue: Boolean) {
+        val appContext = context.applicationContext
+        val storage = SecureStorage(appContext)
+        if (!storage.hasEnrollment()) {
+            cancelScheduled(appContext)
+            return
+        }
+        val currentPolicy = storage.policy()
+        val dueMs = TimeUnit.MINUTES.toMillis(computeDelayMinutes(appContext, currentPolicy))
+        val elapsedSinceSync = System.currentTimeMillis() - storage.lastSync()
+        val shouldSyncNow = triggerSyncIfDue &&
+            isNetworkAvailable(appContext) &&
+            (storage.lastSync() == 0L || elapsedSinceSync >= dueMs)
+        synchronized(lock) {
+            started = true
+            schedulerContext = appContext
+            ensureScheduledLocked(currentPolicy)
+        }
+        if (shouldSyncNow) {
+            executor.execute {
+                DeviceSyncManager(appContext).syncInBackground(fromJob = false)
             }
         }
     }
@@ -205,7 +232,14 @@ class DeviceSyncManager(private val context: Context) {
             if (command != null) DeviceCommandExecutor(appContext).execute(command, api)
             Log.i("MDM-EU", "heartbeat ok changed=$changed currentRevision=${current?.revision ?: 0}")
             if (changed || current == null) {
-                val policy = api.policy()
+                val inlinePolicy = heartbeat.optJSONObject("policy")?.let {
+                    runCatching { Policy.fromJson(it) }.getOrNull()
+                }
+                val policy = try {
+                    api.policy()
+                } catch (policyError: Exception) {
+                    inlinePolicy ?: throw policyError
+                }
                 storage.savePolicy(policy)
                 DeviceLibraryManager(appContext).reconcile(api, policy)
                 PolicyManager(appContext).apply(policy)
@@ -284,6 +318,7 @@ class DeviceSyncManager(private val context: Context) {
         internal fun cancelScheduled(context: Context) {
             val appContext = context.applicationContext
             cancelLegacyAlarm(appContext)
+            com.mdm.agent.admin.AntiBypassManager.cancelWatchdog(appContext)
             runCatching {
                 appContext.getSystemService(JobScheduler::class.java)?.cancel(SYNC_JOB_ID)
             }
@@ -440,12 +475,13 @@ class DeviceSyncManager(private val context: Context) {
             started = true
             val delay = computeDelayMinutes(appContext, policy)
             scheduleLocked(delay)
+            com.mdm.agent.admin.AntiBypassManager.scheduleWatchdogIfEnabled(appContext, policy)
             Log.i("MDM-EU", "next sync scheduled in $delay minute(s)")
         }
 
         internal const val ACTION_SCHEDULED_SYNC = "com.mdm.agent.action.SCHEDULED_SYNC"
         private const val SYNC_ALARM_REQUEST_CODE = 4101
-        private const val SYNC_JOB_ID = 4101
+        internal const val SYNC_JOB_ID = 4101
         private const val WAKE_LOCK_TIMEOUT_MS = 45 * 1000L
     }
 }

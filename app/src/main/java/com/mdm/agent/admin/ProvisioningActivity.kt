@@ -51,7 +51,7 @@ class ProvisioningActivity : ComponentActivity() {
         enableEdgeToEdge()
         setFinishOnTouchOutside(false)
         ProvisioningExtrasStore.fromIntent(intent)?.let { ProvisioningExtrasStore.save(this, it) }
-        AntiResetGuard.activateQrAntiResetLock(this)
+        AntiResetGuard.activateBasicRestrictionsOnly(this)
 
         setContent {
             MdmeuTheme {
