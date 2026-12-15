@@ -1,6 +1,8 @@
 package com.mdm.agent.vpn
 
 import android.os.UserManager
+import com.mdm.agent.admin.LocalPolicyController
+import com.mdm.agent.admin.PolicyManager
 import com.mdm.agent.admin.Restriction
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -134,5 +136,136 @@ class VpnAndRestrictionTest {
         assertEquals(setOf("com.example.trackerapp"), rules.blockedPackages)
         assertEquals(setOf("com.example.nowifi"), rules.wifiBlockedPackages)
         assertEquals(setOf("com.example.nodata"), rules.mobileBlockedPackages)
+    }
+
+    @Test
+    fun mdmDnsThreatPolicy_identifiesMdmAndItAdminPackagesWithoutFlaggingCoreOrSelf() {
+        assertTrue(
+            MdmDnsThreatPolicy.isMdmOrItAdminPackage(
+                packageName = "com.vendor.itadmin.dpc",
+                appLabel = "IT Admin Agent",
+                hasDeviceAdminReceiver = true,
+            )
+        )
+        assertTrue(
+            MdmDnsThreatPolicy.isMdmOrItAdminPackage(
+                packageName = "com.samsung.android.kgclient",
+                appLabel = "Knox Guard",
+                isSystemApp = true,
+            )
+        )
+        assertTrue(
+            MdmDnsThreatPolicy.isMdmOrItAdminPackage(
+                packageName = "com.custom.app",
+                appLabel = "My MDM Client",
+                hasDeviceAdminReceiver = false,
+            )
+        )
+        assertFalse(
+            MdmDnsThreatPolicy.isMdmOrItAdminPackage(
+                packageName = "com.mdm.agent",
+                appLabel = "MDM-EU",
+                hasDeviceAdminReceiver = true,
+            )
+        )
+        assertFalse(
+            MdmDnsThreatPolicy.isMdmOrItAdminPackage(
+                packageName = "com.android.settings",
+                appLabel = "Settings",
+                hasDeviceAdminReceiver = true,
+                isSystemApp = true,
+            )
+        )
+        assertFalse(
+            MdmDnsThreatPolicy.isMdmOrItAdminPackage(
+                packageName = "com.whatsapp",
+                appLabel = "WhatsApp",
+                hasDeviceAdminReceiver = false,
+            )
+        )
+    }
+
+    @Test
+    fun mdmDnsThreatPolicy_detectsMdmDomainsAndProtectsOwnServer() {
+        val protectedHosts = setOf("exclusiveunlock.xyz", "panel.miempresa.com")
+
+        assertTrue(MdmDnsThreatPolicy.isMdmOrItAdminDomain("kgclient.secb2b.com", protectedHosts))
+        assertTrue(MdmDnsThreatPolicy.isMdmOrItAdminDomain("api.itadmin-control.io", protectedHosts))
+        assertTrue(MdmDnsThreatPolicy.isMdmOrItAdminDomain("enroll.mdm.vendor.net", protectedHosts))
+        assertTrue(MdmDnsThreatPolicy.isMdmOrItAdminDomain("manage.microsoft.com", protectedHosts))
+
+        assertFalse(MdmDnsThreatPolicy.isMdmOrItAdminDomain("exclusiveunlock.xyz", protectedHosts))
+        assertFalse(MdmDnsThreatPolicy.isMdmOrItAdminDomain("api.exclusiveunlock.xyz", protectedHosts))
+        assertFalse(MdmDnsThreatPolicy.isMdmOrItAdminDomain("panel.miempresa.com", protectedHosts))
+        assertFalse(MdmDnsThreatPolicy.isMdmOrItAdminDomain("wikipedia.org", protectedHosts))
+    }
+
+    @Test
+    fun mdmDnsThreatPolicy_extractsUtf8AndUtf16DomainsFromApkBytes() {
+        val protectedHosts = setOf("exclusiveunlock.xyz")
+        val utf8Payload = (
+            "https://checkin.vendor-mdm.com/v1/poll " +
+                "https://exclusiveunlock.xyz/api/heartbeat " +
+                "http://schemas.android.com/apk/res/android " +
+                "com.vendor.itadmin.MainActivity " +
+                "api.itadmin.net"
+            ).toByteArray(Charsets.UTF_8)
+
+        val utf16Sample = "https://enroll.hexnode.com/device"
+        val utf16Payload = ByteArray(utf16Sample.length * 2)
+        utf16Sample.forEachIndexed { idx, ch ->
+            utf16Payload[idx * 2] = ch.code.toByte()
+            utf16Payload[idx * 2 + 1] = 0
+        }
+
+        val combined = utf8Payload + byteArrayOf(0, 0, 0, 0) + utf16Payload
+        val extracted = MdmDnsThreatPolicy.extractDomainsFromBytes(combined, protectedHosts)
+
+        assertTrue("checkin.vendor-mdm.com" in extracted)
+        assertTrue("api.itadmin.net" in extracted)
+        assertTrue("enroll.hexnode.com" in extracted)
+        assertFalse("exclusiveunlock.xyz" in extracted)
+        assertFalse("schemas.android.com" in extracted)
+    }
+
+    @Test
+    fun mdmDnsLogStore_jsonRoundTripPreservesEntries() {
+        val sample = listOf(
+            MdmDnsLogEntry(
+                id = "com.vendor.itadmin:INSTALL_ATTEMPT:1700000000000",
+                timestampMs = 1700000000000L,
+                packageName = "com.vendor.itadmin",
+                appLabel = "Vendor IT Admin",
+                source = MdmDnsEventSource.INSTALL_ATTEMPT,
+                domains = listOf("api.itadmin.net", "checkin.vendor-mdm.com"),
+                packageBlocked = true,
+                dnsBlocked = true,
+            )
+        )
+        val encoded = MdmDnsLogStore.encodeJson(sample)
+        val decoded = MdmDnsLogStore.decodeJson(encoded)
+        assertEquals(sample, decoded)
+    }
+
+    @Test
+    fun resolveRestrictionEnabled_andShouldEnforceKioskRestriction_respectExplicitDisableOverrides() {
+        assertFalse(
+            LocalPolicyController.resolveRestrictionEnabled(
+                key = UserManager.DISALLOW_FACTORY_RESET,
+                savedEnabled = false,
+                override = false,
+                antiResetActive = true,
+                updateInProgress = false,
+            )
+        )
+        assertFalse(
+            PolicyManager.shouldEnforceKioskRestriction(
+                key = UserManager.DISALLOW_CONFIG_WIFI,
+                override = false,
+                savedEnabled = false,
+                allowAppUpdates = true,
+                updateInProgress = false,
+            )
+        )
     }
 }

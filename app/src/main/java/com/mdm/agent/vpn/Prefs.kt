@@ -10,7 +10,7 @@ enum class DnsConfigMode(val label: String) {
 enum class VpnMode(val label: String, val description: String) {
     DNS_GUARD(
         "Guardián DNS",
-        "Aplica el DNS configurado y la lista trackers.txt sin necesidad de Admin."
+        "Aplica el DNS configurado y bloquea automáticamente dominios de MDM / IT Admin."
     ),
     APP_FIREWALL(
         "Firewall Apps (Wi-Fi / Datos)",

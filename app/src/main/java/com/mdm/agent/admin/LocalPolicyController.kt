@@ -348,8 +348,12 @@ class LocalPolicyController(private val context: Context) {
         if (GuardState.active.get() && prefs.vpnMode == VpnMode.DNS_GUARD) {
             MdmVpnService.rebuildIfActive(appContext)
         }
-        val count = blocklistRepository.trackersCount
-        return true to "DNS Automático aplicado con trackers.txt ($count dominios)."
+        val blockedMdm = blocklistRepository.autoMdmDomains().size
+        return true to if (blockedMdm > 0) {
+            "DNS Automático aplicado ($blockedMdm DNS MDM / IT Admin bloqueados)."
+        } else {
+            "DNS Automático aplicado con auto-bloqueo MDM / IT Admin."
+        }
     }
 
     fun applyManualDns(rawServer: String): Pair<Boolean, String> {

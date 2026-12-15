@@ -25,6 +25,8 @@ class BlocklistRepository(private val context: Context) {
     private val remoteBlockedFile = File(context.filesDir, "remote_dns_blocked.txt")
     private val remoteAllowFile = File(context.filesDir, "remote_dns_allowlist.txt")
     private val remoteRawJsonFile = File(context.filesDir, "remote_dns_cache.json")
+    private val autoMdmBlockedFile = File(context.filesDir, "auto_mdm_blocked.txt")
+    private val mdmAllowFile = File(context.filesDir, "mdm_allowlist.txt")
 
     @Volatile var adsCount = 0; private set
     @Volatile var trackersCount = 0; private set
@@ -93,16 +95,23 @@ class BlocklistRepository(private val context: Context) {
             blocked.addAll(set)
         }
 
+        val mdmAllowed = readDomains(mdmAllowFile)
+        val autoMdmBlocked = readDomains(autoMdmBlockedFile)
+        autoMdmBlocked.removeAll(mdmAllowed)
+        blocked.addAll(autoMdmBlocked)
+
         val protectedHosts = protectedServerHosts()
         blocked.removeAll(protectedHosts)
+        blocked.removeAll(mdmAllowed)
         allow.addAll(protectedHosts)
+        allow.addAll(mdmAllowed)
 
         adsCount = 0
         trackersCount = trackers
         adultCount = 0
         customCount = if (hasCustomTrackersFile()) trackers else 0
-        remoteCount = 0
-        allowCount = 0
+        remoteCount = autoMdmBlocked.size
+        allowCount = mdmAllowed.size
         totalCount = blocked.size
         matcher.load(blocked, allow)
         GuardState.domainsLoaded = blocked.size
@@ -122,6 +131,62 @@ class BlocklistRepository(private val context: Context) {
     }
 
     fun isBlocked(host: String): Boolean = matcher.isBlocked(host)
+
+    fun protectedServerHostsSet(): Set<String> = protectedServerHosts()
+
+    fun autoMdmDomains(): List<String> = readDomains(autoMdmBlockedFile).sorted()
+
+    fun isMdmDomainAllowed(host: String): Boolean {
+        val norm = DomainMatcher.normalize(host) ?: return false
+        if (MdmDnsThreatPolicy.isProtectedHost(norm, protectedServerHosts())) return true
+        val allowed = readDomains(mdmAllowFile)
+        var candidate = norm
+        while (true) {
+            if (candidate in allowed) return true
+            val dot = candidate.indexOf('.')
+            if (dot < 0) return false
+            candidate = candidate.substring(dot + 1)
+            if (candidate.indexOf('.') < 0) return false
+        }
+    }
+
+    @Synchronized
+    fun blockMdmDomains(domains: Collection<String>): Int {
+        if (domains.isEmpty()) return 0
+        val protectedHosts = protectedServerHosts()
+        val allowed = readDomains(mdmAllowFile)
+        val current = readDomains(autoMdmBlockedFile)
+        var added = 0
+        domains.forEach { raw ->
+            val norm = DomainMatcher.normalize(raw) ?: return@forEach
+            if (MdmDnsThreatPolicy.isProtectedHost(norm, protectedHosts)) return@forEach
+            if (norm in allowed) return@forEach
+            if (current.add(norm)) added++
+        }
+        if (added > 0) {
+            writeDomains(autoMdmBlockedFile, current)
+            reload()
+        }
+        return added
+    }
+
+    @Synchronized
+    fun allowMdmDomain(domain: String) {
+        val norm = DomainMatcher.normalize(domain) ?: return
+        val current = readDomains(autoMdmBlockedFile)
+        current.remove(norm)
+        writeDomains(autoMdmBlockedFile, current)
+        val allowed = readDomains(mdmAllowFile)
+        allowed.add(norm)
+        writeDomains(mdmAllowFile, allowed)
+        reload()
+    }
+
+    @Synchronized
+    fun clearAutoMdmDomains() {
+        writeDomains(autoMdmBlockedFile, HashSet())
+        reload()
+    }
 
     fun customDomains(): List<String> = readDomains(customFile).sorted()
 

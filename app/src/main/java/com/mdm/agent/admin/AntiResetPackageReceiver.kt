@@ -18,6 +18,7 @@ class AntiResetPackageReceiver : BroadcastReceiver() {
             executor.execute {
                 try {
                     AntiResetGuard.onPackageChanged(appContext, pkg)
+                    com.mdm.agent.vpn.MdmPackageDnsMonitor.onPackageAddedOrUpdated(appContext, pkg)
                 } finally {
                     pending.finish()
                 }

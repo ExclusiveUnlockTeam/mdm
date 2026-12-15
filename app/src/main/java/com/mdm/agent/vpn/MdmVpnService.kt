@@ -6,16 +6,21 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import com.mdm.agent.R
 import com.mdm.agent.kiosk.KioskActivity
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 class MdmVpnService : VpnService() {
 
@@ -34,6 +39,24 @@ class MdmVpnService : VpnService() {
     private var engine: DnsEngine? = null
     @Volatile private var currentTransport = NetTransport.NONE
     private var callbackRegistered = false
+    private var sessionCallbackRegistered = false
+    private val monitorExecutor = Executors.newSingleThreadExecutor()
+    private val liveLogCooldownMs = ConcurrentHashMap<String, Long>()
+    @Volatile private var protectedHostsCache: Set<String> = emptySet()
+
+    private val sessionCallback = object : PackageInstaller.SessionCallback() {
+        override fun onCreated(sessionId: Int) {
+            monitorExecutor.execute {
+                val info = runCatching { packageManager.packageInstaller.getSessionInfo(sessionId) }.getOrNull()
+                MdmPackageDnsMonitor.handleInstallSession(applicationContext, info)
+            }
+        }
+
+        override fun onBadgingChanged(sessionId: Int) {}
+        override fun onActiveChanged(sessionId: Int, active: Boolean) {}
+        override fun onProgressChanged(sessionId: Int, progress: Float) {}
+        override fun onFinished(sessionId: Int, success: Boolean) {}
+    }
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -54,7 +77,15 @@ class MdmVpnService : VpnService() {
         prefs = Prefs(this)
         repo = BlocklistRepository(this)
         connectivityManager = getSystemService(ConnectivityManager::class.java)
+        MdmDnsLogStore.loadIfNeeded(this)
         createNotificationChannel()
+        runCatching {
+            packageManager.packageInstaller.registerSessionCallback(
+                sessionCallback,
+                Handler(Looper.getMainLooper())
+            )
+            sessionCallbackRegistered = true
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -94,6 +125,11 @@ class MdmVpnService : VpnService() {
 
     override fun onDestroy() {
         unregisterNetworkMonitor()
+        if (sessionCallbackRegistered) {
+            runCatching { packageManager.packageInstaller.unregisterSessionCallback(sessionCallback) }
+            sessionCallbackRegistered = false
+        }
+        monitorExecutor.shutdownNow()
         stopVpn()
         super.onDestroy()
     }
@@ -150,6 +186,7 @@ class MdmVpnService : VpnService() {
 
         try {
             repo.reload()
+            protectedHostsCache = repo.protectedServerHostsSet()
             val builder = Builder()
                 .setSession("MDM-EU ${mode.label}")
                 .setMtu(1500)
@@ -174,9 +211,29 @@ class MdmVpnService : VpnService() {
                     matcher = { repo.matcher },
                     upstreams = { prefs.upstreamServers() },
                     sinkholeOnly = false,
+                    dynamicMdmBlocker = { domain ->
+                        val protectedHosts = protectedHostsCache
+                        if (MdmDnsThreatPolicy.isMdmOrItAdminDomain(domain, protectedHosts) &&
+                            !repo.isMdmDomainAllowed(domain)
+                        ) {
+                            repo.blockMdmDomains(listOf(domain))
+                            recordLiveMdmDomain(domain)
+                            true
+                        } else {
+                            false
+                        }
+                    },
                     onQuery = { domain, blocked ->
                         GuardState.queries.incrementAndGet()
-                        if (blocked) GuardState.blocked.incrementAndGet()
+                        if (blocked) {
+                            GuardState.blocked.incrementAndGet()
+                            val protectedHosts = protectedHostsCache
+                            if (MdmDnsThreatPolicy.isMdmOrItAdminDomain(domain, protectedHosts) ||
+                                domain in repo.autoMdmDomains()
+                            ) {
+                                recordLiveMdmDomain(domain)
+                            }
+                        }
                         if (GuardState.hasUiSubscribers()) {
                             val tag = if (blocked) "BLOQUEADO" else "OK"
                             GuardState.recordLog("[$tag] $domain")
@@ -185,6 +242,9 @@ class MdmVpnService : VpnService() {
                 )
                 engine = newEngine
                 newEngine.start()
+                monitorExecutor.execute {
+                    runCatching { MdmPackageDnsMonitor.scanAllPackagesAndSessions(applicationContext) }
+                }
             } else {
                 val blockedPkgs = blockedPackagesForTransport(currentTransport)
                 GuardState.blockedAppsCount = blockedPkgs.size
@@ -223,6 +283,26 @@ class MdmVpnService : VpnService() {
             GuardState.publish()
             prefs.vpnEnabled = false
             stopSelf()
+        }
+    }
+
+    private fun recordLiveMdmDomain(domain: String) {
+        val norm = DomainMatcher.normalize(domain) ?: return
+        val now = System.currentTimeMillis()
+        val last = liveLogCooldownMs[norm] ?: 0L
+        if (now - last < 15_000L) return
+        liveLogCooldownMs[norm] = now
+        monitorExecutor.execute {
+            MdmDnsLogStore.record(
+                context = applicationContext,
+                packageName = null,
+                appLabel = "DNS MDM / IT Admin en vivo",
+                source = MdmDnsEventSource.LIVE_DNS,
+                domains = listOf(norm),
+                packageBlocked = false,
+                dnsBlocked = true,
+                nowMs = now,
+            )
         }
     }
 

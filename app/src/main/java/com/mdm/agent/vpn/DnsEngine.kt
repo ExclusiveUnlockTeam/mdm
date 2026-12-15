@@ -18,6 +18,7 @@ class DnsEngine(
     private val matcher: () -> DomainMatcher,
     private val upstreams: () -> List<String>,
     private val sinkholeOnly: Boolean = false,
+    private val dynamicMdmBlocker: ((domain: String) -> Boolean)? = null,
     private val onQuery: (domain: String, blocked: Boolean) -> Unit
 ) {
 
@@ -102,7 +103,9 @@ class DnsEngine(
         val query = DnsPacket.parseQuery(payload, payload.size)
             ?: return forward(payload)
 
-        val blocked = matcher().isBlocked(query.name)
+        val listBlocked = matcher().isBlocked(query.name)
+        val dynamicBlocked = !listBlocked && (dynamicMdmBlocker?.invoke(query.name) == true)
+        val blocked = listBlocked || dynamicBlocked
         onQuery(query.name, blocked)
 
         if (blocked) {
