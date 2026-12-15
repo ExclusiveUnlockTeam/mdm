@@ -1,7 +1,11 @@
 package com.mdm.agent.kiosk
 
+import com.mdm.agent.ui.theme.BrandClockWidgetStyle
+import com.mdm.agent.ui.theme.BrandIconShape
+import com.mdm.agent.ui.theme.BrandVisualStyle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -100,5 +104,53 @@ class CuratedLauncherCatalogTest {
         assertEquals(DeviceBrandFamily.VIVO, CuratedLauncherCatalog.detectBrandFamily("vivo", "vivo"))
         assertEquals(DeviceBrandFamily.GENERIC, CuratedLauncherCatalog.detectBrandFamily("Google", "Pixel"))
         assertTrue(DeviceBrandFamily.XIAOMI.oemLauncherNote.isNotBlank())
+    }
+
+    @Test
+    fun `shouldActAsHomeLauncher stays false when both kiosk and curated launcher are disabled`() {
+        assertFalse(MultiBrandLauncherHelper.shouldActAsHomeLauncher(kioskActive = false, curatedLauncherEnabled = false))
+        assertTrue(MultiBrandLauncherHelper.shouldActAsHomeLauncher(kioskActive = true, curatedLauncherEnabled = false))
+        assertTrue(MultiBrandLauncherHelper.shouldActAsHomeLauncher(kioskActive = false, curatedLauncherEnabled = true))
+        assertTrue(MultiBrandLauncherHelper.shouldActAsHomeLauncher(kioskActive = true, curatedLauncherEnabled = true))
+    }
+
+    @Test
+    fun `brand visual styles reflect each OEM design language`() {
+        val samsung = BrandVisualStyle.forBrand(DeviceBrandFamily.SAMSUNG)
+        val xiaomi = BrandVisualStyle.forBrand(DeviceBrandFamily.XIAOMI)
+        val motorola = BrandVisualStyle.forBrand(DeviceBrandFamily.MOTOROLA)
+        val honor = BrandVisualStyle.forBrand(DeviceBrandFamily.HONOR_HUAWEI)
+        val oppo = BrandVisualStyle.forBrand(DeviceBrandFamily.OPPO_REALME)
+        val vivo = BrandVisualStyle.forBrand(DeviceBrandFamily.VIVO)
+        val generic = BrandVisualStyle.forBrand(DeviceBrandFamily.GENERIC)
+
+        assertEquals("One UI", samsung.uiName)
+        assertEquals(BrandIconShape.SQUIRCLE, samsung.iconShapeKind)
+        assertEquals(BrandClockWidgetStyle.ONE_UI_CENTERED, samsung.clockWidgetStyle)
+
+        assertEquals("HyperOS", xiaomi.uiName)
+        assertEquals(BrandIconShape.ROUNDED_SQUARE, xiaomi.iconShapeKind)
+        assertEquals(BrandClockWidgetStyle.HYPEROS_SPLIT, xiaomi.clockWidgetStyle)
+
+        assertEquals("Hello UI", motorola.uiName)
+        assertEquals(BrandIconShape.CIRCLE, motorola.iconShapeKind)
+        assertEquals(BrandClockWidgetStyle.MOTO_RING, motorola.clockWidgetStyle)
+
+        assertEquals("MagicOS", honor.uiName)
+        assertEquals(BrandClockWidgetStyle.MAGIC_CARD, honor.clockWidgetStyle)
+
+        assertEquals("ColorOS", oppo.uiName)
+        assertEquals(BrandIconShape.PEBBLE, oppo.iconShapeKind)
+        assertEquals(BrandClockWidgetStyle.COLOROS_DUAL, oppo.clockWidgetStyle)
+
+        assertEquals("OriginOS", vivo.uiName)
+        assertEquals(BrandClockWidgetStyle.ORIGIN_TILE, vivo.clockWidgetStyle)
+
+        assertEquals("Android", generic.uiName)
+        assertEquals(BrandClockWidgetStyle.PIXEL_AT_A_GLANCE, generic.clockWidgetStyle)
+
+        val allSpecs = DeviceBrandFamily.entries.map { BrandVisualStyle.forBrand(it) }
+        assertEquals(DeviceBrandFamily.entries.size, allSpecs.map { it.clockWidgetStyle }.distinct().size)
+        assertNotEquals(samsung.accentColor, oppo.accentColor)
     }
 }

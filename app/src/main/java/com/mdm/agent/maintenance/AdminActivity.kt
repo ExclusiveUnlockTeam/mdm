@@ -100,6 +100,7 @@ import com.mdm.agent.ui.screens.RestrictionsTab
 import com.mdm.agent.ui.screens.VpnDnsTab
 import com.mdm.agent.vpn.Prefs
 import com.mdm.agent.ui.theme.JetBrainsMonoFamily
+import com.mdm.agent.ui.theme.LocalBrandStyle
 import com.mdm.agent.ui.theme.MdmeuTheme
 import com.mdm.agent.ui.theme.PgAccent
 import com.mdm.agent.ui.theme.PgAccentSoft
@@ -215,6 +216,7 @@ class AdminActivity : ComponentActivity() {
     @Composable
     private fun AdminRootScreen() {
         val tick = refreshTick
+        val brandStyle = LocalBrandStyle.current
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -224,11 +226,7 @@ class AdminActivity : ComponentActivity() {
                 color = Color.Transparent,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(Color(0xFF0E1620), Color(0xFF0A3A82))
-                        )
-                    )
+                    .background(Brush.horizontalGradient(brandStyle.headerGradient))
                     .windowInsetsPadding(WindowInsets.statusBars)
             ) {
                 Row(
@@ -479,20 +477,17 @@ class AdminActivity : ComponentActivity() {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
+                val brandStyle = LocalBrandStyle.current
                 Card(
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = PgAccent),
+                    shape = RoundedCornerShape(brandStyle.cardCorner),
+                    colors = CardDefaults.cardColors(containerColor = brandStyle.accentColor),
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 640.dp)
                 ) {
                     Column(
                         modifier = Modifier
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFF0A58CA), Color(0xFF063278))
-                                )
-                            )
+                            .background(Brush.linearGradient(brandStyle.headerGradient))
                             .padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {

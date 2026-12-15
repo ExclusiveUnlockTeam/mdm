@@ -20,8 +20,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -32,6 +35,8 @@ fun AppIconImage(
     packageName: String,
     contentDescription: String,
     size: Dp = 44.dp,
+    shape: Shape = RoundedCornerShape(12.dp),
+    backgroundColor: Color = PgAccentSoft,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -45,14 +50,15 @@ fun AppIconImage(
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(12.dp))
-            .background(PgAccentSoft),
+            .clip(shape)
+            .background(backgroundColor),
         contentAlignment = Alignment.Center
     ) {
         if (bitmap != null) {
             Image(
                 bitmap = bitmap,
                 contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
         } else {

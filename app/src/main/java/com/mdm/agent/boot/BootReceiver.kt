@@ -15,22 +15,32 @@ import com.mdm.agent.vpn.Prefs
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            val prefs = Prefs(context)
+            prefs.resetStaleCuratedLauncherOnce()
             val manager = PolicyManager(context)
             manager.resumeKiosk()
-            val policy = SecureStorage(context).policy()
+            val storage = SecureStorage(context)
+            val policy = storage.policy()
             if (policy != null) {
                 manager.apply(policy, launchKiosk = false)
+            } else {
+                manager.clearPersistentHome()
             }
+            val activeKiosk = storage.hasEnrollment() && policy != null && policy.kioskEnabled && policy.hasTarget && !manager.isPaused()
+            com.mdm.agent.kiosk.MultiBrandLauncherHelper.syncHomeComponentEnabled(
+                context,
+                com.mdm.agent.kiosk.MultiBrandLauncherHelper.shouldActAsHomeLauncher(activeKiosk, prefs.curatedLauncherEnabled)
+            )
             val localController = LocalPolicyController(context)
             if (localController.isDeviceOwner()) {
                 localController.applyAllSavedRestrictions()
                 localController.syncManualBlacklist()
                 com.mdm.agent.admin.AntiResetGuard.enforceIfActive(context)
             }
-            if (Prefs(context).vpnEnabled && VpnService.prepare(context) == null) {
+            if (prefs.vpnEnabled && VpnService.prepare(context) == null) {
                 MdmVpnService.startOrRebuild(context)
             }
-            if (SecureStorage(context).hasEnrollment()) {
+            if (storage.hasEnrollment()) {
                 context.startActivity(Intent(context, KioskActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
             com.mdm.agent.admin.AntiBypassManager.enforce(context, policy)

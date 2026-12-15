@@ -351,8 +351,69 @@ object CuratedLauncherCatalog {
 }
 
 object MultiBrandLauncherHelper {
+    const val HOME_ALIAS_CLASS = "com.mdm.agent.kiosk.KioskHomeAlias"
+
     fun currentBrandFamily(): DeviceBrandFamily =
         CuratedLauncherCatalog.detectBrandFamily(Build.MANUFACTURER, Build.BRAND)
+
+    fun homeComponentName(context: Context): ComponentName =
+        ComponentName(context.packageName, HOME_ALIAS_CLASS)
+
+    fun shouldActAsHomeLauncher(kioskActive: Boolean, curatedLauncherEnabled: Boolean): Boolean =
+        kioskActive || curatedLauncherEnabled
+
+    fun isHomeComponentEnabled(context: Context): Boolean = runCatching {
+        context.packageManager.getComponentEnabledSetting(homeComponentName(context)) ==
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+    }.getOrDefault(false)
+
+    fun syncHomeComponentEnabled(context: Context, enabled: Boolean) {
+        val component = homeComponentName(context)
+        val pm = context.packageManager
+        val desired = if (enabled) {
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        } else {
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        }
+        runCatching {
+            if (pm.getComponentEnabledSetting(component) != desired) {
+                pm.setComponentEnabledSetting(component, desired, PackageManager.DONT_KILL_APP)
+            }
+        }
+    }
+
+    fun findOriginalHomeIntent(context: Context): Intent? {
+        val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val pm = context.packageManager
+        val resolved = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(
+                    homeIntent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+            }
+        }.getOrDefault(emptyList())
+        val fallbackList = if (resolved.any { it.activityInfo?.packageName != context.packageName }) {
+            resolved
+        } else {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.queryIntentActivities(homeIntent, PackageManager.ResolveInfoFlags.of(0L))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.queryIntentActivities(homeIntent, 0)
+                }
+            }.getOrDefault(emptyList())
+        }
+        val target = fallbackList.firstOrNull { it.activityInfo?.packageName != context.packageName } ?: return null
+        return Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_HOME)
+            .setComponent(ComponentName(target.activityInfo.packageName, target.activityInfo.name))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+    }
 
     fun loadConfig(prefs: Prefs): CuratedLauncherConfig = CuratedLauncherConfig(
         enabled = prefs.curatedLauncherEnabled,
@@ -365,6 +426,7 @@ object MultiBrandLauncherHelper {
     )
 
     fun isDefaultHomeLauncher(context: Context): Boolean {
+        if (!isHomeComponentEnabled(context)) return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val held = runCatching {
                 val roleManager = context.getSystemService(RoleManager::class.java)

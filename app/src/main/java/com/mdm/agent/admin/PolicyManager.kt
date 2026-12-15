@@ -49,7 +49,7 @@ class PolicyManager(private val context: Context) {
             )
             runCatching { dpm.setUserControlDisabledPackages(admin, protectedPkgs) }
         }
-        dpm.clearPackagePersistentPreferredActivities(admin, context.packageName)
+        clearPersistentHome()
         reopenClosedApps(emptyList())
         AntiResetGuard.enforceIfActive(context)
         AntiBypassManager.scheduleWatchdogIfEnabled(context)
@@ -73,6 +73,8 @@ class PolicyManager(private val context: Context) {
     fun apply(policy: Policy, launchKiosk: Boolean = true) = synchronized(sessionLock) {
         if (!isDeviceOwner()) {
             Log.w("MDM-EU", "policy not applied because app is not Device Owner")
+            val prefs = com.mdm.agent.vpn.Prefs(context)
+            com.mdm.agent.kiosk.MultiBrandLauncherHelper.syncHomeComponentEnabled(context, prefs.curatedLauncherEnabled)
             DeviceAdminHelper.ensure(context, policy)
             return@synchronized
         }
@@ -131,7 +133,7 @@ class PolicyManager(private val context: Context) {
             if (prefs.curatedLauncherEnabled) {
                 setPersistentHome()
             } else {
-                dpm.clearPackagePersistentPreferredActivities(admin, context.packageName)
+                clearPersistentHome()
             }
         }
         AntiResetGuard.enforceIfActive(context)
@@ -139,11 +141,15 @@ class PolicyManager(private val context: Context) {
     }
 
     fun syncCuratedLauncherHome(enabled: Boolean): Boolean = synchronized(sessionLock) {
-        if (!isDeviceOwner()) return@synchronized false
-        if (enabled && !isPaused()) {
-            setPersistentHome()
+        val shouldEnable = enabled && !isPaused()
+        if (shouldEnable) {
+            if (isDeviceOwner()) {
+                setPersistentHome()
+            } else {
+                com.mdm.agent.kiosk.MultiBrandLauncherHelper.syncHomeComponentEnabled(context, true)
+            }
         } else {
-            dpm.clearPackagePersistentPreferredActivities(admin, context.packageName)
+            clearPersistentHome()
         }
         true
     }
@@ -290,11 +296,24 @@ class PolicyManager(private val context: Context) {
     }
 
     private fun setPersistentHome() {
+        com.mdm.agent.kiosk.MultiBrandLauncherHelper.syncHomeComponentEnabled(context, true)
+        if (!isDeviceOwner()) return
         val filter = IntentFilter(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_HOME)
             addCategory(Intent.CATEGORY_DEFAULT)
         }
-        dpm.addPersistentPreferredActivity(admin, filter, ComponentName(context, KioskActivity::class.java))
+        dpm.addPersistentPreferredActivity(
+            admin,
+            filter,
+            com.mdm.agent.kiosk.MultiBrandLauncherHelper.homeComponentName(context)
+        )
+    }
+
+    fun clearPersistentHome() {
+        if (isDeviceOwner()) {
+            runCatching { dpm.clearPackagePersistentPreferredActivities(admin, context.packageName) }
+        }
+        com.mdm.agent.kiosk.MultiBrandLauncherHelper.syncHomeComponentEnabled(context, false)
     }
 
     private fun addRestrictions() {

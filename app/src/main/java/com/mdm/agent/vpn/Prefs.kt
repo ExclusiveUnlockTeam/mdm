@@ -177,6 +177,15 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean("curated_launcher_enabled", false)
         set(value) = prefs.edit().putBoolean("curated_launcher_enabled", value).apply()
 
+    fun resetStaleCuratedLauncherOnce() {
+        if (!prefs.getBoolean("launcher_hidden_reset_v1", false)) {
+            prefs.edit()
+                .putBoolean("curated_launcher_enabled", false)
+                .putBoolean("launcher_hidden_reset_v1", true)
+                .apply()
+        }
+    }
+
     var launcherAllowWhatsapp: Boolean
         get() = prefs.getBoolean("launcher_allow_whatsapp", true)
         set(value) = prefs.edit().putBoolean("launcher_allow_whatsapp", value).apply()

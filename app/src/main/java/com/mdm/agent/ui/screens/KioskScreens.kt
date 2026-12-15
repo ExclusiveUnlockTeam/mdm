@@ -105,19 +105,20 @@ import com.mdm.agent.api.models.LibraryItem
 import com.mdm.agent.api.models.Policy
 import com.mdm.agent.enrollment.EnrollmentRecord
 import com.mdm.agent.ui.components.AppIconImage
+import com.mdm.agent.ui.components.BrandClockHeroWidget
+import com.mdm.agent.ui.components.BrandLauncherAppTile
+import com.mdm.agent.ui.components.BrandLauncherDock
+import com.mdm.agent.ui.components.BrandLauncherEntry
 import com.mdm.agent.ui.components.EnrollmentCard
 import com.mdm.agent.ui.theme.JetBrainsMonoFamily
+import com.mdm.agent.ui.theme.LocalBrandStyle
 import com.mdm.agent.ui.theme.PgAccent
-import com.mdm.agent.ui.theme.PgAccentSoft
 import com.mdm.agent.ui.theme.PgBg
 import com.mdm.agent.ui.theme.PgLine
-import com.mdm.agent.ui.theme.PgOk
-import com.mdm.agent.ui.theme.PgOkSoft
 import com.mdm.agent.ui.theme.PgOnAccent
 import com.mdm.agent.ui.theme.PgOnAccentMuted
 import com.mdm.agent.ui.theme.PgSurface
 import com.mdm.agent.ui.theme.PgWarn
-import com.mdm.agent.ui.theme.PgWarnSoft
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -152,21 +153,17 @@ fun KioskTopHeader(
     onOpenMaintenance: () -> Unit,
     onOpenAppsFirewall: () -> Unit,
     onOpenConsoleAdb: () -> Unit = {},
-    onOpenLauncherConfig: () -> Unit = {},
     onOpenDashboard: (() -> Unit)? = null,
     onRequestExit: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val brandStyle = LocalBrandStyle.current
 
     Surface(
         color = Color.Transparent,
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                Brush.horizontalGradient(
-                    listOf(Color(0xFF0E1620), Color(0xFF0A3A82))
-                )
-            )
+            .background(Brush.horizontalGradient(brandStyle.headerGradient))
             .windowInsetsPadding(WindowInsets.statusBars)
     ) {
         Row(
@@ -318,27 +315,16 @@ fun KioskTopHeader(
                         },
                         modifier = Modifier.testTag("menu_console_adb_item")
                     )
-                    if (!kioskActive) {
+                    if (!kioskActive && onOpenDashboard != null) {
                         DropdownMenuItem(
-                            text = { Text("Configurar Launcher") },
-                            leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
+                            text = { Text("Panel MDM-EU") },
+                            leadingIcon = { Icon(Icons.Rounded.Home, contentDescription = null) },
                             onClick = {
                                 menuExpanded = false
-                                onOpenLauncherConfig()
+                                onOpenDashboard()
                             },
-                            modifier = Modifier.testTag("menu_launcher_config_item")
+                            modifier = Modifier.testTag("menu_dashboard_item")
                         )
-                        if (onOpenDashboard != null) {
-                            DropdownMenuItem(
-                                text = { Text("Panel MDM-EU") },
-                                leadingIcon = { Icon(Icons.Rounded.Home, contentDescription = null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    onOpenDashboard()
-                                },
-                                modifier = Modifier.testTag("menu_dashboard_item")
-                            )
-                        }
                     }
                     if (kioskActive) {
                         DropdownMenuItem(
@@ -376,15 +362,11 @@ fun AgentDashboardScreen(
     isSyncing: Boolean,
     onEnrollmentChanged: () -> Unit,
     onSyncNow: () -> Unit,
-    onOpenLauncherConfig: () -> Unit = {},
-    onToggleCuratedLauncher: (Boolean) -> Unit = {},
-    onSetDefaultHome: () -> Unit = {},
-    curatedLauncherEnabled: Boolean = false,
-    isDefaultHome: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val controller = remember(context) { LocalPolicyController(context) }
+    val brandStyle = LocalBrandStyle.current
     val visibleTabs = remember(isDeviceOwner) {
         if (isDeviceOwner) DashboardTab.entries else listOf(DashboardTab.HOME, DashboardTab.VPN_DNS, DashboardTab.CONSOLE_ADB)
     }
@@ -411,19 +393,15 @@ fun AgentDashboardScreen(
                     ) {
                         item {
                             Card(
-                                shape = RoundedCornerShape(22.dp),
-                                colors = CardDefaults.cardColors(containerColor = PgAccent),
+                                shape = RoundedCornerShape(brandStyle.cardCorner),
+                                colors = CardDefaults.cardColors(containerColor = brandStyle.accentColor),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .widthIn(max = 640.dp)
                             ) {
                                 Column(
                                     modifier = Modifier
-                                        .background(
-                                            Brush.linearGradient(
-                                                listOf(Color(0xFF0A58CA), Color(0xFF063278))
-                                            )
-                                        )
+                                        .background(Brush.linearGradient(brandStyle.headerGradient))
                                         .padding(18.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
@@ -485,96 +463,12 @@ fun AgentDashboardScreen(
                                             shape = RoundedCornerShape(999.dp)
                                         ) {
                                             Text(
-                                                text = if (guardSnapshot.active) "VPN ${guardSnapshot.mode.label}" else "v${BuildConfig.VERSION_NAME}",
+                                                text = if (guardSnapshot.active) "VPN ${guardSnapshot.mode.label}" else "${brandStyle.uiName} · v${BuildConfig.VERSION_NAME}",
                                                 fontFamily = JetBrainsMonoFamily,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = PgOnAccent,
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                             )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        item {
-                            val brandFamily = remember { com.mdm.agent.kiosk.MultiBrandLauncherHelper.currentBrandFamily() }
-                            Card(
-                                shape = RoundedCornerShape(18.dp),
-                                colors = CardDefaults.cardColors(containerColor = PgSurface),
-                                border = BorderStroke(1.dp, PgLine),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .widthIn(max = 640.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Surface(
-                                            color = if (curatedLauncherEnabled) PgOkSoft else PgAccentSoft,
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier.size(42.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Home,
-                                                    contentDescription = null,
-                                                    tint = if (curatedLauncherEnabled) PgOk else PgAccent
-                                                )
-                                            }
-                                        }
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text("Launcher Multimarcas", style = MaterialTheme.typography.titleMedium)
-                                            Text(
-                                                text = "${brandFamily.displayName} · Solo WhatsApp, Bancos, Play Store y Facebook",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Switch(
-                                            checked = curatedLauncherEnabled,
-                                            onCheckedChange = onToggleCuratedLauncher,
-                                            modifier = Modifier.testTag("dashboard_launcher_switch")
-                                        )
-                                    }
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        OutlinedButton(
-                                            onClick = onOpenLauncherConfig,
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("dashboard_open_launcher_config_button")
-                                        ) {
-                                            Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Configurar")
-                                        }
-                                        Button(
-                                            onClick = onSetDefaultHome,
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("dashboard_set_default_launcher_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isDefaultHome) Icons.Rounded.CheckCircle else Icons.Rounded.Home,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(if (isDefaultHome) "Inicio activo" else "Fijar Inicio")
                                         }
                                     }
                                 }
@@ -592,7 +486,7 @@ fun AgentDashboardScreen(
                         if (enrollmentRecord != null) {
                             item {
                                 Card(
-                                    shape = RoundedCornerShape(18.dp),
+                                    shape = RoundedCornerShape(brandStyle.cardCorner),
                                     colors = CardDefaults.cardColors(containerColor = PgSurface),
                                     border = BorderStroke(1.dp, PgLine),
                                     modifier = Modifier
@@ -699,14 +593,63 @@ fun KioskLauncherScreen(
     backgroundColor: Color,
     backgroundBitmap: Bitmap?,
     items: List<KioskLauncherItem>,
+    clockText: String = "",
+    batteryPercent: Int? = null,
+    organizationName: String = "",
     modifier: Modifier = Modifier
 ) {
+    val brandStyle = LocalBrandStyle.current
+    val effectiveClock = clockText.ifBlank {
+        remember { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()) }
+    }
+    val useBrandWallpaper = backgroundBitmap == null &&
+        (backgroundColor == Color(0xFF0E1620) || backgroundColor == Color(0xFF7E7F7B))
+    val backgroundBrush = remember(brandStyle, backgroundColor, useBrandWallpaper) {
+        if (useBrandWallpaper) {
+            Brush.verticalGradient(brandStyle.wallpaperGradient)
+        } else {
+            Brush.verticalGradient(
+                listOf(
+                    backgroundColor,
+                    Color(
+                        red = (backgroundColor.red * 0.65f).coerceIn(0f, 1f),
+                        green = (backgroundColor.green * 0.65f).coerceIn(0f, 1f),
+                        blue = (backgroundColor.blue * 0.72f).coerceIn(0f, 1f),
+                        alpha = 1f
+                    )
+                )
+            )
+        }
+    }
+
+    val entries = remember(items) {
+        items.map { item ->
+            BrandLauncherEntry(
+                id = item.id,
+                label = item.label,
+                detail = item.detail,
+                packageName = item.packageName,
+                mimeType = item.mimeType,
+                enabled = item.enabled,
+                onClick = item.onClick
+            )
+        }
+    }
+    val showDock = entries.size > 4
+    val dockEntries = if (showDock) entries.take(4) else emptyList()
+    val gridEntries = if (showDock) entries.drop(4) else entries
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(backgroundColor)
+            .background(backgroundBrush)
             .windowInsetsPadding(WindowInsets.navigationBars)
     ) {
+        val columns = when {
+            maxWidth >= 900.dp -> 6
+            maxWidth >= 600.dp -> 5
+            else -> brandStyle.defaultColumnsCompact
+        }
         if (backgroundBitmap != null) {
             Image(
                 bitmap = backgroundBitmap.asImageBitmap(),
@@ -721,119 +664,67 @@ fun KioskLauncherScreen(
             )
         }
 
-        if (items.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    color = Color.Black.copy(alpha = 0.35f),
-                    shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = 6.dp)
+        ) {
+            BrandClockHeroWidget(
+                brandStyle = brandStyle,
+                clockText = effectiveClock,
+                batteryPercent = batteryPercent,
+                subtitle = organizationName.ifBlank { brandStyle.uiName }
+            )
+
+            if (entries.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = "No hay aplicaciones o archivos disponibles en este kiosco.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = Color.White,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(24.dp)
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.30f),
+                        shape = RoundedCornerShape(brandStyle.cardCorner),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
+                    ) {
+                        Text(
+                            text = "No hay aplicaciones o archivos disponibles en este kiosco.",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(24.dp)
+                        )
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    items(gridEntries, key = { it.id }) { entry ->
+                        BrandLauncherAppTile(
+                            entry = entry,
+                            brandStyle = brandStyle,
+                            iconSize = 58.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                if (showDock) {
+                    BrandLauncherDock(
+                        dockEntries = dockEntries,
+                        brandStyle = brandStyle
                     )
                 }
             }
-        } else {
-            val columns = when {
-                maxWidth >= 900.dp -> 6
-                maxWidth >= 600.dp -> 5
-                else -> 4
-            }
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(columns),
-                contentPadding = PaddingValues(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(items, key = { it.id }) { entry ->
-                    Surface(
-                        color = Color.White.copy(alpha = if (entry.enabled) 0.16f else 0.09f),
-                        shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .alpha(if (entry.enabled) 1f else 0.6f)
-                            .clip(RoundedCornerShape(18.dp))
-                            .clickable(enabled = entry.enabled) { entry.onClick() }
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (entry.packageName != null) {
-                                AppIconImage(
-                                    packageName = entry.packageName,
-                                    contentDescription = entry.label,
-                                    size = 56.dp
-                                )
-                            } else {
-                                FileMimeIconBadge(mimeType = entry.mimeType.orEmpty())
-                            }
-                            Text(
-                                text = entry.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
-                            )
-                            if (entry.detail != null) {
-                                Text(
-                                    text = entry.detail,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.85f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FileMimeIconBadge(mimeType: String) {
-    val (icon, color) = when {
-        mimeType == "application/pdf" -> Icons.Rounded.PictureAsPdf to Color(0xFFEF5350)
-        mimeType.startsWith("image/") -> Icons.Rounded.Image to Color(0xFF42A5F5)
-        mimeType.startsWith("video/") -> Icons.Rounded.VideoFile to Color(0xFFAB47BC)
-        mimeType.startsWith("audio/") -> Icons.Rounded.AudioFile to Color(0xFF66BB6A)
-        mimeType in setOf(
-            "application/zip",
-            "application/x-7z-compressed",
-            "application/x-rar-compressed",
-            "application/gzip"
-        ) -> Icons.Rounded.FolderZip to Color(0xFFFFB74D)
-        else -> Icons.Rounded.Description to Color(0xFF90CAF9)
-    }
-    Surface(
-        color = color.copy(alpha = 0.18f),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.size(56.dp)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = color,
-                modifier = Modifier.size(30.dp)
-            )
         }
     }
 }
@@ -846,6 +737,7 @@ fun KioskAppsListScreen(
     onCloseApp: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val brandStyle = LocalBrandStyle.current
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
@@ -857,7 +749,7 @@ fun KioskAppsListScreen(
     ) {
         item {
             Card(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(brandStyle.cardCorner),
                 colors = CardDefaults.cardColors(containerColor = PgSurface),
                 border = BorderStroke(1.dp, PgLine),
                 modifier = Modifier
@@ -884,7 +776,7 @@ fun KioskAppsListScreen(
 
         items(apps, key = { it.packageName }) { app ->
             Card(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(brandStyle.cardCorner),
                 colors = CardDefaults.cardColors(containerColor = PgSurface),
                 border = BorderStroke(1.dp, PgLine),
                 modifier = Modifier
@@ -900,7 +792,8 @@ fun KioskAppsListScreen(
                     AppIconImage(
                         packageName = app.packageName,
                         contentDescription = app.label,
-                        size = 46.dp
+                        size = 46.dp,
+                        shape = brandStyle.iconShape()
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -930,7 +823,7 @@ fun KioskAppsListScreen(
                     Button(
                         onClick = { onLaunchApp(app.packageName) },
                         enabled = app.launchable,
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(brandStyle.controlCorner)
                     ) {
                         Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
