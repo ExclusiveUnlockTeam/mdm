@@ -52,7 +52,7 @@ data class LibraryItem(
             } else {
                 null
             },
-            fileName = json.optNonNullString("file_name") ?: "contenu",
+            fileName = json.optNonNullString("file_name") ?: "archivo",
             mimeType = json.optNonNullString("mime_type") ?: "application/octet-stream",
             sha256 = json.optNonNullString("sha256") ?: "",
             sizeBytes = json.optLong("size_bytes", 0L).coerceAtLeast(0L)

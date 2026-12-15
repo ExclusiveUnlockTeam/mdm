@@ -63,7 +63,9 @@ class SyncRecoveryTest {
     }
 
     @Test
-    fun isRetryableServerStatus_matches5xxOnly() {
+    fun isRetryableServerStatus_matches5xxAndRateLimitOrTimeoutOnly() {
+        assertTrue(MyMDMApi.isRetryableServerStatus(408))
+        assertTrue(MyMDMApi.isRetryableServerStatus(429))
         assertTrue(MyMDMApi.isRetryableServerStatus(500))
         assertTrue(MyMDMApi.isRetryableServerStatus(502))
         assertTrue(MyMDMApi.isRetryableServerStatus(503))

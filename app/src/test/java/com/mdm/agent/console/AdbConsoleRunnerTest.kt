@@ -17,24 +17,33 @@ class AdbConsoleRunnerTest {
 
     @Test
     fun execute_handlesBlankAndHelpAndClientAdbCommands() {
-        val blank = AdbConsoleRunner.execute("   ", "com.example.mdm")
+        val blank = AdbConsoleRunner.execute("   ", "com.mdm.agent")
         assertEquals(1, blank.exitCode)
         assertEquals("", blank.executedCommand)
 
-        val help = AdbConsoleRunner.execute("help", "com.example.mdm")
+        val help = AdbConsoleRunner.execute("help", "com.mdm.agent")
         assertEquals(0, help.exitCode)
         assertEquals("help", help.executedCommand)
-        assertTrue(help.output.contains("com.example.mdm"))
+        assertTrue(help.output.contains("com.mdm.agent"))
         assertTrue(help.output.contains("getprop"))
 
-        val clientAdb = AdbConsoleRunner.execute("adb devices", "com.example.mdm")
+        val clientAdb = AdbConsoleRunner.execute("adb devices", "com.mdm.agent")
         assertEquals(2, clientAdb.exitCode)
         assertTrue(clientAdb.output.contains("PC"))
     }
 
     @Test
+    fun execute_blocksControlCharsAndDestructiveCommands() {
+        val ctrl = AdbConsoleRunner.execute("id\u0000whoami", "com.mdm.agent")
+        assertEquals(1, ctrl.exitCode)
+
+        val wipe = AdbConsoleRunner.execute("rm -rf /", "com.mdm.agent")
+        assertEquals(126, wipe.exitCode)
+    }
+
+    @Test
     fun buildAdbPresets_includesPackageNameInProvisioningCommands() {
-        val pkg = "com.aistudio.mdmeu.test"
+        val pkg = "com.mdm.agent"
         val presets = AdbConsoleRunner.buildAdbPresets(pkg)
         assertTrue(presets.isNotEmpty())
         assertTrue(presets.any { (_, cmd) -> cmd == "adb shell dpm set-device-owner $pkg/.admin.AdminReceiver" })

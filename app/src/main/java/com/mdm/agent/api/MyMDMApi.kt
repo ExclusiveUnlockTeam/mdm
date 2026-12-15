@@ -23,6 +23,7 @@ import javax.net.ssl.SSLException
 class ServerHttpException(
     val statusCode: Int,
     message: String,
+    val retryAfterMs: Long? = null,
 ) : IllegalStateException(message)
 
 data class EnrollApiResponse(
@@ -108,27 +109,71 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
     }
 
     fun uploadScreenshot(bytes: ByteArray) {
-        val boundary = "MDM-EU-${System.currentTimeMillis()}"
-        val conn = URL(serverUrl.trimEnd('/') + "/api/v1/device/screenshot").openConnection() as HttpURLConnection
-        conn.requestMethod = "POST"
-        conn.connectTimeout = 10000
-        conn.readTimeout = 30000
-        conn.doOutput = true
-        conn.setRequestProperty("Accept", "application/json")
-        conn.setRequestProperty("Authorization", "Bearer ${credential ?: error("Falta credencial del dispositivo")}")
-        conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-        conn.outputStream.use { output ->
-            output.write("--$boundary\r\n".toByteArray())
-            output.write("Content-Disposition: form-data; name=\"screen\"; filename=\"kiosk.jpg\"\r\n".toByteArray())
-            output.write("Content-Type: image/jpeg\r\n\r\n".toByteArray())
-            output.write(bytes)
-            output.write("\r\n--$boundary--\r\n".toByteArray())
+        val maxAttempts = 2
+        val targetPath = "/api/v1/device/screenshot"
+        for (attempt in 1..maxAttempts) {
+            try {
+                executeMultipartScreenshot(targetPath, bytes, forceClose = attempt > 1)
+                return
+            } catch (e: ServerHttpException) {
+                if (!isRetryableServerStatus(e.statusCode) || attempt >= maxAttempts) throw e
+                Thread.sleep(retryDelayMs(attempt, e.retryAfterMs))
+            } catch (e: IOException) {
+                if (!isRetryableTransportException(e, "POST") || attempt >= maxAttempts) throw e
+                Thread.sleep(retryDelayMs(attempt))
+            }
         }
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: runCatching { conn.inputStream }.getOrNull())
-        val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-        conn.disconnect()
-        if (code !in 200..299) error(formatServerResponseMessage(code, text))
+    }
+
+    private fun executeMultipartScreenshot(path: String, bytes: ByteArray, forceClose: Boolean) {
+        val boundary = "MDM-${System.currentTimeMillis()}-${attemptNonce()}"
+        val token = credential ?: error("Falta credencial del dispositivo")
+        val initialUrl = buildUrl(path)
+        var currentUrl = initialUrl
+        for (hop in 0 until MAX_REDIRECTS) {
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                instanceFollowRedirects = false
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = UPLOAD_READ_TIMEOUT_MS
+                doOutput = true
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Cache-Control", "no-cache")
+                setRequestProperty("User-Agent", userAgentValue())
+                setRequestProperty("X-Agent-Package", BuildConfig.APPLICATION_ID)
+                if (forceClose) setRequestProperty("Connection", "close")
+                if (URL(currentUrl).host.equals(URL(initialUrl).host, ignoreCase = true)) {
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+                setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            }
+            try {
+                conn.outputStream.use { output ->
+                    output.write("--$boundary\r\n".toByteArray(Charsets.UTF_8))
+                    output.write("Content-Disposition: form-data; name=\"screen\"; filename=\"kiosk.jpg\"\r\n".toByteArray(Charsets.UTF_8))
+                    output.write("Content-Type: image/jpeg\r\n\r\n".toByteArray(Charsets.UTF_8))
+                    output.write(bytes)
+                    output.write("\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8))
+                }
+                val code = conn.responseCode
+                if (code in REDIRECT_CODES) {
+                    val location = conn.getHeaderField("Location")
+                    if (!location.isNullOrBlank()) {
+                        currentUrl = URL(URL(currentUrl), location).toString()
+                        continue
+                    }
+                }
+                val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: runCatching { conn.inputStream }.getOrNull())
+                val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                if (code !in 200..299) {
+                    throw ServerHttpException(code, formatServerResponseMessage(code, text), parseRetryAfterMs(conn.getHeaderField("Retry-After")))
+                }
+                return
+            } finally {
+                conn.disconnect()
+            }
+        }
+        error("Demasiadas redirecciones HTTP en $initialUrl")
     }
 
     fun updateLocation(location: Map<String, Any?>) {
@@ -172,58 +217,95 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
     }
 
     fun download(url: String): ByteArray {
-        val conn = openGetFollowingRedirects(url, accept = "application/vnd.android.package-archive", auth = false, readTimeoutMs = 60000)
-        val code = conn.responseCode
-        if (code !in 200..299) {
-            val errStream = conn.errorStream ?: runCatching { conn.inputStream }.getOrNull()
-            val text = errStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            conn.disconnect()
-            error(formatServerResponseMessage(code, text))
+        val maxAttempts = 3
+        for (attempt in 1..maxAttempts) {
+            try {
+                val conn = openGetFollowingRedirects(
+                    initialUrl = url,
+                    accept = "application/vnd.android.package-archive",
+                    auth = false,
+                    readTimeoutMs = DOWNLOAD_READ_TIMEOUT_MS,
+                    forceClose = attempt > 1
+                )
+                try {
+                    val code = conn.responseCode
+                    if (code !in 200..299) {
+                        val errStream = conn.errorStream ?: runCatching { conn.inputStream }.getOrNull()
+                        val text = errStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                        throw ServerHttpException(code, formatServerResponseMessage(code, text), parseRetryAfterMs(conn.getHeaderField("Retry-After")))
+                    }
+                    val buffer = ByteArrayOutputStream()
+                    conn.inputStream.use { input -> input.copyTo(buffer) }
+                    return buffer.toByteArray()
+                } finally {
+                    conn.disconnect()
+                }
+            } catch (e: ServerHttpException) {
+                if (!isRetryableServerStatus(e.statusCode) || attempt >= maxAttempts) throw e
+                Thread.sleep(retryDelayMs(attempt, e.retryAfterMs))
+            } catch (e: IOException) {
+                if (!isRetryableTransportException(e, "GET") || attempt >= maxAttempts) throw e
+                Thread.sleep(retryDelayMs(attempt))
+            }
         }
-        val buffer = ByteArrayOutputStream()
-        conn.inputStream.use { input -> input.copyTo(buffer) }
-        conn.disconnect()
-        return buffer.toByteArray()
+        throw ServerHttpException(500, defaultHttpMessage(500))
     }
 
     fun downloadLibrary(sha256: String, destination: File): String {
-        val conn = openGetFollowingRedirects(
-            initialUrl = serverUrl.trimEnd('/') + "/api/v1/device/library/$sha256",
-            accept = "application/octet-stream",
-            auth = true,
-            readTimeoutMs = 120000
-        )
-        val code = conn.responseCode
-        if (code !in 200..299) {
-            val errStream = conn.errorStream ?: runCatching { conn.inputStream }.getOrNull()
-            val text = errStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            conn.disconnect()
-            error(formatServerResponseMessage(code, text))
-        }
-        destination.parentFile?.mkdirs()
-        val temporary = File(destination.parentFile, destination.name + ".part")
-        val digest = MessageDigest.getInstance("SHA-256")
-        try {
-            conn.inputStream.use { input ->
-                FileOutputStream(temporary).use { output ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        output.write(buffer, 0, read)
-                        digest.update(buffer, 0, read)
+        val normalizedSha = sha256.trim().lowercase()
+        require(normalizedSha.matches(Regex("^[a-f0-9]{64}$"))) { "Huella SHA-256 inválida" }
+        val maxAttempts = 3
+        val initialUrl = buildUrl("/api/v1/device/library/$normalizedSha")
+        for (attempt in 1..maxAttempts) {
+            destination.parentFile?.mkdirs()
+            val temporary = File(destination.parentFile, destination.name + ".part")
+            try {
+                val conn = openGetFollowingRedirects(
+                    initialUrl = initialUrl,
+                    accept = "application/octet-stream",
+                    auth = true,
+                    readTimeoutMs = LIBRARY_READ_TIMEOUT_MS,
+                    forceClose = attempt > 1
+                )
+                try {
+                    val code = conn.responseCode
+                    if (code !in 200..299) {
+                        val errStream = conn.errorStream ?: runCatching { conn.inputStream }.getOrNull()
+                        val text = errStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                        throw ServerHttpException(code, formatServerResponseMessage(code, text), parseRetryAfterMs(conn.getHeaderField("Retry-After")))
                     }
-                    output.fd.sync()
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    conn.inputStream.use { input ->
+                        FileOutputStream(temporary).use { output ->
+                            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                output.write(buffer, 0, read)
+                                digest.update(buffer, 0, read)
+                            }
+                            output.fd.sync()
+                        }
+                    }
+                    check(temporary.renameTo(destination)) { "No se pudo finalizar la descarga del archivo" }
+                    return digest.digest().joinToString("") { "%02x".format(it) }
+                } finally {
+                    conn.disconnect()
                 }
+            } catch (e: ServerHttpException) {
+                temporary.delete()
+                if (!isRetryableServerStatus(e.statusCode) || attempt >= maxAttempts) throw e
+                Thread.sleep(retryDelayMs(attempt, e.retryAfterMs))
+            } catch (e: IOException) {
+                temporary.delete()
+                if (!isRetryableTransportException(e, "GET") || attempt >= maxAttempts) throw e
+                Thread.sleep(retryDelayMs(attempt))
+            } catch (e: Exception) {
+                temporary.delete()
+                throw e
             }
-            conn.disconnect()
-            check(temporary.renameTo(destination)) { "No se pudo finalizar la descarga del archivo" }
-            return digest.digest().joinToString("") { "%02x".format(it) }
-        } catch (error: Exception) {
-            temporary.delete()
-            conn.disconnect()
-            throw error
         }
+        throw ServerHttpException(500, defaultHttpMessage(500))
     }
 
     private fun openGetFollowingRedirects(
@@ -231,23 +313,27 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         accept: String,
         auth: Boolean,
         readTimeoutMs: Int,
+        forceClose: Boolean = false,
     ): HttpURLConnection {
         var currentUrl = initialUrl
         val token = if (auth) (credential ?: error("Falta credencial del dispositivo")) else null
-        for (hop in 0 until 5) {
+        for (hop in 0 until MAX_REDIRECTS) {
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 instanceFollowRedirects = false
-                connectTimeout = 10000
+                connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = readTimeoutMs
                 setRequestProperty("Accept", accept)
+                setRequestProperty("Cache-Control", "no-cache")
                 setRequestProperty("User-Agent", userAgentValue())
+                setRequestProperty("X-Agent-Package", BuildConfig.APPLICATION_ID)
+                if (forceClose) setRequestProperty("Connection", "close")
                 if (token != null && URL(currentUrl).host.equals(URL(initialUrl).host, ignoreCase = true)) {
                     setRequestProperty("Authorization", "Bearer $token")
                 }
             }
             val code = conn.responseCode
-            if (code in setOf(301, 302, 303, 307, 308)) {
+            if (code in REDIRECT_CODES) {
                 val location = conn.getHeaderField("Location")
                 conn.disconnect()
                 if (!location.isNullOrBlank()) {
@@ -269,12 +355,12 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
                 if (!isRetryableServerStatus(e.statusCode) || attempt >= maxAttempts) {
                     throw e
                 }
-                Thread.sleep(400L * attempt)
+                Thread.sleep(retryDelayMs(attempt, e.retryAfterMs))
             } catch (e: IOException) {
                 if (!isRetryableTransportException(e, method) || attempt >= maxAttempts) {
                     throw e
                 }
-                Thread.sleep(400L * attempt)
+                Thread.sleep(retryDelayMs(attempt))
             }
         }
         throw ServerHttpException(500, defaultHttpMessage(500))
@@ -285,7 +371,7 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         return error is EOFException ||
             error is ProtocolException ||
             error is SocketTimeoutException ||
-            (method == "GET" && error is ConnectException)
+            (method == "GET" && (error is ConnectException || error is java.net.SocketException))
     }
 
     private fun executeSingleRequest(
@@ -295,69 +381,84 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         auth: Boolean,
         forceClose: Boolean = false,
     ): JSONObject {
-        var currentUrl = serverUrl.trimEnd('/') + path
+        val initialUrl = buildUrl(path)
+        var currentUrl = initialUrl
         var currentMethod = method
         var currentBody = body
-        for (hop in 0 until 5) {
+        val token = if (auth) (credential ?: error("Falta credencial del dispositivo")) else null
+        for (hop in 0 until MAX_REDIRECTS) {
             val payloadBytes = currentBody?.toString()?.toByteArray(Charsets.UTF_8)
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = currentMethod
                 instanceFollowRedirects = false
-                connectTimeout = 12000
-                readTimeout = 25000
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = DEFAULT_READ_TIMEOUT_MS
                 setRequestProperty("Accept", "application/json")
+                setRequestProperty("Cache-Control", "no-cache")
                 setRequestProperty("User-Agent", userAgentValue())
+                setRequestProperty("X-Agent-Package", BuildConfig.APPLICATION_ID)
                 if (forceClose) {
                     setRequestProperty("Connection", "close")
                 }
-                if (auth) setRequestProperty("Authorization", "Bearer ${credential ?: error("Falta credencial del dispositivo")}")
+                if (token != null && URL(currentUrl).host.equals(URL(initialUrl).host, ignoreCase = true)) {
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
                 if (payloadBytes != null) {
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=utf-8")
                     outputStream.use { it.write(payloadBytes) }
                 }
             }
-            val code = conn.responseCode
-            if (code in setOf(301, 302, 303, 307, 308)) {
-                val location = conn.getHeaderField("Location")
-                conn.disconnect()
-                if (!location.isNullOrBlank()) {
-                    currentUrl = URL(URL(currentUrl), location).toString()
-                    if (code == 303) {
-                        currentMethod = "GET"
-                        currentBody = null
+            try {
+                val code = conn.responseCode
+                if (code in REDIRECT_CODES) {
+                    val location = conn.getHeaderField("Location")
+                    if (!location.isNullOrBlank()) {
+                        currentUrl = URL(URL(currentUrl), location).toString()
+                        if (code == 303) {
+                            currentMethod = "GET"
+                            currentBody = null
+                        }
+                        continue
                     }
-                    continue
                 }
+                val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: runCatching { conn.inputStream }.getOrNull())
+                val rawText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                val text = rawText.trimStart('\uFEFF').trim()
+                if (code !in 200..299) {
+                    throw ServerHttpException(code, formatServerResponseMessage(code, text), parseRetryAfterMs(conn.getHeaderField("Retry-After")))
+                }
+                if (text.isBlank()) {
+                    return JSONObject()
+                }
+                if (isHtmlPayload(text)) {
+                    error("El servidor devolvió HTML en lugar de JSON (HTTP $code). Verifica la conexión Wi-Fi o la URL del servidor.")
+                }
+                val json = runCatching { JSONObject(text) }.getOrNull()
+                    ?: error(formatServerResponseMessage(code, text))
+                val isErrorEnvelope = (json.has("ok") && !json.optBoolean("ok", true)) ||
+                    (json.has("success") && !json.optBoolean("success", true)) ||
+                    json.optString("status").equals("error", ignoreCase = true)
+                if (isErrorEnvelope) {
+                    error(formatServerResponseMessage(code, text))
+                }
+                return json
+            } finally {
+                conn.disconnect()
             }
-            val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: runCatching { conn.inputStream }.getOrNull())
-            val rawText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            val text = rawText.trimStart('\uFEFF').trim()
-            conn.disconnect()
-            if (code !in 200..299) {
-                throw ServerHttpException(code, formatServerResponseMessage(code, text))
-            }
-            if (text.isBlank()) {
-                return JSONObject()
-            }
-            if (isHtmlPayload(text)) {
-                error("El servidor devolvió HTML en lugar de JSON (HTTP $code). Verifica la conexión Wi-Fi o la URL del servidor.")
-            }
-            val json = runCatching { JSONObject(text) }.getOrNull()
-                ?: error(formatServerResponseMessage(code, text))
-            val isErrorEnvelope = (json.has("ok") && !json.optBoolean("ok", true)) ||
-                (json.has("success") && !json.optBoolean("success", true)) ||
-                json.optString("status").equals("error", ignoreCase = true)
-            if (isErrorEnvelope) {
-                error(formatServerResponseMessage(code, text))
-            }
-            return json
         }
         error("Demasiadas redirecciones HTTP en $serverUrl")
     }
 
+    private fun buildUrl(path: String): String {
+        val base = serverUrl.trim().trimEnd('/')
+        require(base.isNotEmpty()) { "Falta la URL del servidor" }
+        val normalizedPath = if (path.startsWith('/')) path else "/$path"
+        return "$base$normalizedPath"
+    }
+
     private fun userAgentValue(): String =
-        "MDM-EU-Agent/${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.RELEASE ?: ""}; SDK ${Build.VERSION.SDK_INT})"
+        "MDM-Agent/${BuildConfig.VERSION_NAME} (${BuildConfig.APPLICATION_ID}; Android ${Build.VERSION.RELEASE ?: ""}; SDK ${Build.VERSION.SDK_INT})"
 
     private fun isHtmlPayload(trimmed: String): Boolean =
         trimmed.startsWith("<") ||
@@ -373,8 +474,31 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
     }
 
     companion object {
+        private const val CONNECT_TIMEOUT_MS = 12_000
+        private const val DEFAULT_READ_TIMEOUT_MS = 25_000
+        private const val UPLOAD_READ_TIMEOUT_MS = 30_000
+        private const val DOWNLOAD_READ_TIMEOUT_MS = 60_000
+        private const val LIBRARY_READ_TIMEOUT_MS = 120_000
+        private const val MAX_REDIRECTS = 5
+        private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+
+        private fun attemptNonce(): Int = java.util.concurrent.ThreadLocalRandom.current().nextInt(1000, 9999)
+
+        internal fun parseRetryAfterMs(headerValue: String?): Long? {
+            val raw = headerValue?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            val seconds = raw.toLongOrNull() ?: return null
+            return (seconds * 1000L).coerceIn(500L, 10_000L)
+        }
+
+        internal fun retryDelayMs(attempt: Int, retryAfterMs: Long? = null): Long {
+            if (retryAfterMs != null) return retryAfterMs.coerceIn(500L, 10_000L)
+            val base = (400L * (1L shl (attempt - 1).coerceIn(0, 4))).coerceAtMost(6_000L)
+            val jitter = java.util.concurrent.ThreadLocalRandom.current().nextLong(50L, 250L)
+            return base + jitter
+        }
+
         internal fun isRetryableServerStatus(code: Int): Boolean =
-            code == 500 || code in 502..504 || code in 520..524
+            code == 408 || code == 429 || code == 500 || code in 502..504 || code in 520..524
 
         internal fun buildPolicyStatusPayload(revision: Int, status: String, error: String?): JSONObject =
             JSONObject()
@@ -479,6 +603,7 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
                 is UnknownHostException -> "No se pudo encontrar el servidor. Verifica tu conexión a internet."
                 is ConnectException -> "No se pudo conectar con el servidor."
                 is SocketTimeoutException -> "Tiempo de espera agotado al conectar con el servidor."
+                is java.net.SocketException -> "Se interrumpió la conexión con el servidor."
                 is SSLException -> "Error de seguridad SSL al conectar con el servidor."
                 else -> {
                     val raw = error.message?.trim().orEmpty()

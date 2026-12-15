@@ -177,8 +177,10 @@ class EnrollmentManager(private val context: Context) {
             return runCatching {
                 val uri = URI(candidate)
                 val scheme = uri.scheme?.lowercase()
-                val host = uri.host
-                if ((scheme == "http" || scheme == "https") && !host.isNullOrBlank()) {
+                val host = uri.host?.lowercase()
+                if (host.isNullOrBlank()) return@runCatching null
+                val isLoopback = host == "localhost" || host == "127.0.0.1" || host == "10.0.2.2"
+                if (scheme == "https" || (scheme == "http" && isLoopback)) {
                     candidate.trimEnd('/')
                 } else {
                     null
@@ -193,7 +195,6 @@ class EnrollmentManager(private val context: Context) {
                 val json = JSONObject(trimmed)
                 val extras = json.optJSONObject(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE) ?: json
                 val server = listOf(
-                    "com.mdmeu.agent.SERVER_URL",
                     "com.mdm.agent.SERVER_URL",
                     "server_url",
                     "serverUrl",
@@ -205,7 +206,6 @@ class EnrollmentManager(private val context: Context) {
                     } else null
                 }
                 val token = listOf(
-                    "com.mdmeu.agent.ENROLL_TOKEN",
                     "com.mdm.agent.ENROLL_TOKEN",
                     "enrollment_token",
                     "enroll_token",

@@ -31,10 +31,6 @@ class DeviceSyncService : Service() {
         private const val LEGACY_CHANNEL_ID = "mymdm_management"
         private const val LEGACY_NOTIFICATION_ID = 1001
 
-        fun beginLocationSession(): Boolean = false
-
-        fun endLocationSession() = Unit
-
         fun start(context: Context) {
             val appContext = context.applicationContext
             clearLegacyNotifications(appContext)

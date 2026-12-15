@@ -88,6 +88,8 @@ import com.mdm.agent.enrollment.EnrollmentManager
 import com.mdm.agent.enrollment.EnrollmentRecord
 import com.mdm.agent.library.DeviceLibraryManager
 import com.mdm.agent.maintenance.AdminActivity
+import com.mdm.agent.maintenance.PinAttemptPolicy
+import com.mdm.agent.maintenance.PinAttemptStore
 import com.mdm.agent.maintenance.PinVerifier
 import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.sync.DeviceSyncManager
@@ -133,6 +135,7 @@ class KioskActivity : ComponentActivity() {
     private lateinit var syncManager: DeviceSyncManager
     private lateinit var enrollmentManager: EnrollmentManager
     private lateinit var prefs: Prefs
+    private lateinit var exitPinAttempts: PinAttemptStore
 
     private var clockTextState by mutableStateOf(currentClockString())
     private var batteryPercentState by mutableStateOf<Int?>(null)
@@ -211,6 +214,7 @@ class KioskActivity : ComponentActivity() {
         startupPermissionsRequested = savedInstanceState?.getBoolean("startup_permissions_requested", false) ?: false
         storage = SecureStorage(this)
         prefs = Prefs(this)
+        exitPinAttempts = PinAttemptStore(this, "kiosk_exit")
         policyManager = PolicyManager(this)
         enrollmentManager = EnrollmentManager(this)
         policyManager.resumeKiosk()
@@ -296,9 +300,11 @@ class KioskActivity : ComponentActivity() {
             }
         }
 
-        if (activeKiosk && !policy!!.isAppMode) {
+        if (activeKiosk) {
             BackHandler(enabled = true) {
-                navigateWebViewBack()
+                if (!policy!!.isAppMode) {
+                    navigateWebViewBack()
+                }
             }
         }
 
@@ -905,13 +911,6 @@ class KioskActivity : ComponentActivity() {
         }
     }
 
-    @Deprecated("Uses the legacy Back callback with predictive Back disabled in the manifest")
-    override fun onBackPressed() {
-        if (navigateWebViewBack()) return
-        @Suppress("DEPRECATION")
-        super.onBackPressed()
-    }
-
     private fun navigateWebViewBack(): Boolean {
         val webView = currentWebView ?: return false
         val policy = storage.policy() ?: return false
@@ -974,14 +973,28 @@ class KioskActivity : ComponentActivity() {
             showMissingPinDialog = true
             return
         }
+        val state = exitPinAttempts.currentState()
         exitPinInput = ""
-        exitPinError = null
+        exitPinError = if (state.isLocked(System.currentTimeMillis())) {
+            val wait = PinAttemptPolicy.formatRemainingTime(state.remainingLockMs(System.currentTimeMillis()))
+            "Demasiados intentos incorrectos. Intenta de nuevo en $wait."
+        } else {
+            null
+        }
         showExitPin = false
         exitVerifying = false
         showExitDialogState = true
     }
 
     private fun verifyAndExitKiosk() {
+        val now = System.currentTimeMillis()
+        val currentAttempts = exitPinAttempts.currentState(now)
+        if (currentAttempts.isLocked(now)) {
+            val wait = PinAttemptPolicy.formatRemainingTime(currentAttempts.remainingLockMs(now))
+            exitPinError = "Demasiados intentos incorrectos. Intenta de nuevo en $wait."
+            exitPinInput = ""
+            return
+        }
         val stored = storage.policy()?.adminPinHash ?: return
         val entered = exitPinInput
         exitVerifying = true
@@ -991,9 +1004,18 @@ class KioskActivity : ComponentActivity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 exitVerifying = false
                 if (!valid || storage.policy()?.adminPinHash != stored) {
-                    exitPinError = "Código PIN incorrecto"
+                    val failNow = System.currentTimeMillis()
+                    val nextState = exitPinAttempts.recordFailure(failNow)
+                    exitPinError = if (nextState.isLocked(failNow)) {
+                        val wait = PinAttemptPolicy.formatRemainingTime(nextState.remainingLockMs(failNow))
+                        "Demasiados intentos incorrectos. Bloqueado por $wait."
+                    } else {
+                        val left = nextState.remainingAttemptsBeforeLock()
+                        "Código PIN incorrecto ($left ${if (left == 1) "intento restante" else "intentos restantes"})."
+                    }
                     exitPinInput = ""
                 } else {
+                    exitPinAttempts.reset()
                     try {
                         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                         val launcher = packageManager.queryIntentActivities(home, 0)

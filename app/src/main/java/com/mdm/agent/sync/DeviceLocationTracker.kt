@@ -12,7 +12,6 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
-import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
@@ -39,7 +38,6 @@ object DeviceLocationTracker : LocationListener {
     private const val PREFS = "device_location"
     private const val REFRESH_INTERVAL_MS = 30 * 60 * 1000L
     private const val LOW_POWER_REFRESH_INTERVAL_MS = 60 * 60 * 1000L
-    private const val FIRST_FIX_RETRY_INTERVAL_MS = 30 * 60 * 1000L
     private const val REQUEST_TIMEOUT_MS = 20 * 1000L
     private const val BACKGROUND_REQUEST_TIMEOUT_MS = 10 * 1000L
     private const val FUSED_MAX_AGE_MS = 5 * 60 * 1000L
@@ -47,7 +45,6 @@ object DeviceLocationTracker : LocationListener {
     private var applicationContext: Context? = null
     private val trackingLock = Any()
     private var continuousCallback: LocationCallback? = null
-    private var continuousSession = false
 
     fun startContinuousTracking(context: Context) {
         // Continuous background location listeners drain battery; periodic sync uses refreshPassiveOrDue.
@@ -63,10 +60,6 @@ object DeviceLocationTracker : LocationListener {
             app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("continuous_tracking", false).apply()
         }
         continuousCallback = null
-        if (continuousSession) {
-            continuousSession = false
-            DeviceSyncService.endLocationSession()
-        }
     }
 
     fun metrics(context: Context): Map<String, Any?> {
@@ -154,25 +147,24 @@ object DeviceLocationTracker : LocationListener {
         if (isLowBatteryOrPowerSave(context)) LOW_POWER_REFRESH_INTERVAL_MS else REFRESH_INTERVAL_MS
 
     fun requestNow(context: Context): Map<String, Any?> {
-        check(Looper.myLooper() != Looper.getMainLooper()) { "La localisation ne peut pas être demandée depuis le thread principal" }
+        check(Looper.myLooper() != Looper.getMainLooper()) { "La ubicación no puede solicitarse desde el hilo principal" }
         val app = context.applicationContext
         applicationContext = app
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs.edit()
             .putLong("last_request_at", System.currentTimeMillis())
             .apply()
-        var foregroundSession = false
         try {
             PolicyManager(app).prepareAgentPermissions()
-            check(hasPermission(app)) { "Autorisation de localisation absente" }
+            check(hasPermission(app)) { "Falta el permiso de ubicación" }
             val manager = app.getSystemService(LocationManager::class.java)
-            check(manager.isLocationEnabled) { "La localisation Android est désactivée" }
+            check(manager.isLocationEnabled) { "La ubicación de Android está desactivada" }
             val providers = enabledProviders(manager)
             val googleStatus = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(app)
             prefs.edit()
                 .putString("providers", providers.joinToString(", "))
                 .putInt("google_play_services_status", googleStatus)
-                .putBoolean("foreground_session_started", foregroundSession)
+                .putBoolean("foreground_session_started", false)
                 .apply()
 
             val recentLocation = bestLastKnown(manager)?.takeIf {
@@ -250,23 +242,20 @@ object DeviceLocationTracker : LocationListener {
             check(location != null) {
                 val detail = fusedError.get()?.take(180)
                 val diagnostics = buildList {
-                    if (!hasBackgroundPermission(app)) add("autorisation arrière-plan absente")
-                    if (!foregroundSession) add("session de localisation au premier plan indisponible")
-                    if (googleStatus != 0) add("services Google code $googleStatus")
-                    if (providers.isEmpty()) add("aucun fournisseur Android activé")
-                    if (!detail.isNullOrBlank()) add("service fusionné : $detail")
+                    if (!hasBackgroundPermission(app)) add("permiso en segundo plano ausente")
+                    if (googleStatus != 0) add("servicios de Google código $googleStatus")
+                    if (providers.isEmpty()) add("ningún proveedor Android habilitado")
+                    if (!detail.isNullOrBlank()) add("servicio fusionado: $detail")
                 }
                 if (diagnostics.isEmpty())
-                    "Aucune position reçue sous 60 secondes. Activez Localisation > Précision de la localisation Google sur l’appareil."
-                else "Aucune position reçue sous 60 secondes (${diagnostics.joinToString(" ; ")})"
+                    "No se recibió ubicación a tiempo. Activa Ubicación > Precisión de la ubicación de Google en el dispositivo."
+                else "No se recibió ubicación a tiempo (${diagnostics.joinToString("; ")})"
             }
             save(location)
             return storedMetrics(app)
         } catch (error: Exception) {
             prefs.edit().putString("last_error", error.message ?: error.javaClass.simpleName).apply()
             throw error
-        } finally {
-            if (foregroundSession) DeviceSyncService.endLocationSession()
         }
     }
 
@@ -318,56 +307,6 @@ object DeviceLocationTracker : LocationListener {
             .apply()
     }
 
-    private fun refreshIfDue(context: Context) {
-        if (!hasPermission(context)) return
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val now = System.currentTimeMillis()
-        val interval = if (prefs.contains("timestamp")) REFRESH_INTERVAL_MS else FIRST_FIX_RETRY_INTERVAL_MS
-        if (now - prefs.getLong("last_request_at", 0L) < interval) return
-        val manager = context.getSystemService(LocationManager::class.java)
-        runCatching {
-            bestLastKnown(manager)?.let(::save)
-            val providers = enabledProviders(manager)
-            prefs.edit().putString("providers", providers.joinToString(", ")).apply()
-            prefs.edit().putLong("last_request_at", now).apply()
-            val fusedCancellation = CancellationTokenSource()
-            val fusedRequest = CurrentLocationRequest.Builder()
-                .setPriority(Priority.PRIORITY_BALANCED_POWER_ACCURACY)
-                .setMaxUpdateAgeMillis(LAST_KNOWN_MAX_AGE_MS)
-                .setDurationMillis(BACKGROUND_REQUEST_TIMEOUT_MS)
-                .build()
-            LocationServices.getFusedLocationProviderClient(context)
-                .getCurrentLocation(fusedRequest, fusedCancellation.token)
-                .addOnSuccessListener(context.mainExecutor) { location -> location?.let(::save) }
-                .addOnFailureListener(context.mainExecutor) { error ->
-                    Log.w("MDM-EU", "fused location refresh failed: ${error.message}")
-                }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val cancellations = providers.map { CancellationSignal() }
-                Handler(Looper.getMainLooper()).postDelayed({
-                    fusedCancellation.cancel()
-                    cancellations.forEach(CancellationSignal::cancel)
-                }, BACKGROUND_REQUEST_TIMEOUT_MS)
-                providers.forEachIndexed { index, provider ->
-                    manager.getCurrentLocation(provider, cancellations[index], context.mainExecutor) { location ->
-                        if (location != null) {
-                            save(location)
-                            fusedCancellation.cancel()
-                            cancellations.forEach(CancellationSignal::cancel)
-                        }
-                    }
-                }
-            } else {
-                Handler(Looper.getMainLooper()).postDelayed({ fusedCancellation.cancel() }, BACKGROUND_REQUEST_TIMEOUT_MS)
-                @Suppress("DEPRECATION")
-                providers.forEach { manager.requestSingleUpdate(it, this, Looper.getMainLooper()) }
-            }
-        }.onFailure {
-            prefs.edit().putString("last_error", it.message ?: it.javaClass.simpleName).apply()
-            Log.w("MDM-EU", "location refresh failed: ${it.message}")
-        }
-    }
-
     private fun bestLastKnown(manager: LocationManager): Location? = manager.getProviders(true)
         .mapNotNull { provider -> runCatching { manager.getLastKnownLocation(provider) }.getOrNull() }
         .maxWithOrNull(compareBy<Location> { it.time }.thenBy { -it.accuracy })
@@ -396,9 +335,9 @@ object DeviceLocationTracker : LocationListener {
             if (cause is ResolvableApiException) {
                 val displayed = KioskActivity.requestLocationSettingsResolution(cause)
                 error(if (displayed) {
-                    "Android demande d’activer la précision de localisation. Validez le dialogue sur l’appareil, puis relancez la demande."
+                    "Android solicita activar la precisión de ubicación. Acepta el diálogo en el dispositivo y vuelve a intentarlo."
                 } else {
-                    "Activez Localisation > Précision de la localisation Google dans les réglages de l’appareil."
+                    "Activa Ubicación > Precisión de la ubicación de Google en los ajustes del dispositivo."
                 })
             }
             Log.w("MDM-EU", "location settings check failed: ${cause.message}")
@@ -409,8 +348,4 @@ object DeviceLocationTracker : LocationListener {
     private const val FUSED_MIN_UPDATE_INTERVAL_MS = 1_000L
     private const val FUSED_MAX_UPDATES = 3
     private const val SETTINGS_CHECK_TIMEOUT_SECONDS = 5L
-    private const val CONTINUOUS_INTERVAL_MS = 15 * 60 * 1000L
-    private const val CONTINUOUS_MIN_INTERVAL_MS = 5 * 60 * 1000L
-    private const val CONTINUOUS_MAX_DELAY_MS = 30 * 60 * 1000L
-    private const val CONTINUOUS_MIN_DISTANCE_METERS = 25f
 }

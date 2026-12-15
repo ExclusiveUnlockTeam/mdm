@@ -2,6 +2,7 @@ package com.mdm.agent.api
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.UnknownHostException
 
@@ -64,11 +65,33 @@ class MyMDMApiResponseFormattingTest {
     }
 
     @Test
-    fun isRetryableServerStatus_coversCloudflare52xAndOrigin5xx() {
-        assertEquals(true, MyMDMApi.isRetryableServerStatus(500))
-        assertEquals(true, MyMDMApi.isRetryableServerStatus(520))
-        assertEquals(true, MyMDMApi.isRetryableServerStatus(522))
-        assertEquals(true, MyMDMApi.isRetryableServerStatus(524))
-        assertEquals(false, MyMDMApi.isRetryableServerStatus(400))
+    fun isRetryableServerStatus_coversCloudflare52xRateLimitsAndOrigin5xx() {
+        assertTrue(MyMDMApi.isRetryableServerStatus(408))
+        assertTrue(MyMDMApi.isRetryableServerStatus(429))
+        assertTrue(MyMDMApi.isRetryableServerStatus(500))
+        assertTrue(MyMDMApi.isRetryableServerStatus(520))
+        assertTrue(MyMDMApi.isRetryableServerStatus(522))
+        assertTrue(MyMDMApi.isRetryableServerStatus(524))
+        assertFalse(MyMDMApi.isRetryableServerStatus(400))
+        assertFalse(MyMDMApi.isRetryableServerStatus(401))
+    }
+
+    @Test
+    fun parseRetryAfterMs_and_retryDelayMs_stayWithinSafeBounds() {
+        assertEquals(null, MyMDMApi.parseRetryAfterMs(null))
+        assertEquals(null, MyMDMApi.parseRetryAfterMs("invalid"))
+        assertEquals(500L, MyMDMApi.parseRetryAfterMs("0"))
+        assertEquals(3000L, MyMDMApi.parseRetryAfterMs("3"))
+        assertEquals(10_000L, MyMDMApi.parseRetryAfterMs("120"))
+
+        val delay = MyMDMApi.retryDelayMs(attempt = 1)
+        assertTrue(delay in 450L..650L)
+        assertEquals(2500L, MyMDMApi.retryDelayMs(attempt = 2, retryAfterMs = 2500L))
+    }
+
+    @Test
+    fun cleanExceptionMessage_formatsSocketExceptionCleanly() {
+        val msg = MyMDMApi.cleanExceptionMessage(java.net.SocketException("Connection reset"))
+        assertEquals("Se interrumpió la conexión con el servidor.", msg)
     }
 }

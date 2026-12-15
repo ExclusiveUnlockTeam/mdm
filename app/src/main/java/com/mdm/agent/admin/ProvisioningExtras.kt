@@ -10,13 +10,12 @@ import android.os.PersistableBundle
 data class ProvisioningExtras(val serverUrl: String, val enrollmentToken: String)
 
 object ProvisioningExtrasStore {
-    private const val PREFS = "mymdm_provisioning"
+    private const val PREFS = "mdm_provisioning"
     private const val SERVER_URL = "server_url"
     private const val ENROLLMENT_TOKEN = "enrollment_token"
 
-    // Claves que llegan en el QR de aprovisionamiento (más las antiguas y variantes por compatibilidad).
+    // Claves que llegan en el QR de aprovisionamiento (com.mdm.agent y variantes estándar).
     private val SERVER_URL_KEYS = listOf(
-        "com.mdmeu.agent.SERVER_URL",
         "com.mdm.agent.SERVER_URL",
         "server_url",
         "serverUrl",
@@ -24,7 +23,6 @@ object ProvisioningExtrasStore {
         "server"
     )
     private val TOKEN_KEYS = listOf(
-        "com.mdmeu.agent.ENROLL_TOKEN",
         "com.mdm.agent.ENROLL_TOKEN",
         "enrollment_token",
         "enroll_token",

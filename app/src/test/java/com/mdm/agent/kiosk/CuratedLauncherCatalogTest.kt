@@ -1,10 +1,5 @@
-package org.mymdm.agent.kiosk
+package com.mdm.agent.kiosk
 
-import com.mdm.agent.kiosk.CuratedLauncherCatalog
-import com.mdm.agent.kiosk.CuratedLauncherConfig
-import com.mdm.agent.kiosk.DeviceBrandFamily
-import com.mdm.agent.kiosk.InstalledLauncherCandidate
-import com.mdm.agent.kiosk.LauncherAppCategory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

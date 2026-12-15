@@ -186,19 +186,29 @@ class DeviceSyncManager(private val context: Context) {
                 val policy = api.policy()
                 val changed = current == null || policy != current
                 storage.savePolicy(policy)
-                syncPrefs.edit().putInt(KEY_CONSECUTIVE_FAILURES, 0).apply()
+                syncPrefs.edit()
+                    .putInt(KEY_CONSECUTIVE_FAILURES, 0)
+                    .remove(KEY_LAST_SYNC_ERROR)
+                    .remove(KEY_LAST_HTTP_STATUS)
+                    .apply()
                 DeviceLibraryManager(appContext).reconcile(api, policy)
                 PolicyManager(appContext).apply(policy)
                 if (changed) {
-                    runCatching { api.postPolicyStatus(policy.revision, "applied", null) }
-                        .onFailure { Log.w("MDM-EU", "policy status report failed: ${it.message}") }
+                    acknowledgePolicyApplied(api, syncPrefs, policy.revision)
+                } else {
+                    flushPendingPolicyAck(api, syncPrefs)
                 }
                 Log.i("MDM-EU", "policy fallback sync ok changed=$changed revision=${policy.revision}")
                 return Result(attempted = true, changed = changed, policy = policy, error = null)
             }
 
             storage.markSynced()
-            syncPrefs.edit().putInt(KEY_CONSECUTIVE_FAILURES, 0).apply()
+            syncPrefs.edit()
+                .putInt(KEY_CONSECUTIVE_FAILURES, 0)
+                .remove(KEY_LAST_SYNC_ERROR)
+                .remove(KEY_LAST_HTTP_STATUS)
+                .apply()
+            flushPendingPolicyAck(api, syncPrefs)
 
             val resetId = heartbeat.optString("factory_reset").takeIf { it.isNotBlank() && it != "null" }
             if (resetId != null) {
@@ -243,8 +253,7 @@ class DeviceSyncManager(private val context: Context) {
                 storage.savePolicy(policy)
                 DeviceLibraryManager(appContext).reconcile(api, policy)
                 PolicyManager(appContext).apply(policy)
-                runCatching { api.postPolicyStatus(policy.revision, "applied", null) }
-                    .onFailure { Log.w("MDM-EU", "policy status report failed: ${it.message}") }
+                acknowledgePolicyApplied(api, syncPrefs, policy.revision)
                 Log.i("MDM-EU", "policy applied revision=${policy.revision} kiosk=${policy.kioskEnabled}")
                 Result(attempted = true, changed = true, policy = policy, error = null)
             } else {
@@ -253,15 +262,54 @@ class DeviceSyncManager(private val context: Context) {
             }
         } catch (e: Exception) {
             val failures = syncPrefs.getInt(KEY_CONSECUTIVE_FAILURES, 0) + 1
-            syncPrefs.edit().putInt(KEY_CONSECUTIVE_FAILURES, failures.coerceAtMost(10)).apply()
-            Log.e("MDM-EU", "sync failed (attempt #$failures): ${e.message}")
+            val httpStatus = (e as? ServerHttpException)?.statusCode ?: 0
+            val cleanError = if (httpStatus == 401) {
+                "Credencial del dispositivo rechazada por el servidor (HTTP 401). Re-enrola el dispositivo si fue revocado."
+            } else {
+                MyMDMApi.cleanExceptionMessage(e, "No se pudo sincronizar con el servidor.")
+            }
+            syncPrefs.edit()
+                .putInt(KEY_CONSECUTIVE_FAILURES, failures.coerceAtMost(10))
+                .putString(KEY_LAST_SYNC_ERROR, cleanError)
+                .putInt(KEY_LAST_HTTP_STATUS, httpStatus)
+                .apply()
+            Log.e("MDM-EU", "sync failed (attempt #$failures, http=$httpStatus): $cleanError")
             current?.let { PolicyManager(appContext).apply(it) }
             Result(
                 attempted = true,
                 changed = false,
                 policy = current,
-                error = MyMDMApi.cleanExceptionMessage(e, "No se pudo sincronizar con el servidor.")
+                error = cleanError
             )
+        }
+    }
+
+    private fun acknowledgePolicyApplied(
+        api: MyMDMApi,
+        syncPrefs: android.content.SharedPreferences,
+        revision: Int,
+    ) {
+        runCatching {
+            api.postPolicyStatus(revision, "applied", null)
+            syncPrefs.edit().remove(KEY_PENDING_POLICY_ACK_REV).apply()
+        }.onFailure {
+            syncPrefs.edit().putInt(KEY_PENDING_POLICY_ACK_REV, revision).apply()
+            Log.w("MDM-EU", "policy status report queued for retry (rev=$revision): ${it.message}")
+        }
+    }
+
+    private fun flushPendingPolicyAck(
+        api: MyMDMApi,
+        syncPrefs: android.content.SharedPreferences,
+    ) {
+        val pendingRev = syncPrefs.getInt(KEY_PENDING_POLICY_ACK_REV, 0)
+        if (pendingRev <= 0) return
+        runCatching {
+            api.postPolicyStatus(pendingRev, "applied", null)
+            syncPrefs.edit().remove(KEY_PENDING_POLICY_ACK_REV).apply()
+            Log.i("MDM-EU", "flushed pending policy acknowledgement revision=$pendingRev")
+        }.onFailure {
+            Log.w("MDM-EU", "pending policy ack retry failed (rev=$pendingRev): ${it.message}")
         }
     }
 
@@ -293,6 +341,9 @@ class DeviceSyncManager(private val context: Context) {
         private const val SYNC_PREFS = "sync_state"
         private const val KEY_CONSECUTIVE_FAILURES = "consecutive_failures"
         private const val KEY_LAST_LOCATION_UPLOAD_TS = "last_location_upload_ts"
+        private const val KEY_PENDING_POLICY_ACK_REV = "pending_policy_ack_rev"
+        private const val KEY_LAST_SYNC_ERROR = "last_sync_error"
+        private const val KEY_LAST_HTTP_STATUS = "last_http_status"
 
         private val lock = Any()
         private val syncExecutionLock = Any()

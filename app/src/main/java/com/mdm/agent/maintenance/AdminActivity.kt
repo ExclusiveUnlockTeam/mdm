@@ -123,6 +123,7 @@ class AdminActivity : ComponentActivity() {
     private lateinit var policyManager: PolicyManager
     private lateinit var enrollmentManager: EnrollmentManager
     private lateinit var localController: LocalPolicyController
+    private lateinit var maintenancePinAttempts: PinAttemptStore
 
     private var maintenanceUnlocked by mutableStateOf(false)
     private var activeSettingsRequest = REQUEST_NONE
@@ -172,6 +173,7 @@ class AdminActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         storage = SecureStorage(this)
+        maintenancePinAttempts = PinAttemptStore(this, "admin_maintenance")
         policyManager = PolicyManager(this)
         enrollmentManager = EnrollmentManager(this)
         localController = LocalPolicyController(this)
@@ -320,7 +322,15 @@ class AdminActivity : ComponentActivity() {
     private fun PinGateScreen() {
         var pinInput by remember { mutableStateOf("") }
         var showPin by remember { mutableStateOf(false) }
-        var errorText by remember { mutableStateOf<String?>(null) }
+        var errorText by remember {
+            val state = maintenancePinAttempts.currentState()
+            mutableStateOf(
+                if (state.isLocked(System.currentTimeMillis())) {
+                    val wait = PinAttemptPolicy.formatRemainingTime(state.remainingLockMs(System.currentTimeMillis()))
+                    "Demasiados intentos incorrectos. Intenta de nuevo en $wait."
+                } else null
+            )
+        }
         var checking by remember { mutableStateOf(false) }
 
         Box(
@@ -396,6 +406,14 @@ class AdminActivity : ComponentActivity() {
                     }
                     Button(
                         onClick = {
+                            val now = System.currentTimeMillis()
+                            val attemptState = maintenancePinAttempts.currentState(now)
+                            if (attemptState.isLocked(now)) {
+                                val wait = PinAttemptPolicy.formatRemainingTime(attemptState.remainingLockMs(now))
+                                errorText = "Demasiados intentos incorrectos. Intenta de nuevo en $wait."
+                                pinInput = ""
+                                return@Button
+                            }
                             val stored = storage.policy()?.adminPinHash
                             val entered = pinInput
                             checking = true
@@ -405,9 +423,19 @@ class AdminActivity : ComponentActivity() {
                                     if (!isFinishing && !isDestroyed) {
                                         checking = false
                                         if (valid) {
+                                            maintenancePinAttempts.reset()
                                             maintenanceUnlocked = true
                                         } else {
-                                            errorText = "Código incorrecto"
+                                            val failNow = System.currentTimeMillis()
+                                            val nextState = maintenancePinAttempts.recordFailure(failNow)
+                                            errorText = if (nextState.isLocked(failNow)) {
+                                                val wait = PinAttemptPolicy.formatRemainingTime(nextState.remainingLockMs(failNow))
+                                                "Demasiados intentos incorrectos. Bloqueado por $wait."
+                                            } else {
+                                                val left = nextState.remainingAttemptsBeforeLock()
+                                                "Código incorrecto ($left ${if (left == 1) "intento restante" else "intentos restantes"})."
+                                            }
+                                            pinInput = ""
                                         }
                                     }
                                 }

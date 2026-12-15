@@ -143,20 +143,7 @@ class BlocklistRepository(private val context: Context) {
         prefs.remoteDnsUrl = targetUrl
 
         return runCatching {
-            val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 10_000
-                readTimeout = 20_000
-                instanceFollowRedirects = true
-                setRequestProperty("Accept", "application/json, text/plain;q=0.9")
-                setRequestProperty("Cache-Control", "no-cache")
-            }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
-            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) {
-                error("HTTP $code al consultar $targetUrl")
-            }
+            val body = fetchRemoteJsonWithRetry(targetUrl)
             val parsed = RemoteDnsJson.parse(body)
             writeTextFile(remoteRawJsonFile, body)
             writeDomains(remoteBlockedFile, parsed.blocked)
@@ -183,6 +170,48 @@ class BlocklistRepository(private val context: Context) {
             prefs.remoteDnsLastError = msg
             RemoteDnsSyncResult(false, remoteCount, 0, 0, msg)
         }
+    }
+
+    private fun fetchRemoteJsonWithRetry(targetUrl: String): String {
+        val maxAttempts = 2
+        var lastError: Exception? = null
+        for (attempt in 1..maxAttempts) {
+            val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 20_000
+                instanceFollowRedirects = true
+                setRequestProperty("Accept", "application/json, text/plain;q=0.9")
+                setRequestProperty("Cache-Control", "no-cache")
+                setRequestProperty("User-Agent", "MDM-Agent/${com.mdm.agent.BuildConfig.VERSION_NAME}")
+                if (attempt > 1) setRequestProperty("Connection", "close")
+            }
+            try {
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+                val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                if (code !in 200..299) {
+                    val retryable = com.mdm.agent.api.MyMDMApi.isRetryableServerStatus(code)
+                    val err = com.mdm.agent.api.ServerHttpException(
+                        code,
+                        "HTTP $code al consultar $targetUrl"
+                    )
+                    if (!retryable || attempt >= maxAttempts) throw err
+                    lastError = err
+                } else {
+                    return body
+                }
+            } catch (e: java.io.IOException) {
+                if (e is java.net.UnknownHostException || e is javax.net.ssl.SSLException || attempt >= maxAttempts) {
+                    throw e
+                }
+                lastError = e
+            } finally {
+                conn.disconnect()
+            }
+            Thread.sleep(500L * attempt)
+        }
+        throw lastError ?: IllegalStateException("Error al consultar $targetUrl")
     }
 
     fun exportDnsJson(): String {

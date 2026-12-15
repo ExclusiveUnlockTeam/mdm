@@ -18,11 +18,11 @@ class DeviceCommandExecutor(private val context: Context) {
             when (command.getString("type")) {
                 "agent_update" -> {
                     api.commandStatus(id, "dispatched")
-                    check(AgentUpdateManager(context).checkAndInstall(api, force = true, commandId = id)) { "Aucune mise à jour disponible" }
+                    check(AgentUpdateManager(context).checkAndInstall(api, force = true, commandId = id)) { "No hay actualización disponible" }
                 }
                 "set_volume" -> {
                     val audio = context.getSystemService(AudioManager::class.java)
-                    check(!audio.isVolumeFixed) { "Le volume est fixe sur cet appareil" }
+                    check(!audio.isVolumeFixed) { "El volumen es fijo en este dispositivo" }
                     val percent = command.getJSONObject("payload").getInt("value").coerceIn(0, 100)
                     val target = DeviceControlValues.volumeIndex(percent, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
                     audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
@@ -50,7 +50,7 @@ class DeviceCommandExecutor(private val context: Context) {
                     api.updateLocation(location)
                     api.commandStatus(id, "applied", metrics = location)
                 }
-                else -> error("Commande inconnue")
+                else -> error("Comando desconocido")
             }
         } catch (e: Exception) {
             val metrics = if (command.optString("type") == "request_location") DeviceLocationTracker.currentMetrics(context) else null

@@ -72,7 +72,7 @@ class DeviceLibraryManager(private val context: Context) {
         val actual = api.downloadLibrary(item.sha256, target)
         if (!actual.equals(item.sha256, ignoreCase = true)) {
             target.delete()
-            error("Empreinte SHA-256 incorrecte pour ${item.name}")
+            error("Huella SHA-256 incorrecta para ${item.name}")
         }
         return true
     }
@@ -90,16 +90,16 @@ class DeviceLibraryManager(private val context: Context) {
 
     private fun verifyApkPackage(apk: File, item: LibraryItem) {
         val archive = context.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)
-            ?: error("APK Android illisible")
+            ?: error("APK Android ilegible")
         check(archive.packageName == item.packageName) {
-            "Le paquet ${archive.packageName} ne correspond pas à ${item.packageName}"
+            "El paquete ${archive.packageName} no coincide con ${item.packageName}"
         }
     }
 
     private fun install(apk: File, item: LibraryItem) {
         val dpm = context.getSystemService(DevicePolicyManager::class.java)
         check(dpm.isDeviceOwnerApp(context.packageName)) { "MDM-EU debe ser Device Owner" }
-        check(PolicyManager(context).beginAgentUpdate()) { "Installation interdite par la politique Android" }
+        check(PolicyManager(context).beginAgentUpdate()) { "Instalación bloqueada por la política de Android" }
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(item.packageName)

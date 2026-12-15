@@ -18,4 +18,3 @@ class OriginMatcherTest {
         assertTrue(OriginMatcher.isAllowed("https://app.example.org:8443/x", listOf("https://app.example.org:8443")))
     }
 }
-

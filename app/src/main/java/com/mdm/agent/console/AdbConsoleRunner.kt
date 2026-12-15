@@ -188,6 +188,26 @@ object AdbConsoleRunner {
             )
         }
 
+        if (normalized.any { it == '\u0000' || (it.isISOControl() && it != '\t') }) {
+            return ConsoleExecutionResult(
+                rawCommand = rawCommand,
+                executedCommand = normalized,
+                output = "El comando contiene caracteres de control no permitidos.",
+                exitCode = 1,
+                durationMs = System.currentTimeMillis() - started,
+            )
+        }
+        val blockedReason = blockedCommandReason(normalized)
+        if (blockedReason != null) {
+            return ConsoleExecutionResult(
+                rawCommand = rawCommand,
+                executedCommand = normalized,
+                output = blockedReason,
+                exitCode = 126,
+                durationMs = System.currentTimeMillis() - started,
+            )
+        }
+
         return runCatching {
             val process = ProcessBuilder("/system/bin/sh", "-c", normalized)
                 .redirectErrorStream(true)
@@ -249,6 +269,20 @@ object AdbConsoleRunner {
                 exitCode = 1,
                 durationMs = System.currentTimeMillis() - started,
             )
+        }
+    }
+
+    internal fun blockedCommandReason(command: String): String? {
+        val lower = command.lowercase().replace(Regex("\\s+"), " ").trim()
+        val destructivePatterns = listOf(
+            Regex("""(^|[;&|]\s*)rm\s+-[a-z]*r[a-z]*f[a-z]*\s+/\s*($|[;&|])"""),
+            Regex("""(^|[;&|]\s*)mkfs(\.[a-z0-9]+)?\b"""),
+            Regex("""(^|[;&|]\s*)dd\b.*\bof=/dev/"""),
+        )
+        return if (destructivePatterns.any { it.containsMatchIn(lower) }) {
+            "Comando bloqueado por seguridad en la consola local."
+        } else {
+            null
         }
     }
 }

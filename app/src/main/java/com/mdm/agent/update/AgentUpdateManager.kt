@@ -51,7 +51,7 @@ class AgentUpdateManager(private val context: Context) {
             temporary.copyTo(apk, overwrite = true)
             temporary.delete()
             true
-        }.getOrDefault(false)) { "Impossible de préparer le fichier de mise à jour" }
+        }.getOrDefault(false)) { "No se pudo preparar el archivo de actualización" }
 
         if (commandId != null) check(SecureStorage(context).savePendingUpdateCommand(commandId))
         return try {
@@ -68,7 +68,7 @@ class AgentUpdateManager(private val context: Context) {
     internal fun retryInteractively(filePath: String, sha256: String): Boolean {
         val apk = File(filePath)
         check(apk.isFile && sha256Hex(apk).equals(sha256, ignoreCase = true)) {
-            "Le fichier de mise à jour à confirmer est introuvable ou invalide"
+            "El archivo de actualización a confirmar no existe o no es válido"
         }
         commit(apk, sha256, interactive = true)
         return true

@@ -1,9 +1,5 @@
-package org.mymdm.agent.admin
+package com.mdm.agent.admin
 
-import com.mdm.agent.admin.AntiResetPackagePolicy
-import com.mdm.agent.admin.AntiResetVerificationPolicy
-import com.mdm.agent.admin.PackageInspectionInput
-import com.mdm.agent.admin.ResetThreatReason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull

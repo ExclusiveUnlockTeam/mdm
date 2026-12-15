@@ -2,6 +2,7 @@ package com.mdm.agent.enrollment
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -32,10 +33,13 @@ class EnrollmentValidationTest {
     }
 
     @Test
-    fun defaultServerUrl_matchesExclusiveUnlock() {
+    fun defaultServerUrl_matchesExclusiveUnlockAndEnforcesHttpsForRemoteHosts() {
         assertEquals(
             "https://exclusiveunlock.xyz",
             EnrollmentManager.normalizeServerUrl(EnrollmentManager.DEFAULT_SERVER_URL)
         )
+        assertNull(EnrollmentManager.normalizeServerUrl("http://exclusiveunlock.xyz"))
+        assertEquals("http://localhost:8080", EnrollmentManager.normalizeServerUrl("http://localhost:8080/"))
+        assertEquals("http://127.0.0.1:8000", EnrollmentManager.normalizeServerUrl("http://127.0.0.1:8000"))
     }
 }

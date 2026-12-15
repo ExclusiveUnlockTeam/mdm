@@ -58,7 +58,7 @@ class PolicyManager(private val context: Context) {
     fun setAppClosed(packageName: String, closed: Boolean) = synchronized(sessionLock) {
         check(packageName != context.packageName)
         if (!closed && !isAppClosed(packageName)) return@synchronized
-        check(dpm.setPackagesSuspended(admin, arrayOf(packageName), closed).isEmpty()) { "Cette application ne peut pas être fermée par Android" }
+        check(dpm.setPackagesSuspended(admin, arrayOf(packageName), closed).isEmpty()) { "Android no permite cerrar esta aplicación" }
         val prefs = context.getSharedPreferences("kiosk_session", Context.MODE_PRIVATE)
         val packages = prefs.getStringSet("closed_apps", emptySet())!!.toMutableSet()
         if (closed) packages.add(packageName) else packages.remove(packageName)
