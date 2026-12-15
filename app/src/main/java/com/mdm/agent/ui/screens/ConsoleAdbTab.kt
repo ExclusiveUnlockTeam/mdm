@@ -30,7 +30,6 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.DeveloperMode
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -42,7 +41,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -128,7 +126,6 @@ fun ConsoleAdbTab(
 
     val adbStatus = remember(statusTick) { AdbConsoleRunner.verifyAdbStatus(context) }
     val adbEnabled = adbStatus.adbEnabled
-    val devSettingsIntent = remember { AdbConsoleRunner.developerSettingsIntent(context) }
     val liveLogSnapshot = history.lastOrNull()?.output.orEmpty()
 
     LaunchedEffect(history.size, liveLogSnapshot) {
@@ -317,15 +314,13 @@ fun ConsoleAdbTab(
                                         fontWeight = FontWeight.SemiBold,
                                         color = if (adbStatus.adbEnabled) PgOk else PgWarn,
                                     )
-                                    Text(
-                                        text = if (adbStatus.debuggingRestrictedByPolicy) {
-                                            "Bloqueado por DISALLOW_DEBUGGING_FEATURES"
-                                        } else {
-                                            "Opciones dev: ${if (adbStatus.developerOptionsEnabled) "ON" else "OFF"} · Sin restricción"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = PgInk,
-                                    )
+                                    if (adbStatus.debuggingRestrictedByPolicy) {
+                                        Text(
+                                            text = "Bloqueado por DISALLOW_DEBUGGING_FEATURES",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = PgInk,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -335,7 +330,7 @@ fun ConsoleAdbTab(
                                 statusTick++
                                 val fresh = AdbConsoleRunner.verifyAdbStatus(context)
                                 adbFeedback = fresh.isReadyForAdb to if (fresh.isReadyForAdb) {
-                                    "Verificado: ADB activo y sin restricciones."
+                                    "Verificado: ADB activo."
                                 } else if (fresh.debuggingRestrictedByPolicy) {
                                     "Bloqueado por DISALLOW_DEBUGGING_FEATURES."
                                 } else {
@@ -354,63 +349,28 @@ fun ConsoleAdbTab(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (isDeviceOwner) {
-                            Button(
-                                onClick = {
-                                    val res = if (adbStatus.adbEnabled) {
-                                        AdbConsoleRunner.disableAdbViaDeviceOwner(context)
-                                    } else {
-                                        AdbConsoleRunner.enableAdbViaDeviceOwner(context)
-                                    }
-                                    adbFeedback = res
-                                    statusTick++
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (adbStatus.adbEnabled) PgSurface.copy(alpha = 0.16f) else PgAccent,
-                                    contentColor = PgOnAccent,
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag(if (adbStatus.adbEnabled) "console_disable_adb_button" else "console_enable_adb_button"),
-                            ) {
-                                Text(if (adbStatus.adbEnabled) "Desactivar ADB" else "Activar ADB")
-                            }
-                        }
-
-                        if (devSettingsIntent != null) {
-                            OutlinedButton(
-                                onClick = {
-                                    runCatching { context.startActivity(devSettingsIntent) }
-                                        .onFailure {
-                                            Toast.makeText(
-                                                context,
-                                                "No se pudieron abrir las opciones de desarrollador.",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                },
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("open_developer_settings_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeveloperMode,
-                                    contentDescription = null,
-                                    tint = PgOnAccent,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Ajustes Dev", color = PgOnAccent)
-                            }
+                    if (isDeviceOwner) {
+                        Button(
+                            onClick = {
+                                val res = if (adbStatus.adbEnabled) {
+                                    AdbConsoleRunner.disableAdbViaDeviceOwner(context)
+                                } else {
+                                    AdbConsoleRunner.enableAdbViaDeviceOwner(context)
+                                }
+                                adbFeedback = res
+                                statusTick++
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (adbStatus.adbEnabled) PgSurface.copy(alpha = 0.16f) else PgAccent,
+                                contentColor = PgOnAccent,
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(if (adbStatus.adbEnabled) "console_disable_adb_button" else "console_enable_adb_button"),
+                        ) {
+                            Text(if (adbStatus.adbEnabled) "Desactivar ADB" else "Activar ADB")
                         }
                     }
 
