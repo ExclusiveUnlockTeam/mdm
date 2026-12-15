@@ -79,4 +79,28 @@ class AdbConsoleRunnerTest {
             ).isReadyForAdb
         )
     }
+
+    @Test
+    fun parseDebloatPackagesFromScript_extractsPackagesFromShellScript() {
+        val sample = """
+            #!/system/bin/sh
+            # comment
+            AD_BLOAT_PACKAGES="
+            com.miui.msa.global
+            com.miui.analytics
+            # ignored.comment
+            com.ironsource.aura.oobe
+            "
+            echo done
+        """.trimIndent()
+        val parsed = AdbConsoleRunner.parseDebloatPackagesFromScript(sample)
+        assertEquals(
+            listOf(
+                "com.miui.msa.global",
+                "com.miui.analytics",
+                "com.ironsource.aura.oobe",
+            ),
+            parsed
+        )
+    }
 }

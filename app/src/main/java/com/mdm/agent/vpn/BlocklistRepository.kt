@@ -27,6 +27,7 @@ class BlocklistRepository(private val context: Context) {
     private val remoteRawJsonFile = File(context.filesDir, "remote_dns_cache.json")
     private val autoMdmBlockedFile = File(context.filesDir, "auto_mdm_blocked.txt")
     private val mdmAllowFile = File(context.filesDir, "mdm_allowlist.txt")
+    private val adsDebloatBlockedFile = File(context.filesDir, "ads_debloat_blocked.txt")
 
     @Volatile var adsCount = 0; private set
     @Volatile var trackersCount = 0; private set
@@ -97,8 +98,11 @@ class BlocklistRepository(private val context: Context) {
 
         val mdmAllowed = readDomains(mdmAllowFile)
         val autoMdmBlocked = readDomains(autoMdmBlockedFile)
+        val adsDebloatBlocked = readDomains(adsDebloatBlockedFile)
         autoMdmBlocked.removeAll(mdmAllowed)
+        adsDebloatBlocked.removeAll(mdmAllowed)
         blocked.addAll(autoMdmBlocked)
+        blocked.addAll(adsDebloatBlocked)
 
         val protectedHosts = protectedServerHosts()
         blocked.removeAll(protectedHosts)
@@ -165,6 +169,26 @@ class BlocklistRepository(private val context: Context) {
         }
         if (added > 0) {
             writeDomains(autoMdmBlockedFile, current)
+            reload()
+        }
+        return added
+    }
+
+    @Synchronized
+    fun blockAdDomains(domains: Collection<String>): Int {
+        if (domains.isEmpty()) return 0
+        val protectedHosts = protectedServerHosts()
+        val allowed = readDomains(mdmAllowFile)
+        val current = readDomains(adsDebloatBlockedFile)
+        var added = 0
+        domains.forEach { raw ->
+            val norm = DomainMatcher.normalize(raw) ?: return@forEach
+            if (MdmDnsThreatPolicy.isProtectedHost(norm, protectedHosts)) return@forEach
+            if (norm in allowed) return@forEach
+            if (current.add(norm)) added++
+        }
+        if (added > 0) {
+            writeDomains(adsDebloatBlockedFile, current)
             reload()
         }
         return added

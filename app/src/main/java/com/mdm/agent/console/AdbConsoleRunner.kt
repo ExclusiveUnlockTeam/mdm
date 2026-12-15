@@ -3,11 +3,17 @@ package com.mdm.agent.console
 import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.UserManager
 import android.provider.Settings
 import com.mdm.agent.admin.AdminReceiver
+import com.mdm.agent.vpn.BlocklistRepository
+import com.mdm.agent.vpn.MdmVpnService
 import com.mdm.agent.vpn.Prefs
 import java.io.BufferedReader
+import java.io.File
 import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
 
@@ -276,6 +282,198 @@ object AdbConsoleRunner {
                 durationMs = System.currentTimeMillis() - started,
             )
         }
+    }
+
+    fun parseDebloatPackagesFromScript(scriptText: String): List<String> {
+        val out = LinkedHashSet<String>()
+        var insideList = false
+        scriptText.lineSequence().forEach { raw ->
+            val line = raw.trim()
+            if (line.startsWith("AD_BLOAT_PACKAGES=")) {
+                insideList = true
+                return@forEach
+            }
+            if (insideList) {
+                if (line == "\"") {
+                    insideList = false
+                    return@forEach
+                }
+                if (line.isNotEmpty() && !line.startsWith("#") && '.' in line && ' ' !in line) {
+                    out.add(line)
+                }
+            }
+        }
+        return out.toList()
+    }
+
+    fun loadDebloatAdsScript(context: Context): String = runCatching {
+        context.assets.open("debloatads.sh").bufferedReader(Charsets.UTF_8).use { it.readText() }
+    }.getOrDefault("")
+
+    fun executeDebloatAds(
+        context: Context,
+        onLogLine: (String) -> Unit = {},
+    ): ConsoleExecutionResult {
+        val appContext = context.applicationContext
+        val started = System.currentTimeMillis()
+        val lines = ArrayList<String>()
+        fun emit(line: String) {
+            lines.add(line)
+            onLogLine(line)
+        }
+
+        val scriptText = loadDebloatAdsScript(appContext)
+        if (scriptText.isBlank()) {
+            val msg = "[error] No se encontró assets/debloatads.sh."
+            emit(msg)
+            return ConsoleExecutionResult(
+                rawCommand = "sh debloatads.sh",
+                executedCommand = "sh debloatads.sh",
+                output = msg,
+                exitCode = 1,
+                durationMs = System.currentTimeMillis() - started,
+            )
+        }
+
+        val scriptFile = File(appContext.filesDir, "debloatads.sh")
+        runCatching {
+            scriptFile.writeText(scriptText, Charsets.UTF_8)
+            scriptFile.setExecutable(true, true)
+        }
+
+        val targetPackages = parseDebloatPackagesFromScript(scriptText)
+        emit("[1/4] Script debloatads.sh cargado (${targetPackages.size} paquetes de adware/telemetría).")
+
+        val pm = appContext.packageManager
+        val installedMap = loadInstalledPackagesMap(pm)
+        val matched = targetPackages.filter { it in installedMap && it != appContext.packageName }
+        emit("[2/4] Escaneo de paquetes instalados: ${matched.size} detectados.")
+
+        val dpm = appContext.getSystemService(DevicePolicyManager::class.java)
+        val isDo = dpm?.isDeviceOwnerApp(appContext.packageName) == true
+        val admin = AdminReceiver.getComponentName(appContext)
+        val prefs = Prefs(appContext)
+
+        var blockedByDo = 0
+        var shellModified = 0
+
+        if (matched.isEmpty()) {
+            emit("  • Sin bloatware publicitario activo en el equipo.")
+        } else {
+            matched.forEach { pkg ->
+                val label = installedMap[pkg]?.applicationInfo?.let {
+                    runCatching { pm.getApplicationLabel(it).toString() }.getOrDefault(pkg)
+                } ?: pkg
+
+                prefs.setWifiBlocked(pkg, true)
+                prefs.setMobileBlocked(pkg, true)
+
+                if (isDo && dpm != null) {
+                    val suspended = runCatching {
+                        dpm.setPackagesSuspended(admin, arrayOf(pkg), true).isEmpty()
+                    }.getOrDefault(false)
+                    val hidden = runCatching {
+                        dpm.setApplicationHidden(admin, pkg, true)
+                    }.getOrDefault(false)
+                    if (hidden) {
+                        prefs.setPackageBlacklistState(pkg, "HIDE")
+                    } else if (suspended) {
+                        prefs.setPackageBlacklistState(pkg, "SUSPEND")
+                    }
+                    if (hidden || suspended) {
+                        blockedByDo++
+                        emit("  ✓ [DO] $pkg ($label) -> oculto/suspendido + sin red")
+                    } else {
+                        emit("  • [DO] $pkg ($label) -> bloqueado en firewall Wi-Fi/Datos")
+                    }
+                } else {
+                    emit("  • [DETECTADO] $pkg ($label) -> marcado en firewall local")
+                }
+            }
+        }
+
+        emit("[3/4] Ejecutando /system/bin/sh debloatads.sh...")
+        var shellExit = 0
+        runCatching {
+            val process = ProcessBuilder("/system/bin/sh", scriptFile.absolutePath)
+                .redirectErrorStream(true)
+                .start()
+            val readerThread = Thread {
+                runCatching {
+                    BufferedReader(InputStreamReader(process.inputStream)).useLines { seq ->
+                        seq.forEach { line ->
+                            val clean = line.trimEnd()
+                            if (clean.isNotEmpty()) {
+                                if (clean.startsWith("[sh] DESHABILITADO:") || clean.startsWith("[sh] DESINSTALADO:")) {
+                                    shellModified++
+                                }
+                                emit("  $clean")
+                            }
+                        }
+                    }
+                }
+            }.apply { start() }
+            val finished = process.waitFor(20L, TimeUnit.SECONDS)
+            if (!finished) {
+                process.destroyForcibly()
+                shellExit = 124
+                emit("  [sh] Tiempo límite alcanzado (20s).")
+            } else {
+                shellExit = process.exitValue()
+            }
+            readerThread.join(500L)
+        }.onFailure { err ->
+            shellExit = 1
+            emit("  [sh] Aviso shell: ${err.message ?: "error"}")
+        }
+
+        emit("[4/4] Reforzando protección anti-anuncios...")
+        val adDomains = loadBuiltInAdsDomains(appContext)
+        val addedAds = if (adDomains.isNotEmpty()) {
+            BlocklistRepository(appContext).blockAdDomains(adDomains)
+        } else {
+            0
+        }
+        if (addedAds > 0) {
+            MdmVpnService.rebuildIfActive(appContext)
+        }
+        emit("  ✓ Reglas DNS anti-anuncios aplicadas (${adDomains.size} dominios, $addedAds nuevos).")
+
+        val duration = System.currentTimeMillis() - started
+        val modeNote = if (isDo) "Device Owner + Shell" else "Firewall/DNS + Shell (sin DO)"
+        emit("[done] debloatads.sh finalizado en ${duration}ms · modo=$modeNote · detectados=${matched.size} · bloqueadosDO=$blockedByDo · shell=$shellModified")
+
+        return ConsoleExecutionResult(
+            rawCommand = "sh debloatads.sh",
+            executedCommand = "sh debloatads.sh",
+            output = lines.joinToString("\n"),
+            exitCode = if (blockedByDo > 0 || shellModified > 0 || matched.isEmpty()) 0 else shellExit,
+            durationMs = duration,
+        )
+    }
+
+    private fun loadBuiltInAdsDomains(context: Context): List<String> = runCatching {
+        context.assets.open("blocklists/ads.txt").bufferedReader(Charsets.UTF_8).useLines { seq ->
+            seq.map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.toList()
+        }
+    }.getOrDefault(emptyList())
+
+    private fun loadInstalledPackagesMap(pm: PackageManager): Map<String, PackageInfo> {
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            PackageManager.MATCH_UNINSTALLED_PACKAGES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_UNINSTALLED_PACKAGES
+        }
+        val list = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstalledPackages(flags)
+            }
+        }.getOrDefault(emptyList())
+        return list.associateBy { it.packageName }
     }
 
     internal fun blockedCommandReason(command: String): String? {
