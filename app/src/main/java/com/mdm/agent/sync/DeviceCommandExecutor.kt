@@ -8,7 +8,6 @@ import android.provider.Settings
 import com.mdm.agent.admin.AdminReceiver
 import com.mdm.agent.api.MyMDMApi
 import com.mdm.agent.update.AgentUpdateManager
-import com.mdm.agent.kiosk.KioskScreenSnapshot
 import org.json.JSONObject
 
 class DeviceCommandExecutor(private val context: Context) {
@@ -38,23 +37,10 @@ class DeviceCommandExecutor(private val context: Context) {
                     dpm.setSystemSetting(admin, Settings.System.SCREEN_BRIGHTNESS, target.toString())
                     api.commandStatus(id, "applied")
                 }
-                "capture_screen" -> {
-                    api.commandStatus(id, "dispatched")
-                    check(KioskScreenSnapshot.captureCurrent()) { "MDM-EU debe estar visible para capturar el kiosco" }
-                    KioskScreenSnapshot.uploadPending(context, api)
-                    api.commandStatus(id, "applied")
-                }
-                "request_location" -> {
-                    api.commandStatus(id, "dispatched")
-                    val location = DeviceLocationTracker.requestNow(context)
-                    api.updateLocation(location)
-                    api.commandStatus(id, "applied", metrics = location)
-                }
                 else -> error("Comando desconocido")
             }
         } catch (e: Exception) {
-            val metrics = if (command.optString("type") == "request_location") DeviceLocationTracker.currentMetrics(context) else null
-            runCatching { api.commandStatus(id, "failed", (e.message ?: e.javaClass.simpleName).take(2000), metrics) }
+            runCatching { api.commandStatus(id, "failed", (e.message ?: e.javaClass.simpleName).take(2000)) }
         }
     }
 }

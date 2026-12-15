@@ -21,11 +21,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.InstallMobile
-import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.VpnLock
@@ -34,7 +32,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -73,7 +70,6 @@ fun UnifiedPermissionsDialog(
     isDeviceOwner: Boolean,
     onAuthorizeAll: () -> Unit,
     onAuthorizeSingle: (PermissionStep) -> Unit,
-    onOpenRestrictedSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val grantedCount = items.count { it.granted }
@@ -166,12 +162,7 @@ fun UnifiedPermissionsDialog(
                     items.forEach { item ->
                         PermissionChecklistRow(
                             item = item,
-                            onClick = { onAuthorizeSingle(item.step) },
-                            onOpenRestrictedSettings = if (item.step == PermissionStep.ACCESSIBILITY && !item.granted) {
-                                onOpenRestrictedSettings
-                            } else {
-                                null
-                            }
+                            onClick = { onAuthorizeSingle(item.step) }
                         )
                     }
                 }
@@ -210,8 +201,7 @@ fun UnifiedPermissionsDialog(
 @Composable
 private fun PermissionChecklistRow(
     item: PermissionItemStatus,
-    onClick: () -> Unit,
-    onOpenRestrictedSettings: (() -> Unit)?
+    onClick: () -> Unit
 ) {
     val pillBg by animateColorAsState(
         targetValue = if (item.granted) PgOkSoft else PgWarnSoft,
@@ -220,11 +210,9 @@ private fun PermissionChecklistRow(
     val pillText = if (item.granted) PgOk else PgWarn
     val icon: ImageVector = when (item.step) {
         PermissionStep.FOREGROUND_RUNTIME -> Icons.Rounded.Security
-        PermissionStep.BACKGROUND_LOCATION -> Icons.Rounded.LocationOn
         PermissionStep.BATTERY_UNRESTRICTED -> Icons.Rounded.BatteryChargingFull
         PermissionStep.VPN -> Icons.Rounded.VpnLock
         PermissionStep.INSTALL_PACKAGES -> Icons.Rounded.InstallMobile
-        PermissionStep.ACCESSIBILITY -> Icons.Rounded.AccessibilityNew
     }
 
     Card(
@@ -282,21 +270,6 @@ private fun PermissionChecklistRow(
                         fontWeight = FontWeight.SemiBold,
                         color = pillText,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
-            }
-
-            if (onOpenRestrictedSettings != null) {
-                OutlinedButton(
-                    onClick = onOpenRestrictedSettings,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(40.dp)
-                ) {
-                    Text(
-                        text = "Permitir ajustes restringidos (Android 13+)",
-                        style = MaterialTheme.typography.labelMedium
                     )
                 }
             }

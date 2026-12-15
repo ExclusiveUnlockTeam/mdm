@@ -2,9 +2,6 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -78,20 +75,6 @@
             android:name=".sync.DeviceSyncJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
-
-        <service
-            android:name=".kiosk.ManagedScreenCaptureService"
-            android:description="@string/screen_capture_accessibility_description"
-            android:exported="true"
-            android:label="MDM-EU — captura gestionada"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/managed_screen_capture_service" />
-        </service>
 
         <service
             android:name=".vpn.MdmVpnService"
@@ -177,9 +160,6 @@
         <intent>
             <action android:name="android.settings.MANAGE_UNKNOWN_APP_SOURCES" />
             <data android:scheme="package" />
-        </intent>
-        <intent>
-            <action android:name="android.settings.ACCESSIBILITY_SETTINGS" />
         </intent>
         <intent>
             <action android:name="android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />

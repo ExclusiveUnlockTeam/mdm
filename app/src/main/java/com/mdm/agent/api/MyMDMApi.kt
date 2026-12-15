@@ -108,91 +108,6 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         return request("POST", "/api/v1/device/heartbeat", body, true)
     }
 
-    fun uploadScreenshot(bytes: ByteArray) {
-        val maxAttempts = 2
-        val targetPath = "/api/v1/device/screenshot"
-        for (attempt in 1..maxAttempts) {
-            try {
-                executeMultipartScreenshot(targetPath, bytes, forceClose = attempt > 1)
-                return
-            } catch (e: ServerHttpException) {
-                if (!isRetryableServerStatus(e.statusCode) || attempt >= maxAttempts) throw e
-                Thread.sleep(retryDelayMs(attempt, e.retryAfterMs))
-            } catch (e: IOException) {
-                if (!isRetryableTransportException(e, "POST") || attempt >= maxAttempts) throw e
-                Thread.sleep(retryDelayMs(attempt))
-            }
-        }
-    }
-
-    private fun executeMultipartScreenshot(path: String, bytes: ByteArray, forceClose: Boolean) {
-        val boundary = "MDM-${System.currentTimeMillis()}-${attemptNonce()}"
-        val token = credential ?: error("Falta credencial del dispositivo")
-        val initialUrl = buildUrl(path)
-        var currentUrl = initialUrl
-        for (hop in 0 until MAX_REDIRECTS) {
-            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                instanceFollowRedirects = false
-                connectTimeout = CONNECT_TIMEOUT_MS
-                readTimeout = UPLOAD_READ_TIMEOUT_MS
-                doOutput = true
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("Cache-Control", "no-cache")
-                setRequestProperty("User-Agent", userAgentValue())
-                setRequestProperty("X-Agent-Package", BuildConfig.APPLICATION_ID)
-                if (forceClose) setRequestProperty("Connection", "close")
-                if (URL(currentUrl).host.equals(URL(initialUrl).host, ignoreCase = true)) {
-                    setRequestProperty("Authorization", "Bearer $token")
-                }
-                setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-            }
-            try {
-                conn.outputStream.use { output ->
-                    output.write("--$boundary\r\n".toByteArray(Charsets.UTF_8))
-                    output.write("Content-Disposition: form-data; name=\"screen\"; filename=\"kiosk.jpg\"\r\n".toByteArray(Charsets.UTF_8))
-                    output.write("Content-Type: image/jpeg\r\n\r\n".toByteArray(Charsets.UTF_8))
-                    output.write(bytes)
-                    output.write("\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8))
-                }
-                val code = conn.responseCode
-                if (code in REDIRECT_CODES) {
-                    val location = conn.getHeaderField("Location")
-                    if (!location.isNullOrBlank()) {
-                        currentUrl = URL(URL(currentUrl), location).toString()
-                        continue
-                    }
-                }
-                val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: runCatching { conn.inputStream }.getOrNull())
-                val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                if (code !in 200..299) {
-                    throw ServerHttpException(code, formatServerResponseMessage(code, text), parseRetryAfterMs(conn.getHeaderField("Retry-After")))
-                }
-                return
-            } finally {
-                conn.disconnect()
-            }
-        }
-        error("Demasiadas redirecciones HTTP en $initialUrl")
-    }
-
-    fun updateLocation(location: Map<String, Any?>) {
-        val lat = (location["location_latitude"] as? Number)?.toDouble()?.takeIf { it.isFinite() && it in -90.0..90.0 }
-            ?: error("Latitud inválida")
-        val lon = (location["location_longitude"] as? Number)?.toDouble()?.takeIf { it.isFinite() && it in -180.0..180.0 }
-            ?: error("Longitud inválida")
-        val acc = (location["location_accuracy_meters"] as? Number)?.toDouble()?.takeIf { it.isFinite() && it >= 0.0 }
-        val provider = location["location_provider"]?.toString()?.trim()?.take(64)?.takeIf { it.isNotEmpty() }
-        val rawTs = (location["location_timestamp"] as? Number)?.toLong() ?: 0L
-        val ts = if (rawTs > 0L) rawTs else System.currentTimeMillis()
-        request("POST", "/api/v1/device/location", JSONObject()
-            .put("latitude", lat)
-            .put("longitude", lon)
-            .put("accuracy_meters", acc ?: JSONObject.NULL)
-            .put("provider", provider ?: JSONObject.NULL)
-            .put("timestamp", ts), true)
-    }
-
     fun commandStatus(id: String, status: String, error: String? = null, metrics: Map<String, Any?>? = null) {
         val body = buildCommandStatusPayload(id, status, error, metrics)
         request("POST", "/api/v1/device/command/status", body, true)
@@ -476,13 +391,10 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
     companion object {
         private const val CONNECT_TIMEOUT_MS = 12_000
         private const val DEFAULT_READ_TIMEOUT_MS = 25_000
-        private const val UPLOAD_READ_TIMEOUT_MS = 30_000
         private const val DOWNLOAD_READ_TIMEOUT_MS = 60_000
         private const val LIBRARY_READ_TIMEOUT_MS = 120_000
         private const val MAX_REDIRECTS = 5
         private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
-
-        private fun attemptNonce(): Int = java.util.concurrent.ThreadLocalRandom.current().nextInt(1000, 9999)
 
         internal fun parseRetryAfterMs(headerValue: String?): Long? {
             val raw = headerValue?.trim()?.takeIf { it.isNotEmpty() } ?: return null

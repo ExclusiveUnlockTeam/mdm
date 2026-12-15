@@ -20,7 +20,6 @@ import com.mdm.agent.admin.PolicyManager
 import com.mdm.agent.api.MyMDMApi
 import com.mdm.agent.api.ServerHttpException
 import com.mdm.agent.api.models.Policy
-import com.mdm.agent.kiosk.KioskScreenSnapshot
 import com.mdm.agent.library.DeviceLibraryManager
 import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.vpn.BlocklistRepository
@@ -143,25 +142,6 @@ class DeviceSyncManager(private val context: Context) {
         val syncPrefs = appContext.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE)
         return try {
             val api = MyMDMApi(server, credential)
-            val location = runCatching { DeviceLocationTracker.refreshPassiveOrDue(appContext) }
-                .onFailure { Log.w("MDM-EU", "location refresh during sync failed: ${it.message}") }
-                .getOrElse { DeviceLocationTracker.currentMetrics(appContext) }
-            val locationTimestamp = (location["location_timestamp"] as? Number)?.toLong() ?: 0L
-            val lastUploadedTs = syncPrefs.getLong(KEY_LAST_LOCATION_UPLOAD_TS, 0L)
-            if (location["location_latitude"] != null &&
-                location["location_longitude"] != null &&
-                locationTimestamp > lastUploadedTs
-            ) {
-                runCatching {
-                    api.updateLocation(location)
-                    syncPrefs.edit().putLong(KEY_LAST_LOCATION_UPLOAD_TS, locationTimestamp).apply()
-                }.onFailure { Log.w("MDM-EU", "location upload during sync failed: ${it.message}") }
-            }
-            if (powerManager.isInteractive) {
-                if (!KioskScreenSnapshot.captureCurrent()) {
-                    Log.d("MDM-EU", "screen capture skipped because managed screen capture is unavailable")
-                }
-            }
             refreshRemoteDnsIfDue(appContext)
             val telemetry = DeviceTelemetry.collect(appContext)
             val isPaused = PolicyManager(appContext).isPaused()
@@ -238,7 +218,6 @@ class DeviceSyncManager(private val context: Context) {
             val revisionChanged = hasRevisionChanged(serverRevision, current?.revision)
             val changed = heartbeat.optBoolean("policy_changed", false) || organizationChanged || revisionChanged
             val command = heartbeat.optJSONObject("command")
-            KioskScreenSnapshot.uploadPending(appContext, api)
             if (command != null) DeviceCommandExecutor(appContext).execute(command, api)
             Log.i("MDM-EU", "heartbeat ok changed=$changed currentRevision=${current?.revision ?: 0}")
             if (changed || current == null) {
@@ -340,7 +319,6 @@ class DeviceSyncManager(private val context: Context) {
         private const val REMOTE_DNS_SYNC_INTERVAL_MS = 30 * 60 * 1000L
         private const val SYNC_PREFS = "sync_state"
         private const val KEY_CONSECUTIVE_FAILURES = "consecutive_failures"
-        private const val KEY_LAST_LOCATION_UPLOAD_TS = "last_location_upload_ts"
         private const val KEY_PENDING_POLICY_ACK_REV = "pending_policy_ack_rev"
         private const val KEY_LAST_SYNC_ERROR = "last_sync_error"
         private const val KEY_LAST_HTTP_STATUS = "last_http_status"

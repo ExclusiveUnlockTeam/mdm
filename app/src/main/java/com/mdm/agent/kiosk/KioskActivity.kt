@@ -1,6 +1,5 @@
 package com.mdm.agent.kiosk
 
-import android.Manifest
 import android.app.ActivityOptions
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -73,7 +72,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
-import com.google.android.gms.common.api.ResolvableApiException
 import com.mdm.agent.admin.LocalPolicyController
 import com.mdm.agent.admin.PermissionHelper
 import com.mdm.agent.admin.PermissionStep
@@ -118,8 +116,6 @@ import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 class KioskActivity : ComponentActivity() {
@@ -159,13 +155,6 @@ class KioskActivity : ComponentActivity() {
 
     private val foregroundPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        refreshTick++
-        onPermissionStepFinished()
-    }
-
-    private val backgroundLocationLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
     ) {
         refreshTick++
         onPermissionStepFinished()
@@ -673,10 +662,6 @@ class KioskActivity : ComponentActivity() {
                     showUnifiedPermissionsDialog = false
                     startSinglePermissionStep(step)
                 },
-                onOpenRestrictedSettings = {
-                    showUnifiedPermissionsDialog = false
-                    openRestrictedApplicationDetails()
-                },
                 onDismiss = {
                     showUnifiedPermissionsDialog = false
                     permissionBatchQueue = emptyList()
@@ -801,7 +786,6 @@ class KioskActivity : ComponentActivity() {
         super.onResume()
         resumed = true
         currentActivity = WeakReference(this)
-        KioskScreenSnapshot.attach(this)
         val policy = storage.policy()
         val activeKiosk = storage.hasEnrollment() &&
             policy != null &&
@@ -827,7 +811,6 @@ class KioskActivity : ComponentActivity() {
     override fun onPause() {
         resumed = false
         if (currentActivity.get() === this) currentActivity.clear()
-        KioskScreenSnapshot.detach(this)
         super.onPause()
     }
 
@@ -910,36 +893,10 @@ class KioskActivity : ComponentActivity() {
             policyManager.restoreKioskPolicy(storage.policy())
             render()
         }
-        if (requestCode == REQUEST_LOCATION_SETTINGS) {
-            policyManager.restoreKioskPolicy(storage.policy())
-            val message = if (resultCode == RESULT_OK) {
-                "Precisión de ubicación activada. Reintenta la solicitud."
-            } else {
-                "La precisión de ubicación no fue activada."
-            }
-            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-        }
         if (requestCode == REQUEST_INSTALL_SOURCE_SETTINGS) {
             policyManager.restoreKioskPolicy(storage.policy())
             refreshTick++
             onPermissionStepFinished()
-        }
-        if (requestCode == REQUEST_SCREEN_CAPTURE_SETTINGS) {
-            policyManager.restoreKioskPolicy(storage.policy())
-            refreshTick++
-            if (!ManagedScreenCaptureService.isEnabled(this)) {
-                Toast.makeText(
-                    this,
-                    "Si Android bloqueó Accesibilidad, usa «Permitir ajustes restringidos» en la ventana de permisos.",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-            onPermissionStepFinished()
-        }
-        if (requestCode == REQUEST_RESTRICTED_APP_DETAILS) {
-            policyManager.restoreKioskPolicy(storage.policy())
-            refreshTick++
-            openBackgroundScreenCaptureSettings()
         }
     }
 
@@ -1020,7 +977,6 @@ class KioskActivity : ComponentActivity() {
 
     override fun onDestroy() {
         currentWebView?.destroy()
-        KioskScreenSnapshot.detach(this)
         super.onDestroy()
     }
 
@@ -1233,12 +1189,6 @@ class KioskActivity : ComponentActivity() {
                         return
                     }
                 }
-                PermissionStep.BACKGROUND_LOCATION -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && PermissionHelper.needsBackgroundLocation(this)) {
-                        backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-                        return
-                    }
-                }
                 PermissionStep.BATTERY_UNRESTRICTED -> {
                     if (!PermissionHelper.isBatteryUnrestricted(this)) {
                         openBatteryUnrestrictedSettings()
@@ -1255,12 +1205,6 @@ class KioskActivity : ComponentActivity() {
                 PermissionStep.INSTALL_PACKAGES -> {
                     if (!PermissionHelper.isInstallPackagesGranted(this)) {
                         openInstallSourceSettings()
-                        return
-                    }
-                }
-                PermissionStep.ACCESSIBILITY -> {
-                    if (!PermissionHelper.isAccessibilityCaptureGranted(this)) {
-                        openBackgroundScreenCaptureSettings()
                         return
                     }
                 }
@@ -1320,90 +1264,12 @@ class KioskActivity : ComponentActivity() {
         }
     }
 
-    private fun openBackgroundScreenCaptureSettings() {
-        if (policyManager.isDeviceOwner() && !policyManager.permitManagedAccessibilityService()) {
-            Toast.makeText(this, "MDM-EU debe estar autorizado por la política de accesibilidad.", Toast.LENGTH_LONG).show()
-            onPermissionStepFinished()
-            return
-        }
-        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-        val component = intent.resolveActivity(packageManager)
-        if (component == null) {
-            Toast.makeText(this, "Ajuste de captura de pantalla no disponible", Toast.LENGTH_LONG).show()
-            onPermissionStepFinished()
-            return
-        }
-        if (policyManager.isDeviceOwner()) {
-            if (!policyManager.allowTemporaryPackage(component.packageName)) {
-                Toast.makeText(this, "No se pudo autorizar Ajustes en modo kiosco", Toast.LENGTH_LONG).show()
-                onPermissionStepFinished()
-                return
-            }
-            policyManager.exitLockTask(this)
-        }
-        try {
-            @Suppress("DEPRECATION")
-            startActivityForResult(intent, REQUEST_SCREEN_CAPTURE_SETTINGS)
-        } catch (error: Exception) {
-            policyManager.restoreKioskPolicy(storage.policy())
-            Toast.makeText(this, "No se pudo abrir el ajuste: ${error.message}", Toast.LENGTH_LONG).show()
-            onPermissionStepFinished()
-        }
-    }
-
-    private fun openRestrictedApplicationDetails() {
-        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
-        val component = intent.resolveActivity(packageManager)
-        if (component == null) {
-            Toast.makeText(this, "Ficha MDM-EU no disponible", Toast.LENGTH_LONG).show()
-            showUnifiedPermissionsDialog = true
-            return
-        }
-        if (policyManager.isDeviceOwner()) {
-            if (!policyManager.allowTemporaryPackage(component.packageName)) {
-                Toast.makeText(this, "Ficha MDM-EU bloqueada en kiosco", Toast.LENGTH_LONG).show()
-                showUnifiedPermissionsDialog = true
-                return
-            }
-            policyManager.exitLockTask(this)
-        }
-        try {
-            @Suppress("DEPRECATION")
-            startActivityForResult(intent, REQUEST_RESTRICTED_APP_DETAILS)
-        } catch (error: Exception) {
-            policyManager.restoreKioskPolicy(storage.policy())
-            Toast.makeText(this, "No se pudo abrir la ficha: ${error.message}", Toast.LENGTH_LONG).show()
-            showUnifiedPermissionsDialog = true
-        }
-    }
-
     companion object {
         private const val CLOCK_REFRESH_MS = 30_000L
         private const val REQUEST_WIFI_SETTINGS = 2001
-        private const val REQUEST_LOCATION_SETTINGS = 2002
         private const val REQUEST_INSTALL_SOURCE_SETTINGS = 2003
-        private const val REQUEST_SCREEN_CAPTURE_SETTINGS = 2004
-        private const val REQUEST_RESTRICTED_APP_DETAILS = 2005
         private const val ADMIN_SETUP_DELAY_MS = 1_200L
         @Volatile private var currentActivity = WeakReference<KioskActivity>(null)
-
-        fun requestLocationSettingsResolution(resolution: ResolvableApiException): Boolean {
-            val activity = currentActivity.get() ?: return false
-            val completed = CountDownLatch(1)
-            var started = false
-            activity.runOnUiThread {
-                started = runCatching {
-                    check(activity.policyManager.beginLocationConfiguration("com.google.android.gms"))
-                    resolution.startResolutionForResult(activity, REQUEST_LOCATION_SETTINGS)
-                    true
-                }.onFailure {
-                    activity.policyManager.restoreKioskPolicy(activity.storage.policy())
-                    Toast.makeText(activity, "No se pudo abrir ubicación: ${it.message}", Toast.LENGTH_LONG).show()
-                }.getOrDefault(false)
-                completed.countDown()
-            }
-            return completed.await(5, TimeUnit.SECONDS) && started
-        }
 
         fun refreshCurrent() {
             currentActivity.get()?.runOnUiThread { currentActivity.get()?.render() }

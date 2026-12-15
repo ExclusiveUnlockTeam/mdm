@@ -1,6 +1,5 @@
 package com.mdm.agent.maintenance
 
-import android.Manifest
 import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
@@ -89,7 +88,6 @@ import com.mdm.agent.admin.PermissionStep
 import com.mdm.agent.admin.PolicyManager
 import com.mdm.agent.enrollment.EnrollmentManager
 import com.mdm.agent.kiosk.KioskActivity
-import com.mdm.agent.kiosk.ManagedScreenCaptureService
 import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.sync.DeviceSyncManager
 import com.mdm.agent.ui.components.AntiBypassCard
@@ -141,18 +139,7 @@ class AdminActivity : ComponentActivity() {
         refreshTick++
         if (isBatchPermissionFlow) {
             onPermissionStepFinished()
-        } else if (PermissionHelper.needsBackgroundLocation(this)) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-            }
         }
-    }
-
-    private val backgroundLocationLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) {
-        refreshTick++
-        if (isBatchPermissionFlow) onPermissionStepFinished()
     }
 
     private val vpnPermissionLauncher = registerForActivityResult(
@@ -199,17 +186,11 @@ class AdminActivity : ComponentActivity() {
         super.onResume()
         refreshTick++
         if (maintenanceUnlocked && activeSettingsRequest != REQUEST_NONE) {
-            val completedRequest = activeSettingsRequest
             activeSettingsRequest = REQUEST_NONE
             policyManager.restoreKioskPolicy(storage.policy())
             policyManager.enterLockTask(this)
             if (isBatchPermissionFlow) {
                 onPermissionStepFinished()
-            } else {
-                when (completedRequest) {
-                    REQUEST_ACCESSIBILITY -> if (!ManagedScreenCaptureService.isEnabled(this)) showRestrictedSettingsGuide()
-                    REQUEST_APP_DETAILS -> if (!ManagedScreenCaptureService.isEnabled(this)) showAccessibilityRetry()
-                }
             }
         }
     }
@@ -464,7 +445,6 @@ class AdminActivity : ComponentActivity() {
         }
         val allRuntimePermissionsGranted = PermissionHelper.allRuntimePermissionsGranted(this)
         val installSourceAllowed = PermissionHelper.isInstallPackagesGranted(this)
-        val backgroundCaptureAllowed = PermissionHelper.isAccessibilityCaptureGranted(this)
         val batteryUnrestricted = PermissionHelper.isBatteryUnrestricted(this)
         val vpnPrepared = PermissionHelper.isVpnPrepared(this)
         val isDeviceOwner = policyManager.isDeviceOwner()
@@ -592,13 +572,10 @@ class AdminActivity : ComponentActivity() {
                                 policyManager.prepareAgentPermissions()
                             }
                             val missingFg = PermissionHelper.missingForegroundRuntimePermissions(this@AdminActivity)
-                            when {
-                                missingFg.isNotEmpty() -> foregroundPermissionsLauncher.launch(missingFg.toTypedArray())
-                                PermissionHelper.needsBackgroundLocation(this@AdminActivity) &&
-                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
-                                    backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-                                }
-                                else -> Toast.makeText(this@AdminActivity, "Permisos verificados.", Toast.LENGTH_SHORT).show()
+                            if (missingFg.isNotEmpty()) {
+                                foregroundPermissionsLauncher.launch(missingFg.toTypedArray())
+                            } else {
+                                Toast.makeText(this@AdminActivity, "Permisos verificados.", Toast.LENGTH_SHORT).show()
                             }
                             refreshTick++
                         },
@@ -635,18 +612,6 @@ class AdminActivity : ComponentActivity() {
                     granted = batteryUnrestricted,
                     actionLabel = if (!batteryUnrestricted) "Permitir sin restricciones" else null,
                     onAction = { openBatteryUnrestrictedSettings() }
-                )
-            }
-
-            item {
-                PermissionStatusCard(
-                    title = "Captura de pantalla en segundo plano",
-                    description = "Servicio de accesibilidad usado únicamente para captura remota.",
-                    granted = backgroundCaptureAllowed,
-                    actionLabel = if (!backgroundCaptureAllowed) "1. Activar captura" else null,
-                    onAction = { openAccessibilitySettings() },
-                    secondaryLabel = if (!backgroundCaptureAllowed) "2. Permitir ajustes restringidos" else null,
-                    onSecondaryAction = { openApplicationDetails() }
                 )
             }
 
@@ -934,14 +899,6 @@ class AdminActivity : ComponentActivity() {
         openProtectedSettings(intent, REQUEST_INSTALL_SOURCE)
     }
 
-    private fun openAccessibilitySettings() {
-        if (policyManager.isDeviceOwner() && !policyManager.permitManagedAccessibilityService()) {
-            showUnavailable("MDM-EU debe estar autorizado por la política de accesibilidad")
-            return
-        }
-        openProtectedSettings(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), REQUEST_ACCESSIBILITY)
-    }
-
     private fun openApplicationDetails() {
         openProtectedSettings(
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")),
@@ -992,26 +949,6 @@ class AdminActivity : ComponentActivity() {
         }
     }
 
-    private fun showRestrictedSettingsGuide() {
-        AlertDialog.Builder(this)
-            .setTitle("Ajuste restringido por Android")
-            .setMessage(
-                "Abre la ficha de MDM-EU, toca el menú ⋮ arriba a la derecha y selecciona « Permitir ajustes restringidos »."
-            )
-            .setNegativeButton("Más tarde", null)
-            .setPositiveButton("Abrir ficha MDM-EU") { _, _ -> openApplicationDetails() }
-            .show()
-    }
-
-    private fun showAccessibilityRetry() {
-        AlertDialog.Builder(this)
-            .setTitle("Último paso")
-            .setMessage("Vuelve a Accesibilidad y activa « MDM-EU — captura gestionada ».")
-            .setNegativeButton("Más tarde", null)
-            .setPositiveButton("Volver a Accesibilidad") { _, _ -> openAccessibilitySettings() }
-            .show()
-    }
-
     private fun startAllPermissionsFlow() {
         val isOwner = policyManager.isDeviceOwner()
         if (isOwner) {
@@ -1054,12 +991,6 @@ class AdminActivity : ComponentActivity() {
                         return
                     }
                 }
-                PermissionStep.BACKGROUND_LOCATION -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && PermissionHelper.needsBackgroundLocation(this)) {
-                        backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-                        return
-                    }
-                }
                 PermissionStep.BATTERY_UNRESTRICTED -> {
                     if (!PermissionHelper.isBatteryUnrestricted(this)) {
                         openBatteryUnrestrictedSettings()
@@ -1076,12 +1007,6 @@ class AdminActivity : ComponentActivity() {
                 PermissionStep.INSTALL_PACKAGES -> {
                     if (!PermissionHelper.isInstallPackagesGranted(this)) {
                         openInstallSourceSettings()
-                        return
-                    }
-                }
-                PermissionStep.ACCESSIBILITY -> {
-                    if (!PermissionHelper.isAccessibilityCaptureGranted(this)) {
-                        openAccessibilitySettings()
                         return
                     }
                 }
@@ -1129,7 +1054,6 @@ class AdminActivity : ComponentActivity() {
         private const val TAB_CONSOLE_ADB = 3
         private const val TAB_HIDDEN_APPS = 99
         private const val REQUEST_NONE = 0
-        private const val REQUEST_ACCESSIBILITY = 3001
         private const val REQUEST_APP_DETAILS = 3002
         private const val REQUEST_INSTALL_SOURCE = 3003
         private const val REQUEST_DATA_SAVER = 3004

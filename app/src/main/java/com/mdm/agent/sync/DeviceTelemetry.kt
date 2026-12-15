@@ -74,14 +74,6 @@ object DeviceTelemetry {
             .put("wifi_rssi", wifiRssi ?: JSONObject.NULL)
             .put("wifi_link_mbps", wifiLink ?: JSONObject.NULL)
             .put("device_owner", isDeviceOwner)
-        DeviceLocationTracker.currentMetrics(context).forEach { (key, value) ->
-            val safeValue = when (value) {
-                is Double -> value.takeIf { it.isFinite() }
-                is Float -> value.takeIf { it.isFinite() }
-                else -> value
-            }
-            metrics.put(key, safeValue ?: JSONObject.NULL)
-        }
 
         return Snapshot(batteryLevel, charging, volume, (brightness * 100f / 255).roundToInt().coerceIn(0, 100), metrics)
     }

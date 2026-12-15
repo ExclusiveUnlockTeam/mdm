@@ -156,15 +156,10 @@ class PolicyManager(private val context: Context) {
 
     fun prepareAgentPermissions() {
         val permissions = mutableListOf(
-            Manifest.permission.ACCESS_COARSE_LOCATION,
-            Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.READ_PHONE_STATE,
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && PermissionHelper.isNetworkOrVpnActivated(context)) {
             permissions.add(Manifest.permission.NEARBY_WIFI_DEVICES)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            permissions.add(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         }
         permissions.forEach { permission ->
             runCatching {
@@ -176,25 +171,6 @@ class PolicyManager(private val context: Context) {
                 )
             }.onFailure { Log.w("MDM-EU", "permission grant failed for $permission: ${it.message}") }
         }
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                dpm.setLocationEnabled(admin, true)
-            } else {
-                @Suppress("DEPRECATION")
-                dpm.setSecureSetting(admin, Settings.Secure.LOCATION_MODE, Settings.Secure.LOCATION_MODE_HIGH_ACCURACY.toString())
-            }
-        }.onFailure { Log.w("MDM-EU", "location enable failed: ${it.message}") }
-    }
-
-    fun permitManagedAccessibilityService(): Boolean = synchronized(sessionLock) {
-        if (!isDeviceOwner()) return@synchronized false
-        runCatching {
-            val permitted = dpm.getPermittedAccessibilityServices(admin) ?: return@runCatching true
-            if (context.packageName in permitted) return@runCatching true
-            dpm.setPermittedAccessibilityServices(admin, (permitted + context.packageName).distinct())
-        }.onFailure {
-            Log.w("MDM-EU", "accessibility service allowlist failed: ${it.message}")
-        }.getOrDefault(false)
     }
 
     fun enterLockTask(activity: Activity) {
@@ -217,15 +193,7 @@ class PolicyManager(private val context: Context) {
         val packages = dpm.getLockTaskPackages(admin).toMutableSet()
         packages.add(settingsPackage)
         dpm.setLockTaskPackages(admin, packages.toTypedArray())
-        true
-    }
-
-    fun beginLocationConfiguration(settingsPackage: String): Boolean = synchronized(sessionLock) {
-        if (!isDeviceOwner() || isPaused()) return@synchronized false
-        val packages = dpm.getLockTaskPackages(admin).toMutableSet()
-        packages.add(settingsPackage)
-        dpm.setLockTaskPackages(admin, packages.toTypedArray())
-        true
+        return@synchronized true
     }
 
     fun restoreKioskPolicy(policy: Policy?) {

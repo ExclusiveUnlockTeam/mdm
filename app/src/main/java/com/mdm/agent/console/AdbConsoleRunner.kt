@@ -152,7 +152,6 @@ object AdbConsoleRunner {
         "Batería sin restricciones" to "adb shell dumpsys deviceidle whitelist +$packageName",
         "Anti-Bypass segundo plano (AppOps)" to "adb shell cmd appops set $packageName RUN_ANY_IN_BACKGROUND allow",
         "Bucket activo (Anti-Dormido)" to "adb shell am set-standby-bucket $packageName active",
-        "Conceder ubicación precisa" to "adb shell pm grant $packageName android.permission.ACCESS_FINE_LOCATION",
         "Estado Device Policy" to "adb shell dumpsys device_policy",
         "Quitar admin (pruebas)" to "adb shell dpm remove-active-admin $packageName/.admin.AdminReceiver",
     )
