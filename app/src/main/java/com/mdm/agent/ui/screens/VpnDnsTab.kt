@@ -7,9 +7,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,32 +20,30 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -60,8 +57,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -81,11 +80,8 @@ import com.mdm.agent.ui.theme.PgOnAccent
 import com.mdm.agent.ui.theme.PgOnAccentMuted
 import com.mdm.agent.ui.theme.PgOnAccentTile
 import com.mdm.agent.ui.theme.PgSurface
-import com.mdm.agent.ui.theme.PgWarn
-import com.mdm.agent.ui.theme.PgWarnSoft
 import com.mdm.agent.vpn.DnsConfigMode
 import com.mdm.agent.vpn.GuardState
-import com.mdm.agent.vpn.MdmDnsEventSource
 import com.mdm.agent.vpn.MdmDnsLogEntry
 import com.mdm.agent.vpn.MdmDnsLogStore
 import com.mdm.agent.vpn.MdmPackageDnsMonitor
@@ -98,12 +94,21 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private val TerminalBg = Color(0xFF0D141D)
+private val TerminalEntryBg = Color(0xFF131D2B)
+private val TerminalBorder = Color(0xFF223042)
+private val TerminalPrompt = Color(0xFF5CE1E6)
+private val TerminalText = Color(0xFFE6EDF3)
+private val TerminalMuted = Color(0xFF8B99AB)
+private val TerminalDanger = Color(0xFFF87171)
+
 @Composable
 fun VpnDnsTab(
     controller: LocalPolicyController,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val guardSnapshot by GuardState.snapshot.collectAsStateWithLifecycle()
     val mdmLogs by MdmDnsLogStore.entries.collectAsStateWithLifecycle()
@@ -118,6 +123,9 @@ fun VpnDnsTab(
     var dnsFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var mdmTick by remember { mutableIntStateOf(0) }
 
+    val blockedLogs = remember(mdmLogs) {
+        mdmLogs.filter { it.dnsBlocked || it.packageBlocked }
+    }
     val autoBlockedDomains = remember(mdmTick, mdmLogs) { repo.autoMdmDomains() }
 
     LaunchedEffect(Unit) {
@@ -523,9 +531,9 @@ fun VpnDnsTab(
         }
 
         item {
-            MdmDnsLogHeaderCard(
-                autoBlockedDomainsCount = autoBlockedDomains.size,
-                entriesCount = mdmLogs.size,
+            MdmBlockedTerminalCard(
+                blockedLogs = blockedLogs,
+                autoBlockedDomains = autoBlockedDomains,
                 isScanning = isScanningMdm,
                 onScanNow = {
                     scope.launch {
@@ -535,15 +543,20 @@ fun VpnDnsTab(
                         }
                         isScanningMdm = false
                         mdmTick++
-                        dnsFeedback = true to if (found.isEmpty()) {
-                            "Escaneo completado: sin paquetes MDM o IT Admin nuevos."
+                        val blockedCount = found.count { it.dnsBlocked || it.packageBlocked }
+                        dnsFeedback = true to if (blockedCount == 0) {
+                            "Escaneo completado: sin nuevos bloqueos MDM / IT Admin."
                         } else {
-                            val domCount = found.sumOf { it.domains.size }
-                            "Detectados ${found.size} paquetes MDM/IT Admin ($domCount dominios bloqueados automáticamente)."
+                            "Bloqueados automáticamente $blockedCount paquetes/DNS MDM."
                         }
                     }
                 },
-                onClearLog = {
+                onCopy = {
+                    val text = formatTerminalExport(blockedLogs, autoBlockedDomains)
+                    clipboard.setText(AnnotatedString(text))
+                    Toast.makeText(context, "Log de bloqueos copiado.", Toast.LENGTH_SHORT).show()
+                },
+                onClear = {
                     scope.launch {
                         withContext(Dispatchers.IO) {
                             MdmDnsLogStore.clear(context)
@@ -553,75 +566,20 @@ fun VpnDnsTab(
                 }
             )
         }
-
-        if (mdmLogs.isEmpty()) {
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = PgSurface),
-                    border = BorderStroke(1.dp, PgLine),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 640.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Surface(
-                            color = PgOkSoft,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.size(44.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Security,
-                                contentDescription = "Protección DNS MDM activa",
-                                tint = PgOk,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-                        Text(
-                            text = "Sin intentos MDM / IT Admin registrados",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Cualquier paquete de MDM, IT Admin o Device Admin que intente instalarse o consultar DNS será registrado aquí y bloqueado automáticamente.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = PgMuted
-                        )
-                    }
-                }
-            }
-        } else {
-            items(mdmLogs, key = { it.id }) { entry ->
-                MdmDnsLogEntryCard(
-                    entry = entry,
-                    onAllow = {
-                        scope.launch {
-                            withContext(Dispatchers.IO) {
-                                MdmPackageDnsMonitor.allowEntry(context, entry)
-                            }
-                            mdmTick++
-                        }
-                    }
-                )
-            }
-        }
     }
 }
 
 @Composable
-private fun MdmDnsLogHeaderCard(
-    autoBlockedDomainsCount: Int,
-    entriesCount: Int,
+private fun MdmBlockedTerminalCard(
+    blockedLogs: List<MdmDnsLogEntry>,
+    autoBlockedDomains: List<String>,
     isScanning: Boolean,
     onScanNow: () -> Unit,
-    onClearLog: () -> Unit,
+    onCopy: () -> Unit,
+    onClear: () -> Unit,
 ) {
+    val hasBlockedOutput = blockedLogs.isNotEmpty() || autoBlockedDomains.isNotEmpty()
+
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = PgSurface),
@@ -632,103 +590,158 @@ private fun MdmDnsLogHeaderCard(
             .testTag("mdm_dns_log_card")
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Surface(
-                        color = PgDangerSoft,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Block,
-                            contentDescription = "Auto-bloqueo MDM / IT Admin",
-                            tint = PgDanger,
-                            modifier = Modifier.padding(8.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Terminal,
+                        contentDescription = "Terminal de bloqueos DNS",
+                        tint = PgAccent,
+                        modifier = Modifier.size(22.dp)
+                    )
                     Column {
                         Text(
-                            text = "Log DNS · MDM / IT Admin",
+                            text = "Log Terminal · Bloqueados",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Auto-bloqueo de paquetes e intentos de instalación",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "${autoBlockedDomains.size} DNS bloqueados · MDM / IT Admin",
+                            style = MaterialTheme.typography.labelSmall,
                             color = PgMuted
                         )
                     }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (autoBlockedDomainsCount > 0) PgDangerSoft else PgOkSoft
-                ) {
-                    Text(
-                        text = "$autoBlockedDomainsCount DNS bloqueados",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (autoBlockedDomainsCount > 0) PgDanger else PgOk,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedButton(
-                    enabled = !isScanning,
-                    onClick = onScanNow,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("scan_mdm_dns_button")
-                ) {
-                    if (isScanning) {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    IconButton(
+                        enabled = !isScanning,
+                        onClick = onScanNow,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("scan_mdm_dns_button")
+                    ) {
+                        if (isScanning) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Escanear paquetes MDM / IT Admin"
+                            )
+                        }
+                    }
+                    IconButton(
+                        enabled = hasBlockedOutput,
+                        onClick = onCopy,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("copy_mdm_dns_log_button")
+                    ) {
                         Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Escanear paquetes MDM / IT Admin",
-                            modifier = Modifier.size(18.dp)
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "Copiar log bloqueado"
                         )
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (isScanning) "Escaneando…" else "Escanear paquetes")
-                }
-
-                if (entriesCount > 0) {
-                    TextButton(
-                        onClick = onClearLog,
+                    IconButton(
+                        enabled = blockedLogs.isNotEmpty(),
+                        onClick = onClear,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("clear_mdm_dns_log_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Limpiar log",
-                            modifier = Modifier.size(18.dp)
+                            imageVector = Icons.Rounded.DeleteSweep,
+                            contentDescription = "Limpiar log"
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Limpiar")
+                    }
+                }
+            }
+
+            Surface(
+                color = TerminalBg,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, TerminalBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "$ mdm-dns-guard --only-blocked --auto-block",
+                        fontFamily = JetBrainsMonoFamily,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TerminalPrompt,
+                        fontWeight = FontWeight.SemiBold
+                    )
+
+                    if (!hasBlockedOutput) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "[0 bloqueados] Esperando intentos MDM / IT Admin o DNS bloqueados...",
+                                fontFamily = JetBrainsMonoFamily,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TerminalMuted
+                            )
+                        }
+                    } else {
+                        blockedLogs.forEach { entry ->
+                            TerminalBlockedRow(entry = entry)
+                        }
+
+                        val loggedDomains = remember(blockedLogs) {
+                            blockedLogs.flatMap { it.domains }.toSet()
+                        }
+                        val extraDomains = remember(autoBlockedDomains, loggedDomains) {
+                            autoBlockedDomains.filterNot { it in loggedDomains }
+                        }
+                        if (extraDomains.isNotEmpty()) {
+                            Surface(
+                                color = TerminalEntryBg,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "[AUTO-BLOCK] Lista activa de dominios bloqueados",
+                                        fontFamily = JetBrainsMonoFamily,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TerminalDanger,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    extraDomains.forEach { domain ->
+                                        Text(
+                                            text = "  ├─ ✕ $domain",
+                                            fontFamily = JetBrainsMonoFamily,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TerminalText
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -736,150 +749,71 @@ private fun MdmDnsLogHeaderCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MdmDnsLogEntryCard(
-    entry: MdmDnsLogEntry,
-    onAllow: () -> Unit,
-) {
+private fun TerminalBlockedRow(entry: MdmDnsLogEntry) {
     val timeText = remember(entry.timestampMs) {
-        SimpleDateFormat("dd/MM HH:mm:ss", Locale.getDefault()).format(Date(entry.timestampMs))
+        SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(entry.timestampMs))
     }
+    val targetLabel = entry.packageName ?: entry.appLabel
 
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = PgSurface),
-        border = BorderStroke(1.dp, PgDanger.copy(alpha = 0.35f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .widthIn(max = 640.dp)
+    Surface(
+        color = TerminalEntryBg,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = entry.appLabel,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = PgInk
-                    )
-                    if (!entry.packageName.isNullOrBlank()) {
-                        Text(
-                            text = entry.packageName,
-                            fontFamily = JetBrainsMonoFamily,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = PgMuted
-                        )
-                    }
-                }
+            Text(
+                text = "[$timeText] BLOQUEADO · $targetLabel",
+                fontFamily = JetBrainsMonoFamily,
+                style = MaterialTheme.typography.labelMedium,
+                color = TerminalDanger,
+                fontWeight = FontWeight.SemiBold
+            )
+            if (entry.packageBlocked && !entry.packageName.isNullOrBlank()) {
                 Text(
-                    text = timeText,
+                    text = "  ├─ pkg: ${entry.packageName} (bloqueado)",
                     fontFamily = JetBrainsMonoFamily,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = PgMuted
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TerminalMuted
                 )
             }
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                val sourceColor = when (entry.source) {
-                    MdmDnsEventSource.INSTALL_ATTEMPT -> PgWarnSoft to PgWarn
-                    MdmDnsEventSource.PACKAGE_SCAN -> PgAccentSoft to PgAccent
-                    MdmDnsEventSource.LIVE_DNS -> PgDangerSoft to PgDanger
-                }
-                Surface(color = sourceColor.first, shape = RoundedCornerShape(999.dp)) {
-                    Text(
-                        text = entry.source.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = sourceColor.second,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-
-                if (entry.dnsBlocked) {
-                    Surface(color = PgDangerSoft, shape = RoundedCornerShape(999.dp)) {
-                        Text(
-                            text = "DNS BLOQUEADO AUTO",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = PgDanger,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-
-                if (entry.packageBlocked) {
-                    Surface(color = PgDangerSoft, shape = RoundedCornerShape(999.dp)) {
-                        Text(
-                            text = "PAQUETE BLOQUEADO",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = PgDanger,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-
-            Surface(
-                color = PgKeyBg,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, PgLine),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (entry.domains.isEmpty()) {
-                        Text(
-                            text = "Sin dominios externos expuestos todavía (monitoreo DNS activo).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = PgMuted
-                        )
-                    } else {
-                        val previewLimit = 12
-                        entry.domains.take(previewLimit).forEach { domain ->
-                            Text(
-                                text = "✕ $domain",
-                                fontFamily = JetBrainsMonoFamily,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = PgDanger
-                            )
-                        }
-                        if (entry.domains.size > previewLimit) {
-                            Text(
-                                text = "+${entry.domains.size - previewLimit} dominios más bloqueados",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = PgMuted
-                            )
-                        }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                TextButton(
-                    onClick = onAllow,
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Text("Permitir")
-                }
+            entry.domains.forEachIndexed { index, domain ->
+                val branch = if (index == entry.domains.lastIndex) "└─" else "├─"
+                Text(
+                    text = "  $branch ✕ $domain",
+                    fontFamily = JetBrainsMonoFamily,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TerminalText
+                )
             }
         }
+    }
+}
+
+private fun formatTerminalExport(
+    blockedLogs: List<MdmDnsLogEntry>,
+    autoBlockedDomains: List<String>,
+): String = buildString {
+    val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+    appendLine("$ mdm-dns-guard --only-blocked --auto-block")
+    blockedLogs.forEach { entry ->
+        val ts = fmt.format(Date(entry.timestampMs))
+        val target = entry.packageName ?: entry.appLabel
+        appendLine("[$ts] BLOQUEADO · $target")
+        if (entry.packageBlocked && !entry.packageName.isNullOrBlank()) {
+            appendLine("  ├─ pkg: ${entry.packageName} (bloqueado)")
+        }
+        entry.domains.forEachIndexed { idx, domain ->
+            val branch = if (idx == entry.domains.lastIndex) "└─" else "├─"
+            appendLine("  $branch ✕ $domain")
+        }
+    }
+    val loggedDomains = blockedLogs.flatMap { it.domains }.toSet()
+    autoBlockedDomains.filterNot { it in loggedDomains }.forEach { domain ->
+        appendLine("[AUTO-BLOCK] ✕ $domain")
     }
 }
 
