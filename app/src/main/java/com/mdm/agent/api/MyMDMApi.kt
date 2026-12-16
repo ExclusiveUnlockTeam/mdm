@@ -40,7 +40,13 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         return details.deviceId to (details.deviceToken to details.policy)
     }
 
-    fun enrollDetailed(token: String): EnrollApiResponse {
+    fun enrollDetailed(
+        token: String,
+        imei: String? = null,
+        imei2: String? = null,
+    ): EnrollApiResponse {
+        val cleanImei = imei?.trim()?.takeIf { it.length == 15 && it.all(Char::isDigit) }
+        val cleanImei2 = imei2?.trim()?.takeIf { it.length == 15 && it.all(Char::isDigit) && it != cleanImei }
         val body = JSONObject()
             .put("enrollment_token", token)
             .put("manufacturer", Build.MANUFACTURER ?: "")
@@ -50,6 +56,8 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
             .put("agent_version", BuildConfig.VERSION_NAME)
             .put("version_code", BuildConfig.VERSION_CODE.coerceAtLeast(0))
             .put("serial_number", serialNumber()?.take(255) ?: JSONObject.NULL)
+            .put("imei", cleanImei ?: JSONObject.NULL)
+            .put("imei2", cleanImei2 ?: JSONObject.NULL)
         val json = request("POST", "/api/v1/device/enroll", body, false)
         val deviceId = json.optString("device_id").takeIf { it.isNotBlank() && it != "null" }
             ?: json.optString("id").takeIf { it.isNotBlank() && it != "null" }

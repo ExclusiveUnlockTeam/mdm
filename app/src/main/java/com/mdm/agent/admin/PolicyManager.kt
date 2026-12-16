@@ -232,6 +232,28 @@ class PolicyManager(private val context: Context) {
         true
     }
 
+    fun enableAdbDuringEnrollment(): Pair<Boolean, String> = synchronized(sessionLock) {
+        com.mdm.agent.console.AdbConsoleRunner.enableAdbViaDeviceOwner(context)
+    }
+
+    fun clearConfigurationOnCancelledEnrollment() = synchronized(sessionLock) {
+        runCatching {
+            context.getSharedPreferences("kiosk_session", Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .commit()
+        }
+        if (isDeviceOwner()) {
+            runCatching { dpm.setLockTaskPackages(admin, emptyArray()) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching { dpm.setUserControlDisabledPackages(admin, emptyList()) }
+            }
+            runCatching { dpm.setUninstallBlocked(admin, context.packageName, false) }
+            runCatching { dpm.setOrganizationName(admin, null) }
+        }
+        clearPersistentHome()
+    }
+
     fun reboot() {
         check(isDeviceOwner()) { "MDM-EU debe ser Device Owner" }
         dpm.reboot(admin)

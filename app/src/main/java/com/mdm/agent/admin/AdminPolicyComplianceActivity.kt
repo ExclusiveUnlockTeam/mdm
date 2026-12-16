@@ -1,8 +1,6 @@
 package com.mdm.agent.admin
 
-import android.app.admin.DevicePolicyManager
 import android.os.Bundle
-import android.os.UserManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -19,13 +17,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,36 +43,43 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mdm.agent.api.MyMDMApi
-import com.mdm.agent.ui.theme.PgDangerSoft
+import com.mdm.agent.console.AdbConsoleRunner
+import com.mdm.agent.enrollment.EnrollmentManager
+import com.mdm.agent.storage.SecureStorage
+import com.mdm.agent.sync.DeviceSyncService
 import com.mdm.agent.ui.theme.MdmeuTheme
 import com.mdm.agent.ui.theme.PgAccent
 import com.mdm.agent.ui.theme.PgBg
 import com.mdm.agent.ui.theme.PgDanger
+import com.mdm.agent.ui.theme.PgDangerSoft
 import com.mdm.agent.ui.theme.PgLine
 import com.mdm.agent.ui.theme.PgOk
 import com.mdm.agent.ui.theme.PgOkSoft
+import com.mdm.agent.ui.theme.PgOnAccent
 import com.mdm.agent.ui.theme.PgSurface
-import com.mdm.agent.vpn.Prefs
+import com.mdm.agent.vpn.MdmPackageDnsMonitor
 import kotlin.concurrent.thread
 
 class AdminPolicyComplianceActivity : ComponentActivity() {
-    private var statusText by mutableStateOf("Bloqueando restablecimiento e inscribiendo dispositivo en MDM-EU…")
+    private var statusText by mutableStateOf("Validando inscripción en MDM-EU…")
     private var errorText by mutableStateOf<String?>(null)
+    private var canRetry by mutableStateOf(false)
     private var isBusy by mutableStateOf(true)
     private var enrollmentReady by mutableStateOf(false)
     private var adbChoiceConfirmed by mutableStateOf(false)
     private var adbEnabled by mutableStateOf(false)
     private var adbStatusMessage by mutableStateOf<String?>(null)
     private var adbErrorMessage by mutableStateOf<String?>(null)
+    private var inMemoryExtras: ProvisioningExtras? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setFinishOnTouchOutside(false)
-        ProvisioningExtrasStore.fromIntent(intent)?.let { ProvisioningExtrasStore.save(this, it) }
-        // Lock down core anti-reset restrictions immediately without blocking UI thread or Setup Wizard helpers.
-        AntiResetGuard.activateBasicRestrictionsOnly(this)
-        val initialAdb = com.mdm.agent.console.AdbConsoleRunner.verifyAdbStatus(this)
+        inMemoryExtras = ProvisioningExtrasStore.fromIntent(intent) ?: ProvisioningExtrasStore.load(this)
+        inMemoryExtras?.let { ProvisioningExtrasStore.save(this, it) }
+
+        val initialAdb = AdbConsoleRunner.verifyAdbStatus(this)
         if (initialAdb.isReadyForAdb) {
             adbEnabled = true
             adbStatusMessage = "ADB ya verificado activo (adb_enabled = 1)."
@@ -83,7 +88,9 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
         setContent {
             MdmeuTheme {
                 BackHandler(enabled = true) {
-                    // Never allow Back during ADMIN_POLICY_COMPLIANCE: returning RESULT_CANCELED triggers OEM factory reset.
+                    if (!isBusy && errorText != null) {
+                        cancelEnrollmentAndFinish()
+                    }
                 }
                 Box(
                     modifier = Modifier
@@ -108,10 +115,13 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
                             Icon(
                                 imageVector = Icons.Rounded.Shield,
                                 contentDescription = null,
-                                tint = PgAccent,
+                                tint = if (errorText != null) PgDanger else PgAccent,
                                 modifier = Modifier.size(36.dp)
                             )
-                            Text("Configuración MDM-EU", style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                text = if (errorText != null) "Enrollment cancelado" else "Configuración MDM-EU",
+                                style = MaterialTheme.typography.titleLarge
+                            )
                             if (isBusy) {
                                 CircularProgressIndicator(modifier = Modifier.size(30.dp))
                             }
@@ -122,98 +132,100 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
                                 textAlign = TextAlign.Center
                             )
 
-                            Surface(
-                                color = PgBg,
-                                shape = RoundedCornerShape(16.dp),
-                                border = BorderStroke(1.dp, PgLine),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                            if (errorText == null) {
+                                Surface(
+                                    color = PgBg,
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = BorderStroke(1.dp, PgLine),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Terminal,
-                                            contentDescription = null,
-                                            tint = PgAccent,
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Terminal,
+                                                contentDescription = null,
+                                                tint = PgAccent,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "Opción de depuración ADB",
+                                                style = MaterialTheme.typography.titleSmall
+                                            )
+                                        }
                                         Text(
-                                            text = "Opción de depuración ADB",
-                                            style = MaterialTheme.typography.titleSmall
+                                            text = "Puedes activar ADB durante el enrollment o presionar SKIP para continuar.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                    }
-                                    Text(
-                                        text = "Puedes activar ADB antes de finalizar o presionar SKIP para continuar con el enrollment.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
 
-                                    if (adbStatusMessage != null) {
-                                        Surface(
-                                            color = PgOkSoft,
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text(
-                                                text = adbStatusMessage!!,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = PgOk,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                            )
+                                        if (adbStatusMessage != null) {
+                                            Surface(
+                                                color = PgOkSoft,
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    text = adbStatusMessage!!,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = PgOk,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                )
+                                            }
                                         }
-                                    }
-                                    if (adbErrorMessage != null) {
-                                        Surface(
-                                            color = PgDangerSoft,
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text(
-                                                text = adbErrorMessage!!,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = PgDanger,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                            )
+                                        if (adbErrorMessage != null) {
+                                            Surface(
+                                                color = PgDangerSoft,
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    text = adbErrorMessage!!,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = PgDanger,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                )
+                                            }
                                         }
-                                    }
 
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Button(
-                                            onClick = { enableAdbAndContinue() },
-                                            enabled = !adbEnabled,
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("compliance_enable_adb_button")
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            Text(
-                                                text = "ENABLE ADB",
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        OutlinedButton(
-                                            onClick = { skipAdbAndContinue() },
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("compliance_skip_adb_button")
-                                        ) {
-                                            Text(
-                                                text = "SKIP",
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            Button(
+                                                onClick = { enableAdbAndContinue() },
+                                                enabled = !adbEnabled,
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("compliance_enable_adb_button")
+                                            ) {
+                                                Text(
+                                                    text = "ENABLE ADB",
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            OutlinedButton(
+                                                onClick = { skipAdbAndContinue() },
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("compliance_skip_adb_button")
+                                            ) {
+                                                Text(
+                                                    text = "SKIP",
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -222,22 +234,30 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
                             if (!isBusy && errorText != null) {
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Button(
-                                    onClick = { enroll() },
+                                    onClick = { cancelEnrollmentAndFinish() },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = PgDanger,
+                                        contentColor = PgOnAccent
+                                    ),
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .minimumInteractiveComponentSize()
+                                        .testTag("compliance_cancel_enrollment_button")
                                 ) {
-                                    Text("Reintentar")
+                                    Text("Cancelar enrollment")
                                 }
-                                OutlinedButton(
-                                    onClick = { completeCompliance() },
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .minimumInteractiveComponentSize()
-                                ) {
-                                    Text("Continuar y enrolar después")
+                                if (canRetry) {
+                                    OutlinedButton(
+                                        onClick = { enroll() },
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("compliance_retry_enrollment_button")
+                                    ) {
+                                        Text("Reintentar conexión")
+                                    }
                                 }
                             }
                         }
@@ -250,7 +270,7 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
     }
 
     private fun enableAdbAndContinue() {
-        val (ok, message) = com.mdm.agent.console.AdbConsoleRunner.enableAdbViaDeviceOwner(this)
+        val (ok, message) = PolicyManager(this).enableAdbDuringEnrollment()
         if (ok) {
             adbEnabled = true
             adbErrorMessage = null
@@ -262,7 +282,7 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
                 statusText = "ADB habilitado y verificado. Completando inscripción en MDM-EU…"
             }
         } else {
-            adbEnabled = com.mdm.agent.console.AdbConsoleRunner.verifyAdbStatus(this).isReadyForAdb
+            adbEnabled = AdbConsoleRunner.verifyAdbStatus(this).isReadyForAdb
             adbErrorMessage = message
         }
     }
@@ -279,16 +299,32 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
         }
     }
 
+    private fun cancelEnrollmentAndFinish() {
+        val appContext = applicationContext
+        thread {
+            EnrollmentManager(appContext).cancelFailedEnrollment()
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    setResult(RESULT_CANCELED)
+                    finish()
+                }
+            }
+        }
+    }
+
     private fun completeCompliance() {
         val appContext = applicationContext
+        val storage = SecureStorage(appContext)
+        if (!storage.hasEnrollment()) {
+            cancelEnrollmentAndFinish()
+            return
+        }
         AntiResetGuard.activateBasicRestrictionsOnly(appContext)
         thread {
-            val storage = com.mdm.agent.storage.SecureStorage(appContext)
-            if (storage.hasEnrollment()) {
-                storage.policy()?.let { PolicyManager(appContext).apply(it, launchKiosk = false) }
-                com.mdm.agent.sync.DeviceSyncService.start(appContext)
-            }
+            storage.policy()?.let { PolicyManager(appContext).apply(it, launchKiosk = false) }
+            DeviceSyncService.start(appContext)
             AntiResetGuard.activateQrAntiResetLock(appContext)
+            MdmPackageDnsMonitor.scanAllPackagesAndSessions(appContext)
             AntiBypassManager.enforce(appContext)
         }
         if (!isFinishing && !isDestroyed) {
@@ -300,17 +336,31 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
     private fun enroll() {
         isBusy = true
         errorText = null
+        canRetry = false
         enrollmentReady = false
-        statusText = "Protegiendo dispositivo contra restablecimiento e inscribiendo en MDM-EU…"
+        statusText = "Validando dispositivo y token con el servidor MDM-EU…"
+        val extrasSnapshot = inMemoryExtras
         thread {
             try {
-                AntiResetGuard.activateBasicRestrictionsOnly(applicationContext)
-                // Retry briefly in case post-QR Wi-Fi connection is still completing DHCP/DNS.
+                if (extrasSnapshot != null && ProvisioningExtrasStore.load(applicationContext) == null) {
+                    ProvisioningExtrasStore.save(applicationContext, extrasSnapshot)
+                }
                 val enrolledPolicy = try {
                     ProvisioningRunner.runIfNeeded(applicationContext, activateKiosk = false)
-                } catch (_: Exception) {
+                } catch (firstError: Exception) {
+                    if (EnrollmentManager.isFatalEnrollmentRejection(firstError)) {
+                        throw firstError
+                    }
+                    // Retry once briefly in case post-QR Wi-Fi connection is still completing DHCP/DNS.
                     Thread.sleep(2000L)
+                    if (extrasSnapshot != null && ProvisioningExtrasStore.load(applicationContext) == null) {
+                        ProvisioningExtrasStore.save(applicationContext, extrasSnapshot)
+                    }
                     ProvisioningRunner.runIfNeeded(applicationContext, activateKiosk = false)
+                }
+                val hasEnrollment = SecureStorage(applicationContext).hasEnrollment()
+                if (!hasEnrollment) {
+                    error("No se recibieron credenciales válidas del servidor.")
                 }
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
@@ -328,12 +378,16 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
                     }
                 }
             } catch (e: Exception) {
-                AntiResetGuard.activateBasicRestrictionsOnly(applicationContext)
+                EnrollmentManager(applicationContext).cancelFailedEnrollment()
+                val fatal = EnrollmentManager.isFatalEnrollmentRejection(e)
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
+                        setResult(RESULT_CANCELED)
                         isBusy = false
-                        val clean = MyMDMApi.cleanExceptionMessage(e, "No se pudo completar la inscripción.")
-                        errorText = "Error de inscripción: $clean\n\nLa protección anti-restablecimiento ya quedó activa. Puedes reintentar o continuar."
+                        enrollmentReady = false
+                        canRetry = !fatal && extrasSnapshot != null
+                        val clean = MyMDMApi.cleanExceptionMessage(e, "Token inválido o dispositivo no registrado.")
+                        errorText = "$clean\n\nEl enrollment fue cancelado y no se aplicó ninguna configuración en el equipo."
                     }
                 }
             }

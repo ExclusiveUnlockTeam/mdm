@@ -39,7 +39,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -95,7 +94,7 @@ import com.mdm.agent.ui.components.EnrollmentCard
 import com.mdm.agent.ui.screens.AppNetworkFirewallTab
 import com.mdm.agent.ui.screens.ConsoleAdbTab
 import com.mdm.agent.ui.screens.RestrictionsTab
-import com.mdm.agent.ui.screens.VpnDnsTab
+import com.mdm.agent.ui.screens.CompactVpnDnsTopBar
 import com.mdm.agent.vpn.Prefs
 import com.mdm.agent.ui.theme.JetBrainsMonoFamily
 import com.mdm.agent.ui.theme.LocalBrandStyle
@@ -256,10 +255,10 @@ class AdminActivity : ComponentActivity() {
                 val isDeviceOwner = policyManager.isDeviceOwner()
                 val effectiveTab = if (!isDeviceOwner && selectedAdminTab == TAB_RESTRICTIONS) TAB_GENERAL else selectedAdminTab
                 Column(modifier = Modifier.weight(1f)) {
+                    CompactVpnDnsTopBar(controller = localController)
                     Box(modifier = Modifier.weight(1f)) {
                         when (effectiveTab) {
                             TAB_GENERAL -> MaintenanceDashboardScreen(tick)
-                            TAB_VPN_DNS -> VpnDnsTab(controller = localController)
                             TAB_RESTRICTIONS -> RestrictionsTab(controller = localController)
                             else -> ConsoleAdbTab(isDeviceOwner = isDeviceOwner)
                         }
@@ -270,7 +269,6 @@ class AdminActivity : ComponentActivity() {
                     ) {
                         val tabs = buildList {
                             add(Triple(TAB_GENERAL, "General", Icons.Rounded.Home))
-                            add(Triple(TAB_VPN_DNS, "VPN / DNS", Icons.Rounded.Dns))
                             if (isDeviceOwner) {
                                 add(Triple(TAB_RESTRICTIONS, "Restricciones", Icons.Rounded.Security))
                             }
@@ -1049,7 +1047,6 @@ class AdminActivity : ComponentActivity() {
         const val EXTRA_OPEN_APPS = "open_apps_section"
         const val EXTRA_OPEN_CONSOLE_ADB = "open_console_adb_section"
         private const val TAB_GENERAL = 0
-        private const val TAB_VPN_DNS = 1
         private const val TAB_RESTRICTIONS = 2
         private const val TAB_CONSOLE_ADB = 3
         private const val TAB_HIDDEN_APPS = 99

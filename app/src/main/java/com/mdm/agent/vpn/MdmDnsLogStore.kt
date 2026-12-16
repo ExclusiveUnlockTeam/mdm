@@ -1,9 +1,6 @@
 package com.mdm.agent.vpn
 
 import android.content.Context
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 
 enum class MdmDnsEventSource(val label: String) {
@@ -31,12 +28,9 @@ object MdmDnsLogStore {
     @Volatile private var loaded = false
     private val buffer = ArrayList<MdmDnsLogEntry>()
 
-    private val _entries = MutableStateFlow<List<MdmDnsLogEntry>>(emptyList())
-    val entries: StateFlow<List<MdmDnsLogEntry>> = _entries.asStateFlow()
-
     fun loadIfNeeded(context: Context): List<MdmDnsLogEntry> {
         synchronized(lock) {
-            if (loaded) return _entries.value
+            if (loaded) return buffer.toList()
             val file = File(context.applicationContext.filesDir, FILE_NAME)
             val parsed = if (file.isFile) {
                 runCatching { decodeJson(file.readText()) }.getOrDefault(emptyList())
@@ -46,9 +40,7 @@ object MdmDnsLogStore {
             buffer.clear()
             buffer.addAll(parsed.take(MAX_ENTRIES))
             loaded = true
-            val snapshot = buffer.toList()
-            _entries.value = snapshot
-            return snapshot
+            return buffer.toList()
         }
     }
 
@@ -102,41 +94,7 @@ object MdmDnsLogStore {
                 buffer.removeAt(buffer.lastIndex)
             }
             persistLocked(context.applicationContext)
-            _entries.value = buffer.toList()
             return entry
-        }
-    }
-
-    fun removeDomainOrPackage(context: Context, packageName: String?, domain: String?) {
-        synchronized(lock) {
-            loadIfNeeded(context)
-            val normDomain = domain?.let { DomainMatcher.normalize(it) }
-            val cleanPkg = packageName?.trim()?.ifBlank { null }
-            val iterator = buffer.listIterator()
-            while (iterator.hasNext()) {
-                val item = iterator.next()
-                if (cleanPkg != null && item.packageName.equals(cleanPkg, ignoreCase = true)) {
-                    iterator.remove()
-                } else if (normDomain != null && normDomain in item.domains) {
-                    val remaining = item.domains.filterNot { it == normDomain }
-                    if (remaining.isEmpty() && item.packageName == null) {
-                        iterator.remove()
-                    } else {
-                        iterator.set(item.copy(domains = remaining))
-                    }
-                }
-            }
-            persistLocked(context.applicationContext)
-            _entries.value = buffer.toList()
-        }
-    }
-
-    fun clear(context: Context) {
-        synchronized(lock) {
-            buffer.clear()
-            loaded = true
-            persistLocked(context.applicationContext)
-            _entries.value = emptyList()
         }
     }
 

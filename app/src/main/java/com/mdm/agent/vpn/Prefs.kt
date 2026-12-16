@@ -43,18 +43,6 @@ class Prefs(context: Context) {
         get() = prefs.getString("manual_dns_resolved_ip", "") ?: ""
         set(value) { prefs.edit().putString("manual_dns_resolved_ip", value.trim()).commit() }
 
-    var listAds: Boolean
-        get() = prefs.getBoolean("list_ads", false)
-        set(value) { prefs.edit().putBoolean("list_ads", value).commit() }
-
-    var listTrackers: Boolean
-        get() = prefs.getBoolean("list_trackers", true)
-        set(value) { prefs.edit().putBoolean("list_trackers", value).commit() }
-
-    var listAdult: Boolean
-        get() = prefs.getBoolean("list_adult", false)
-        set(value) { prefs.edit().putBoolean("list_adult", value).commit() }
-
     var interceptHardcodedDns: Boolean
         get() = prefs.getBoolean("intercept_hardcoded_dns", true)
         set(value) { prefs.edit().putBoolean("intercept_hardcoded_dns", value).commit() }

@@ -7,12 +7,17 @@ import android.os.Bundle
 import android.os.Parcelable
 import android.os.PersistableBundle
 
-data class ProvisioningExtras(val serverUrl: String, val enrollmentToken: String)
+data class ProvisioningExtras(
+    val serverUrl: String,
+    val enrollmentToken: String,
+    val enableAdb: Boolean = false
+)
 
 object ProvisioningExtrasStore {
     private const val PREFS = "mdm_provisioning"
     private const val SERVER_URL = "server_url"
     private const val ENROLLMENT_TOKEN = "enrollment_token"
+    private const val ENABLE_ADB = "enable_adb"
 
     // Claves que llegan en el QR de aprovisionamiento (com.mdm.agent y variantes estándar).
     private val SERVER_URL_KEYS = listOf(
@@ -28,6 +33,12 @@ object ProvisioningExtrasStore {
         "enroll_token",
         "enrollmentToken",
         "token"
+    )
+    private val ENABLE_ADB_KEYS = listOf(
+        "com.mdm.agent.ENABLE_ADB",
+        "enable_adb",
+        "enableAdb",
+        "adb_enabled"
     )
 
     fun fromIntent(intent: Intent): ProvisioningExtras? {
@@ -69,6 +80,7 @@ object ProvisioningExtrasStore {
             .edit()
             .putString(SERVER_URL, extras.serverUrl)
             .putString(ENROLLMENT_TOKEN, extras.enrollmentToken)
+            .putBoolean(ENABLE_ADB, extras.enableAdb)
             .commit()
     }
 
@@ -77,7 +89,8 @@ object ProvisioningExtrasStore {
         val serverUrl = prefs.getString(SERVER_URL, null)?.takeIf { it.isNotBlank() }
             ?: com.mdm.agent.enrollment.EnrollmentManager.DEFAULT_SERVER_URL
         val token = prefs.getString(ENROLLMENT_TOKEN, null)
-        return if (!token.isNullOrBlank()) ProvisioningExtras(serverUrl, token) else null
+        val enableAdb = prefs.getBoolean(ENABLE_ADB, false)
+        return if (!token.isNullOrBlank()) ProvisioningExtras(serverUrl, token, enableAdb) else null
     }
 
     fun clear(context: Context) {
@@ -91,7 +104,10 @@ object ProvisioningExtrasStore {
         val token = TOKEN_KEYS.firstNotNullOfOrNull { key ->
             readBundleValueAsString(bundle, key)
         }
-        return if (!token.isNullOrBlank()) ProvisioningExtras(serverUrl, token) else null
+        val enableAdb = ENABLE_ADB_KEYS.firstNotNullOfOrNull { key ->
+            readBundleValueAsString(bundle, key)?.toBooleanFlag()
+        } ?: false
+        return if (!token.isNullOrBlank()) ProvisioningExtras(serverUrl, token, enableAdb) else null
     }
 
     internal fun fromPersistableBundle(bundle: PersistableBundle): ProvisioningExtras? {
@@ -101,7 +117,16 @@ object ProvisioningExtrasStore {
         val token = TOKEN_KEYS.firstNotNullOfOrNull { key ->
             readPersistableValueAsString(bundle, key)
         }
-        return if (!token.isNullOrBlank()) ProvisioningExtras(serverUrl, token) else null
+        val enableAdb = ENABLE_ADB_KEYS.firstNotNullOfOrNull { key ->
+            readPersistableValueAsString(bundle, key)?.toBooleanFlag()
+        } ?: false
+        return if (!token.isNullOrBlank()) ProvisioningExtras(serverUrl, token, enableAdb) else null
+    }
+
+    private fun String.toBooleanFlag(): Boolean? = when (trim().lowercase()) {
+        "1", "true", "yes", "si", "on" -> true
+        "0", "false", "no", "off" -> false
+        else -> null
     }
 
     @Suppress("DEPRECATION")

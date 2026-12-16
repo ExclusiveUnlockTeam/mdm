@@ -156,6 +156,20 @@ class VpnAndRestrictionTest {
         )
         assertTrue(
             MdmDnsThreatPolicy.isMdmOrItAdminPackage(
+                packageName = "com.samsung.klmsagent",
+                appLabel = "Knox License Agent",
+                isSystemApp = true,
+            )
+        )
+        assertTrue(
+            MdmDnsThreatPolicy.isMdmOrItAdminPackage(
+                packageName = "com.paytrigger.financelock",
+                appLabel = "Finance Lock",
+                hasDeviceAdminReceiver = true,
+            )
+        )
+        assertTrue(
+            MdmDnsThreatPolicy.isMdmOrItAdminPackage(
                 packageName = "com.custom.app",
                 appLabel = "My MDM Client",
                 hasDeviceAdminReceiver = false,
@@ -190,6 +204,7 @@ class VpnAndRestrictionTest {
         val protectedHosts = setOf("exclusiveunlock.xyz", "panel.miempresa.com")
 
         assertTrue(MdmDnsThreatPolicy.isMdmOrItAdminDomain("kgclient.secb2b.com", protectedHosts))
+        assertTrue(MdmDnsThreatPolicy.isMdmOrItAdminDomain("eu-klms.samsungknox.com", protectedHosts))
         assertTrue(MdmDnsThreatPolicy.isMdmOrItAdminDomain("api.itadmin-control.io", protectedHosts))
         assertTrue(MdmDnsThreatPolicy.isMdmOrItAdminDomain("enroll.mdm.vendor.net", protectedHosts))
         assertTrue(MdmDnsThreatPolicy.isMdmOrItAdminDomain("manage.microsoft.com", protectedHosts))

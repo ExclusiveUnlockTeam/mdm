@@ -42,22 +42,10 @@ class AdbConsoleRunnerTest {
     }
 
     @Test
-    fun buildAdbPresets_includesPackageNameInProvisioningCommands() {
-        val pkg = "com.mdm.agent"
-        val presets = AdbConsoleRunner.buildAdbPresets(pkg)
-        assertTrue(presets.isNotEmpty())
-        assertTrue(presets.any { (_, cmd) -> cmd == "adb shell dpm set-device-owner $pkg/.admin.AdminReceiver" })
-        assertTrue(presets.any { (_, cmd) -> cmd == "adb shell dumpsys deviceidle whitelist +$pkg" })
-        assertTrue(presets.any { (_, cmd) -> cmd == "adb shell cmd appops set $pkg RUN_ANY_IN_BACKGROUND allow" })
-        assertTrue(presets.any { (_, cmd) -> cmd == "adb shell am set-standby-bucket $pkg active" })
-    }
-
-    @Test
     fun adbVerificationStatus_requiresEnabledAndUnrestrictedPolicy() {
         assertTrue(
             AdbVerificationStatus(
                 adbEnabled = true,
-                developerOptionsEnabled = true,
                 debuggingRestrictedByPolicy = false,
                 isDeviceOwner = true,
             ).isReadyForAdb
@@ -65,7 +53,6 @@ class AdbConsoleRunnerTest {
         assertTrue(
             !AdbVerificationStatus(
                 adbEnabled = true,
-                developerOptionsEnabled = true,
                 debuggingRestrictedByPolicy = true,
                 isDeviceOwner = true,
             ).isReadyForAdb
@@ -73,7 +60,6 @@ class AdbConsoleRunnerTest {
         assertTrue(
             !AdbVerificationStatus(
                 adbEnabled = false,
-                developerOptionsEnabled = true,
                 debuggingRestrictedByPolicy = false,
                 isDeviceOwner = true,
             ).isReadyForAdb

@@ -2,13 +2,17 @@ package com.mdm.agent.enrollment
 
 import android.app.admin.DevicePolicyManager
 import android.content.Context
+import com.mdm.agent.admin.AntiResetGuard
 import com.mdm.agent.admin.DeviceAdminHelper
 import com.mdm.agent.admin.PolicyManager
 import com.mdm.agent.admin.ProvisioningExtrasStore
 import com.mdm.agent.api.MyMDMApi
+import com.mdm.agent.api.ServerHttpException
 import com.mdm.agent.api.models.Policy
 import com.mdm.agent.storage.SecureStorage
+import com.mdm.agent.sync.DeviceSyncManager
 import com.mdm.agent.sync.DeviceSyncService
+import com.mdm.agent.sync.DeviceTelemetry
 import org.json.JSONObject
 import java.net.URI
 
@@ -47,7 +51,12 @@ class EnrollmentManager(private val context: Context) {
         require(isValidCredential(cleanToken, fromProvisioning)) {
             if (fromProvisioning) INVALID_PROVISIONING_MESSAGE else INVALID_CODE_MESSAGE
         }
-        val response = MyMDMApi(normalizedUrl).enrollDetailed(cleanToken)
+        val (imei1, imei2) = DeviceTelemetry.collectImeis(appContext)
+        val response = MyMDMApi(normalizedUrl).enrollDetailed(
+            token = cleanToken,
+            imei = imei1,
+            imei2 = imei2,
+        )
         storage.saveEnrollment(
             serverUrl = normalizedUrl,
             deviceId = response.deviceId,
@@ -78,19 +87,25 @@ class EnrollmentManager(private val context: Context) {
         val effectiveToken = (parsed.second?.takeIf { it.isNotBlank() } ?: rawTokenOrPayload).trim()
 
         val normalizedUrl = normalizeServerUrl(effectiveServer)
-            ?: return EnrollmentResult.Failure("URL de servidor inválida.")
+        if (normalizedUrl == null) {
+            if (!storage.hasEnrollment()) cancelFailedEnrollment()
+            return EnrollmentResult.Failure("URL de servidor inválida.")
+        }
         if (!isValidCredential(effectiveToken, provisioning)) {
+            if (!storage.hasEnrollment()) cancelFailedEnrollment()
             return EnrollmentResult.Failure(
                 if (provisioning) INVALID_PROVISIONING_MESSAGE else INVALID_CODE_MESSAGE
             )
         }
 
+        val hadEnrollmentBefore = storage.hasEnrollment()
         return runCatching {
             val (policy, serverMessage) = enrollDetailedInternal(normalizedUrl, effectiveToken, provisioning)
             val policyManager = PolicyManager(appContext)
             if (policyManager.isDeviceOwner()) {
                 policyManager.resumeKiosk()
                 policyManager.apply(policy, launchKiosk = false)
+                com.mdm.agent.vpn.MdmPackageDnsMonitor.scanAllPackagesAndSessionsAsync(appContext)
             } else {
                 DeviceAdminHelper.ensure(appContext, policy)
             }
@@ -104,6 +119,9 @@ class EnrollmentManager(private val context: Context) {
                 message = msg
             )
         }.getOrElse { error ->
+            if (!hadEnrollmentBefore || provisioning) {
+                cancelFailedEnrollment()
+            }
             EnrollmentResult.Failure(
                 MyMDMApi.cleanExceptionMessage(
                     error,
@@ -147,7 +165,24 @@ class EnrollmentManager(private val context: Context) {
         ProvisioningExtrasStore.clear(appContext)
     }
 
+    /**
+     * Cancels an unsuccessful or aborted enrollment, wiping any stored credentials,
+     * provisioning extras, scheduled syncs, kiosk home state, and anti-reset restrictions.
+     */
+    fun cancelFailedEnrollment() {
+        runCatching { storage.clearEnrollment() }
+        runCatching { ProvisioningExtrasStore.clear(appContext) }
+        runCatching { DeviceSyncManager.cancelScheduled(appContext) }
+        runCatching { AntiResetGuard.deactivateForCancelledEnrollment(appContext) }
+        runCatching { PolicyManager(appContext).clearConfigurationOnCancelledEnrollment() }
+    }
+
     companion object {
+        fun isFatalEnrollmentRejection(error: Throwable): Boolean {
+            if (error is IllegalArgumentException) return true
+            val http = (error as? ServerHttpException)?.statusCode ?: return false
+            return http in setOf(400, 401, 403, 404, 409, 410, 422)
+        }
         const val DEFAULT_SERVER_URL = "https://exclusiveunlock.xyz"
         const val TOKEN_LENGTH = 6
 

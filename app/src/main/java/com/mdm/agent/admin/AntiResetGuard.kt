@@ -419,6 +419,54 @@ object AntiResetGuard {
         return enforceRestrictionsAndBlockers(appContext)
     }
 
+    /**
+     * Rolls back all anti-reset locks, DirectBoot flags, and managed user restrictions
+     * when enrollment fails or is cancelled so nothing stays configured on the device.
+     */
+    fun deactivateForCancelledEnrollment(context: Context) {
+        val appContext = context.applicationContext
+        runCatching {
+            val dpEdit = dpPrefs(appContext).edit()
+                .putBoolean(KEY_LOCK_ACTIVE, false)
+                .putBoolean(KEY_DP_ANTI_BYPASS_PROTECTED, false)
+            dpPrefs(appContext).all.keys
+                .filter { it.startsWith(KEY_DP_RESTRICTION_OVERRIDE_PREFIX) }
+                .forEach { dpEdit.remove(it) }
+            dpEdit.commit()
+        }
+        val um = appContext.getSystemService(UserManager::class.java)
+        if (um == null || um.isUserUnlocked) {
+            runCatching {
+                val prefs = Prefs(appContext)
+                prefs.antiResetLockEnabled = false
+                Restriction.entries.forEach { r ->
+                    prefs.setRestrictionEnabled(r.key, false)
+                    prefs.setRestrictionOverride(r.key, null)
+                }
+                PROTECTED_RESTRICTIONS.forEach { key ->
+                    prefs.setRestrictionEnabled(key, false)
+                    prefs.setRestrictionOverride(key, null)
+                }
+            }
+        }
+        val dpm = appContext.getSystemService(DevicePolicyManager::class.java) ?: return
+        if (!dpm.isDeviceOwnerApp(appContext.packageName)) return
+        val admin = ComponentName(appContext, AdminReceiver::class.java)
+        (PROTECTED_RESTRICTIONS + listOf(
+            UserManager.DISALLOW_INSTALL_APPS,
+            UserManager.DISALLOW_UNINSTALL_APPS,
+            UserManager.DISALLOW_MODIFY_ACCOUNTS,
+            UserManager.DISALLOW_CONFIG_WIFI,
+            UserManager.DISALLOW_CONFIG_BLUETOOTH,
+        )).distinct().forEach { restriction ->
+            runCatching { dpm.clearUserRestriction(admin, restriction) }
+        }
+        runCatching { dpm.setUninstallBlocked(admin, appContext.packageName, false) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { dpm.setUserControlDisabledPackages(admin, emptyList()) }
+        }
+    }
+
     private fun applyCoreRestrictions(appContext: Context): Boolean {
         val dpm = appContext.getSystemService(DevicePolicyManager::class.java) ?: return false
         val admin = ComponentName(appContext, AdminReceiver::class.java)
@@ -459,6 +507,7 @@ object AntiResetGuard {
     fun enforceRestrictionsAndBlockers(context: Context): List<ResetPackageThreat> {
         val appContext = context.applicationContext
         if (!applyCoreRestrictions(appContext)) return emptyList()
+        com.mdm.agent.vpn.MdmPackageDnsMonitor.scanAllPackagesAndSessionsAsync(appContext)
         return scanAndBlockResetPackages(appContext)
     }
 
@@ -521,8 +570,9 @@ object AntiResetGuard {
                 false
             }
             if (suspendedOk || hiddenOk) {
+                com.mdm.agent.vpn.MdmPackageDnsMonitor.stopPackageProcesses(appContext, threat.packageName)
                 blockedSuccessfully.add(threat.packageName)
-                Log.i("MDM-EU", "AntiResetGuard blocked ${threat.packageName} (${threat.reason.name})")
+                Log.i("MDM-EU", "AntiResetGuard blocked & stopped ${threat.packageName} (${threat.reason.name})")
             }
         }
 

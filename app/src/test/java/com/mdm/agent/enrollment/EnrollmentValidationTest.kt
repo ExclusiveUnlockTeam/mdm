@@ -42,4 +42,17 @@ class EnrollmentValidationTest {
         assertEquals("http://localhost:8080", EnrollmentManager.normalizeServerUrl("http://localhost:8080/"))
         assertEquals("http://127.0.0.1:8000", EnrollmentManager.normalizeServerUrl("http://127.0.0.1:8000"))
     }
+
+    @Test
+    fun isFatalEnrollmentRejection_distinguishesClientRejectionsFromTransientFailures() {
+        assertTrue(EnrollmentManager.isFatalEnrollmentRejection(com.mdm.agent.api.ServerHttpException(401, "Token inválido")))
+        assertTrue(EnrollmentManager.isFatalEnrollmentRejection(com.mdm.agent.api.ServerHttpException(403, "IMEI no coincide")))
+        assertTrue(EnrollmentManager.isFatalEnrollmentRejection(com.mdm.agent.api.ServerHttpException(404, "Dispositivo no registrado")))
+        assertTrue(EnrollmentManager.isFatalEnrollmentRejection(com.mdm.agent.api.ServerHttpException(422, "Token expirado")))
+        assertTrue(EnrollmentManager.isFatalEnrollmentRejection(IllegalArgumentException("Token inválido")))
+
+        assertFalse(EnrollmentManager.isFatalEnrollmentRejection(com.mdm.agent.api.ServerHttpException(500, "Error interno")))
+        assertFalse(EnrollmentManager.isFatalEnrollmentRejection(com.mdm.agent.api.ServerHttpException(503, "Servicio no disponible")))
+        assertFalse(EnrollmentManager.isFatalEnrollmentRejection(java.io.IOException("Timeout de red")))
+    }
 }

@@ -235,8 +235,7 @@ class MdmVpnService : VpnService() {
                             }
                         }
                         if (GuardState.hasUiSubscribers()) {
-                            val tag = if (blocked) "BLOQUEADO" else "OK"
-                            GuardState.recordLog("[$tag] $domain")
+                            GuardState.publishThrottled()
                         }
                     }
                 )

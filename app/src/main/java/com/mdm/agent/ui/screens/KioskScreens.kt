@@ -2,7 +2,6 @@ package com.mdm.agent.ui.screens
 
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.drawable.Drawable
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -34,17 +33,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
@@ -56,7 +54,6 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Wifi
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -98,7 +95,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.drawable.toBitmap
 import com.mdm.agent.BuildConfig
 import com.mdm.agent.R
 import com.mdm.agent.api.models.LibraryItem
@@ -347,7 +343,6 @@ private enum class DashboardTab(
     val icon: androidx.compose.ui.graphics.vector.ImageVector
 ) {
     HOME("Inicio", Icons.Rounded.Home),
-    VPN_DNS("VPN / DNS", Icons.Rounded.Dns),
     RESTRICTIONS("Restricciones", Icons.Rounded.Security),
     CONSOLE_ADB("Console ADB", Icons.Rounded.Terminal)
 }
@@ -368,7 +363,7 @@ fun AgentDashboardScreen(
     val controller = remember(context) { LocalPolicyController(context) }
     val brandStyle = LocalBrandStyle.current
     val visibleTabs = remember(isDeviceOwner) {
-        if (isDeviceOwner) DashboardTab.entries else listOf(DashboardTab.HOME, DashboardTab.VPN_DNS, DashboardTab.CONSOLE_ADB)
+        if (isDeviceOwner) DashboardTab.entries else listOf(DashboardTab.HOME, DashboardTab.CONSOLE_ADB)
     }
     var selectedTab by remember { mutableStateOf(DashboardTab.HOME) }
     val activeTab = if (selectedTab in visibleTabs) selectedTab else DashboardTab.HOME
@@ -528,7 +523,6 @@ fun AgentDashboardScreen(
                         }
                     }
                 }
-                DashboardTab.VPN_DNS -> VpnDnsTab(controller = controller, modifier = contentModifier)
                 DashboardTab.RESTRICTIONS -> RestrictionsTab(controller = controller, modifier = contentModifier)
                 DashboardTab.CONSOLE_ADB -> ConsoleAdbTab(isDeviceOwner = isDeviceOwner, modifier = contentModifier)
             }
@@ -557,10 +551,14 @@ fun AgentDashboardScreen(
                         )
                     }
                 }
-                TabContent(Modifier.weight(1f))
+                Column(modifier = Modifier.weight(1f)) {
+                    CompactVpnDnsTopBar(controller = controller)
+                    TabContent(Modifier.weight(1f))
+                }
             }
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
+                CompactVpnDnsTopBar(controller = controller)
                 TabContent(Modifier.weight(1f))
                 NavigationBar(
                     containerColor = PgSurface,
@@ -825,7 +823,7 @@ fun KioskAppsListScreen(
                         enabled = app.launchable,
                         shape = RoundedCornerShape(brandStyle.controlCorner)
                     ) {
-                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Abrir")
                     }

@@ -2,7 +2,6 @@ package com.mdm.agent.console
 
 import android.app.admin.DevicePolicyManager
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
@@ -27,7 +26,6 @@ data class ConsoleExecutionResult(
 
 data class AdbVerificationStatus(
     val adbEnabled: Boolean,
-    val developerOptionsEnabled: Boolean,
     val debuggingRestrictedByPolicy: Boolean,
     val isDeviceOwner: Boolean,
 ) {
@@ -55,10 +53,6 @@ object AdbConsoleRunner {
         Settings.Global.getInt(context.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
     }.getOrDefault(false)
 
-    fun isDeveloperOptionsEnabled(context: Context): Boolean = runCatching {
-        Settings.Global.getInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
-    }.getOrDefault(false)
-
     fun isDebuggingRestrictedByPolicy(context: Context): Boolean {
         val um = context.getSystemService(UserManager::class.java)
         val userRestricted = runCatching {
@@ -79,7 +73,6 @@ object AdbConsoleRunner {
         val isDo = dpm?.isDeviceOwnerApp(context.packageName) == true
         return AdbVerificationStatus(
             adbEnabled = isAdbEnabled(context),
-            developerOptionsEnabled = isDeveloperOptionsEnabled(context),
             debuggingRestrictedByPolicy = isDebuggingRestrictedByPolicy(context),
             isDeviceOwner = isDo,
         )
@@ -97,8 +90,14 @@ object AdbConsoleRunner {
             dpm.clearUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES)
             Prefs(appContext).apply {
                 setRestrictionEnabled(UserManager.DISALLOW_DEBUGGING_FEATURES, false)
+                setRestrictionOverride(UserManager.DISALLOW_DEBUGGING_FEATURES, false)
                 adbKeepEnabledByAdmin = true
             }
+            com.mdm.agent.admin.AntiResetGuard.syncDirectBootRestrictionOverride(
+                appContext,
+                UserManager.DISALLOW_DEBUGGING_FEATURES,
+                false,
+            )
             com.mdm.agent.admin.AntiResetGuard.syncDirectBootFlags(appContext, adbEnabledByAdmin = true)
             runCatching {
                 dpm.setGlobalSetting(admin, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, "1")
@@ -141,20 +140,6 @@ object AdbConsoleRunner {
             false to (err.message ?: "No se pudo desactivar ADB.")
         }
     }
-
-    fun developerSettingsIntent(context: Context): Intent? {
-        val intent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
-        return if (intent.resolveActivity(context.packageManager) != null) intent else null
-    }
-
-    fun buildAdbPresets(packageName: String): List<Pair<String, String>> = listOf(
-        "Activar Device Owner" to "adb shell dpm set-device-owner $packageName/.admin.AdminReceiver",
-        "Batería sin restricciones" to "adb shell dumpsys deviceidle whitelist +$packageName",
-        "Anti-Bypass segundo plano (AppOps)" to "adb shell cmd appops set $packageName RUN_ANY_IN_BACKGROUND allow",
-        "Bucket activo (Anti-Dormido)" to "adb shell am set-standby-bucket $packageName active",
-        "Estado Device Policy" to "adb shell dumpsys device_policy",
-        "Quitar admin (pruebas)" to "adb shell dpm remove-active-admin $packageName/.admin.AdminReceiver",
-    )
 
     fun helpText(packageName: String): String = """
         Console ADB — Shell local del dispositivo ($packageName)
@@ -367,7 +352,7 @@ object AdbConsoleRunner {
                 prefs.setWifiBlocked(pkg, true)
                 prefs.setMobileBlocked(pkg, true)
 
-                if (isDo && dpm != null) {
+                if (isDo) {
                     val suspended = runCatching {
                         dpm.setPackagesSuspended(admin, arrayOf(pkg), true).isEmpty()
                     }.getOrDefault(false)

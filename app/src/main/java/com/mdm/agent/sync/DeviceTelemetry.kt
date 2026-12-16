@@ -13,6 +13,7 @@ import android.os.StatFs
 import android.os.SystemClock
 import android.provider.Settings
 import android.net.wifi.WifiManager
+import android.telephony.TelephonyManager
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
@@ -76,5 +77,33 @@ object DeviceTelemetry {
             .put("device_owner", isDeviceOwner)
 
         return Snapshot(batteryLevel, charging, volume, (brightness * 100f / 255).roundToInt().coerceIn(0, 100), metrics)
+    }
+
+    fun collectImeis(context: Context): Pair<String?, String?> {
+        val tm = runCatching { context.getSystemService(TelephonyManager::class.java) }.getOrNull()
+            ?: return null to null
+        val slot0 = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { tm.getImei(0) }.getOrNull()
+        } else {
+            null
+        } ?: runCatching {
+            @Suppress("DEPRECATION")
+            tm.deviceId
+        }.getOrNull()
+
+        val slot1 = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { tm.getImei(1) }.getOrNull()
+        } else {
+            null
+        }
+
+        val imei1 = normalizeImei(slot0)
+        val imei2 = normalizeImei(slot1)?.takeUnless { it == imei1 }
+        return imei1 to imei2
+    }
+
+    internal fun normalizeImei(raw: String?): String? {
+        val digits = raw?.trim()?.filter(Char::isDigit).orEmpty()
+        return digits.takeIf { it.length == 15 }
     }
 }

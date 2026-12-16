@@ -109,7 +109,6 @@ class DnsEngine(
         onQuery(query.name, blocked)
 
         if (blocked) {
-            GuardState.lastBlockedDomain = query.name
             if (GuardState.hasUiSubscribers()) GuardState.publish()
             return DnsPacket.buildBlockResponse(query)
         }
@@ -141,7 +140,6 @@ class DnsEngine(
                     val receiveBuffer = ByteArray(4096)
                     val packet = DatagramPacket(receiveBuffer, receiveBuffer.size)
                     socket.receive(packet)
-                    GuardState.upstreamInUse = upstream
                     return receiveBuffer.copyOf(packet.length)
                 }
             } catch (_: Exception) {

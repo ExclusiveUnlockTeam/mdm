@@ -12,9 +12,14 @@ import org.json.JSONObject
 
 class DeviceCommandExecutor(private val context: Context) {
     fun execute(command: JSONObject, api: MyMDMApi) {
-        val id = command.getString("id")
+        val id = if (command.has("id") && !command.isNull("id")) {
+            command.opt("id")?.toString()?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+        } else {
+            null
+        } ?: return
         try {
-            when (command.getString("type")) {
+            val payload = command.optJSONObject("payload")
+            when (command.optString("type").trim()) {
                 "agent_update" -> {
                     api.commandStatus(id, "dispatched")
                     check(AgentUpdateManager(context).checkAndInstall(api, force = true, commandId = id)) { "No hay actualización disponible" }
@@ -22,7 +27,8 @@ class DeviceCommandExecutor(private val context: Context) {
                 "set_volume" -> {
                     val audio = context.getSystemService(AudioManager::class.java)
                     check(!audio.isVolumeFixed) { "El volumen es fijo en este dispositivo" }
-                    val percent = command.getJSONObject("payload").getInt("value").coerceIn(0, 100)
+                    require(payload != null && payload.has("value") && !payload.isNull("value")) { "Falta payload.value" }
+                    val percent = payload.getInt("value").coerceIn(0, 100)
                     val target = DeviceControlValues.volumeIndex(percent, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
                     audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
                     api.commandStatus(id, "applied")
@@ -31,7 +37,8 @@ class DeviceCommandExecutor(private val context: Context) {
                     val dpm = context.getSystemService(DevicePolicyManager::class.java)
                     val admin = ComponentName(context, AdminReceiver::class.java)
                     check(dpm.isDeviceOwnerApp(context.packageName)) { "MDM-EU no es Device Owner" }
-                    val percent = command.getJSONObject("payload").getInt("value").coerceIn(0, 100)
+                    require(payload != null && payload.has("value") && !payload.isNull("value")) { "Falta payload.value" }
+                    val percent = payload.getInt("value").coerceIn(0, 100)
                     val target = DeviceControlValues.brightness(percent)
                     dpm.setSystemSetting(admin, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL.toString())
                     dpm.setSystemSetting(admin, Settings.System.SCREEN_BRIGHTNESS, target.toString())

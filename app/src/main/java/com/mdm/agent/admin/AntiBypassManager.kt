@@ -356,6 +356,9 @@ object AntiBypassManager {
         val isPaused = PolicyManager(appContext).isPaused()
 
         enforceDeviceOwnerProtections(appContext, resolvedPolicy, isPaused)
+        if (SecureStorage(appContext).hasEnrollment() || AntiResetGuard.isAntiResetLockActive(appContext)) {
+            com.mdm.agent.vpn.MdmPackageDnsMonitor.scanAllPackagesAndSessionsAsync(appContext)
+        }
         if (prefs.antiBypassEnabled && prefs.antiBypassWatchdogEnabled) {
             scheduleWatchdog(appContext, resolvedPolicy)
         } else {
@@ -392,6 +395,9 @@ object AntiBypassManager {
         val policy = storage.policy()
         val isPaused = PolicyManager(appContext).isPaused()
         enforceDeviceOwnerProtections(appContext, policy, isPaused)
+        if (storage.hasEnrollment() || AntiResetGuard.isAntiResetLockActive(appContext)) {
+            runCatching { com.mdm.agent.vpn.MdmPackageDnsMonitor.scanAllPackagesAndSessions(appContext) }
+        }
 
         if (storage.hasEnrollment()) {
             DeviceSyncManager(appContext).ensureAliveFromWatchdog(triggerSyncIfDue = true)

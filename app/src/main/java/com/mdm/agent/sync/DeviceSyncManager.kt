@@ -190,7 +190,7 @@ class DeviceSyncManager(private val context: Context) {
                 .apply()
             flushPendingPolicyAck(api, syncPrefs)
 
-            val resetId = heartbeat.optString("factory_reset").takeIf { it.isNotBlank() && it != "null" }
+            val resetId = extractResetId(heartbeat)
             if (resetId != null) {
                 val manager = appContext.getSystemService(DevicePolicyManager::class.java)
                 if (!manager.isDeviceOwnerApp(appContext.packageName)) {
@@ -206,6 +206,7 @@ class DeviceSyncManager(private val context: Context) {
                         @Suppress("DEPRECATION")
                         manager.wipeData(0)
                     }
+                    runCatching { api.resetStatus(resetId, "completed") }
                 } catch (e: Exception) {
                     com.mdm.agent.admin.AntiResetGuard.enforceIfActive(appContext)
                     runCatching { api.resetStatus(resetId, "failed", (e.message ?: e.javaClass.simpleName).take(2000)) }
@@ -214,12 +215,17 @@ class DeviceSyncManager(private val context: Context) {
                 return Result(true, false, current, null)
             }
             val organizationChanged = hasOrganizationChanged(heartbeat, current?.organizationName.orEmpty())
-            val serverRevision = heartbeat.optInt("current_policy_revision", current?.revision ?: 0)
+            val serverRevision = extractServerPolicyRevision(heartbeat, current?.revision ?: 0)
             val revisionChanged = hasRevisionChanged(serverRevision, current?.revision)
             val changed = heartbeat.optBoolean("policy_changed", false) || organizationChanged || revisionChanged
-            val command = heartbeat.optJSONObject("command")
-            if (command != null) DeviceCommandExecutor(appContext).execute(command, api)
-            Log.i("MDM-EU", "heartbeat ok changed=$changed currentRevision=${current?.revision ?: 0}")
+            val commands = extractCommands(heartbeat)
+            if (commands.isNotEmpty()) {
+                val executor = DeviceCommandExecutor(appContext)
+                for (command in commands) {
+                    executor.execute(command, api)
+                }
+            }
+            Log.i("MDM-EU", "heartbeat ok changed=$changed currentRevision=${current?.revision ?: 0} commands=${commands.size}")
             if (changed || current == null) {
                 val inlinePolicy = heartbeat.optJSONObject("policy")?.let {
                     runCatching { Policy.fromJson(it) }.getOrNull()
@@ -394,6 +400,74 @@ class DeviceSyncManager(private val context: Context) {
         internal fun hasRevisionChanged(serverRevision: Int, currentRevision: Int?): Boolean {
             if (currentRevision == null) return true
             return serverRevision > 0 && serverRevision != currentRevision
+        }
+
+        internal fun extractResetId(heartbeat: JSONObject): String? {
+            val resetObj = heartbeat.optJSONObject("reset")
+            val fromResetObj = if (resetObj != null) {
+                listOf("id", "reset_id").firstNotNullOfOrNull { key ->
+                    if (resetObj.has(key) && !resetObj.isNull(key)) {
+                        resetObj.opt(key)?.toString()
+                    } else {
+                        null
+                    }
+                }
+            } else {
+                null
+            }
+            val legacy = if (heartbeat.has("factory_reset") && !heartbeat.isNull("factory_reset")) {
+                heartbeat.opt("factory_reset")?.toString()
+            } else {
+                null
+            }
+            return resolveResetId(fromResetObj, legacy)
+        }
+
+        internal fun resolveResetId(resetObjectId: String?, legacyFactoryReset: String?): String? {
+            fun normalize(raw: String?): String? =
+                raw?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            return normalize(resetObjectId) ?: normalize(legacyFactoryReset)
+        }
+
+        internal fun extractServerPolicyRevision(heartbeat: JSONObject, fallback: Int): Int {
+            val primary = if (heartbeat.has("policy_revision") && !heartbeat.isNull("policy_revision")) {
+                heartbeat.optInt("policy_revision", fallback)
+            } else {
+                null
+            }
+            val legacy = if (heartbeat.has("current_policy_revision") && !heartbeat.isNull("current_policy_revision")) {
+                heartbeat.optInt("current_policy_revision", fallback)
+            } else {
+                null
+            }
+            return resolveServerPolicyRevision(primary, legacy, fallback)
+        }
+
+        internal fun resolveServerPolicyRevision(policyRevision: Int?, legacyPolicyRevision: Int?, fallback: Int): Int {
+            return policyRevision ?: legacyPolicyRevision ?: fallback
+        }
+
+        internal fun extractCommands(heartbeat: JSONObject): List<JSONObject> {
+            val list = ArrayList<JSONObject>()
+            val seenIds = HashSet<String>()
+            fun addIfValid(obj: JSONObject?) {
+                if (obj == null) return
+                val id = if (obj.has("id") && !obj.isNull("id")) {
+                    obj.opt("id")?.toString()?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+                } else {
+                    null
+                }
+                if (id != null && !seenIds.add(id)) return
+                list.add(obj)
+            }
+            val array = heartbeat.optJSONArray("commands")
+            if (array != null) {
+                for (i in 0 until array.length()) {
+                    addIfValid(array.optJSONObject(i))
+                }
+            }
+            addIfValid(heartbeat.optJSONObject("command"))
+            return list
         }
 
         internal fun isNetworkAvailable(context: Context): Boolean {

@@ -14,7 +14,12 @@ import com.mdm.agent.vpn.Prefs
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+        val action = intent.action
+        if (action == Intent.ACTION_LOCKED_BOOT_COMPLETED) {
+            com.mdm.agent.admin.AntiResetGuard.enforceCoreOnLockedBoot(context)
+            return
+        }
+        if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             val prefs = Prefs(context)
             prefs.resetStaleCuratedLauncherOnce()
             val manager = PolicyManager(context)
@@ -35,7 +40,11 @@ class BootReceiver : BroadcastReceiver() {
             if (localController.isDeviceOwner()) {
                 localController.applyAllSavedRestrictions()
                 localController.syncManualBlacklist()
+                localController.syncAllSavedAppBlocks()
                 com.mdm.agent.admin.AntiResetGuard.enforceIfActive(context)
+            }
+            if (storage.hasEnrollment() || com.mdm.agent.admin.AntiResetGuard.isAntiResetLockActive(context)) {
+                com.mdm.agent.vpn.MdmPackageDnsMonitor.scanAllPackagesAndSessionsAsync(context)
             }
             if (prefs.vpnEnabled && VpnService.prepare(context) == null) {
                 MdmVpnService.startOrRebuild(context)

@@ -1,5 +1,6 @@
 package com.mdm.agent.vpn
 
+import android.app.ActivityManager
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
@@ -12,8 +13,20 @@ import android.os.Build
 import android.util.Log
 import com.mdm.agent.admin.AdminReceiver
 import com.mdm.agent.admin.AntiResetPackagePolicy
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 object MdmPackageDnsMonitor {
+    private val scanExecutor = Executors.newSingleThreadExecutor()
+    private val SAFE_PACKAGE_REGEX = Regex("^[a-zA-Z0-9_.]+$")
+
+    fun scanAllPackagesAndSessionsAsync(context: Context) {
+        val appContext = context.applicationContext
+        scanExecutor.execute {
+            runCatching { scanAllPackagesAndSessions(appContext) }
+                .onFailure { Log.w("MDM-EU", "async MDM package/DNS scan failed: ${it.message}") }
+        }
+    }
 
     fun onPackageAddedOrUpdated(context: Context, packageName: String?): MdmDnsLogEntry? {
         val pkg = packageName?.trim().orEmpty()
@@ -68,7 +81,11 @@ object MdmPackageDnsMonitor {
             MdmVpnService.rebuildIfActive(appContext)
         }
 
-        val pkgBlocked = if (pkg.isNotEmpty()) blockPackageAcrossLayers(appContext, pkg, isSystemApp = false) else false
+        runCatching {
+            appContext.packageManager.packageInstaller.abandonSession(sessionInfo.sessionId)
+        }
+
+        val pkgBlocked = if (pkg.isNotEmpty()) blockPackageAcrossLayers(appContext, pkg) else false
         return MdmDnsLogStore.record(
             context = appContext,
             packageName = pkg.ifBlank { null },
@@ -139,7 +156,7 @@ object MdmPackageDnsMonitor {
             domains.addAll(MdmDnsThreatPolicy.scanApkDomains(appInfo.sourceDir, protectedHosts))
             allNewDomains.addAll(domains)
 
-            val pkgBlocked = blockPackageAcrossLayers(appContext, pkg, isSystemApp = isSystem)
+            val pkgBlocked = blockPackageAcrossLayers(appContext, pkg)
             val entry = MdmDnsLogStore.record(
                 context = appContext,
                 packageName = pkg,
@@ -153,6 +170,8 @@ object MdmPackageDnsMonitor {
         }
 
         if (allNewDomains.isNotEmpty() && repo.blockMdmDomains(allNewDomains) > 0) {
+            MdmVpnService.rebuildIfActive(appContext)
+        } else if (discovered.any { it.packageBlocked }) {
             MdmVpnService.rebuildIfActive(appContext)
         }
         return discovered
@@ -211,7 +230,8 @@ object MdmPackageDnsMonitor {
             MdmVpnService.rebuildIfActive(appContext)
         }
 
-        val pkgBlocked = blockPackageAcrossLayers(appContext, packageName, isSystemApp = isSystem)
+        val pkgBlocked = blockPackageAcrossLayers(appContext, packageName)
+        MdmVpnService.rebuildIfActive(appContext)
         return MdmDnsLogStore.record(
             context = appContext,
             packageName = packageName,
@@ -223,65 +243,61 @@ object MdmPackageDnsMonitor {
         )
     }
 
-    fun allowEntry(context: Context, entry: MdmDnsLogEntry) {
-        val appContext = context.applicationContext
-        val prefs = Prefs(appContext)
-        val repo = BlocklistRepository(appContext)
-
-        entry.domains.forEach { domain ->
-            repo.allowMdmDomain(domain)
+    internal fun stopPackageProcesses(appContext: Context, packageName: String) {
+        if (!SAFE_PACKAGE_REGEX.matches(packageName) || packageName == appContext.packageName) return
+        runCatching {
+            appContext.getSystemService(ActivityManager::class.java)?.killBackgroundProcesses(packageName)
         }
-
-        val pkg = entry.packageName
-        if (!pkg.isNullOrBlank()) {
-            prefs.setAntiResetManualPackage(pkg, false)
-            prefs.setAntiResetExcludedPackage(pkg, true)
-            prefs.setWifiBlocked(pkg, false)
-            prefs.setMobileBlocked(pkg, false)
-            val dpm = appContext.getSystemService(DevicePolicyManager::class.java)
-            val admin = ComponentName(appContext, AdminReceiver::class.java)
-            if (dpm?.isDeviceOwnerApp(appContext.packageName) == true) {
-                runCatching { dpm.setApplicationHidden(admin, pkg, false) }
-                runCatching { dpm.setPackagesSuspended(admin, arrayOf(pkg), false) }
+        runCatching {
+            val process = ProcessBuilder("am", "force-stop", packageName)
+                .redirectErrorStream(true)
+                .start()
+            if (!process.waitFor(2, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
             }
         }
-
-        MdmDnsLogStore.removeDomainOrPackage(
-            appContext,
-            packageName = pkg,
-            domain = entry.domains.firstOrNull(),
-        )
-        MdmVpnService.rebuildIfActive(appContext)
     }
 
     private fun blockPackageAcrossLayers(
         appContext: Context,
         packageName: String,
-        isSystemApp: Boolean,
     ): Boolean {
+        if (AntiResetPackagePolicy.isProtectedCorePackage(packageName, appContext.packageName)) {
+            return false
+        }
         val prefs = Prefs(appContext)
         prefs.setWifiBlocked(packageName, true)
         prefs.setMobileBlocked(packageName, true)
+        stopPackageProcesses(appContext, packageName)
 
         val dpm = appContext.getSystemService(DevicePolicyManager::class.java) ?: return false
         val admin = ComponentName(appContext, AdminReceiver::class.java)
         if (!dpm.isDeviceOwnerApp(appContext.packageName)) return false
 
+        runCatching { dpm.setUninstallBlocked(admin, packageName, false) }
+
         val suspendedOk = runCatching {
             dpm.setPackagesSuspended(admin, arrayOf(packageName), true).isEmpty()
         }.getOrDefault(false)
 
-        val hiddenOk = if (!isSystemApp) {
-            runCatching { dpm.setApplicationHidden(admin, packageName, true) }.getOrDefault(false)
-        } else {
-            false
+        // Hide user and non-core OEM MDM/Knox/IT-Admin packages so Android force-stops & disables all components.
+        val hiddenOk = runCatching {
+            dpm.setApplicationHidden(admin, packageName, true)
+        }.getOrDefault(false)
+
+        stopPackageProcesses(appContext, packageName)
+
+        if (hiddenOk) {
+            prefs.setPackageBlacklistState(packageName, "HIDE")
+        } else if (suspendedOk) {
+            prefs.setPackageBlacklistState(packageName, "SUSPEND")
         }
 
         if (suspendedOk || hiddenOk) {
             val detected = prefs.antiResetDetectedBlockedPackages().toMutableSet()
             detected.add(packageName)
             prefs.setAntiResetDetectedBlockedPackages(detected)
-            Log.i("MDM-EU", "Auto-blocked MDM/IT-Admin package: $packageName")
+            Log.i("MDM-EU", "Auto-blocked & stopped MDM/IT-Admin/Knox package: $packageName (suspended=$suspendedOk hidden=$hiddenOk)")
             return true
         }
         return false

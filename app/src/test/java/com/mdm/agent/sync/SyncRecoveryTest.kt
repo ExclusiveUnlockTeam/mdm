@@ -81,4 +81,25 @@ class SyncRecoveryTest {
         assertFalse(DeviceSyncManager.hasRevisionChanged(2, 2))
         assertFalse(DeviceSyncManager.hasRevisionChanged(0, 2))
     }
+
+    @Test
+    fun normalizeImei_acceptsStrictFifteenDigitsOnly() {
+        assertEquals("356938035643809", DeviceTelemetry.normalizeImei("356938035643809"))
+        assertEquals("356938035643809", DeviceTelemetry.normalizeImei(" 356938-035643-809 "))
+        assertNull(DeviceTelemetry.normalizeImei("12345678901234"))
+        assertNull(DeviceTelemetry.normalizeImei("1234567890123456"))
+        assertNull(DeviceTelemetry.normalizeImei(null))
+    }
+
+    @Test
+    fun heartbeatResolvers_matchLaravelDeviceApiControllerAndLegacyShapes() {
+        assertEquals("42", DeviceSyncManager.resolveResetId("42", null))
+        assertEquals("rst-9", DeviceSyncManager.resolveResetId(null, "rst-9"))
+        assertEquals("42", DeviceSyncManager.resolveResetId("42", "rst-9"))
+        assertNull(DeviceSyncManager.resolveResetId("null", " "))
+
+        assertEquals(7, DeviceSyncManager.resolveServerPolicyRevision(7, 5, 1))
+        assertEquals(5, DeviceSyncManager.resolveServerPolicyRevision(null, 5, 1))
+        assertEquals(1, DeviceSyncManager.resolveServerPolicyRevision(null, null, 1))
+    }
 }
