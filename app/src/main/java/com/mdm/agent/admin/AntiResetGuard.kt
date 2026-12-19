@@ -458,9 +458,12 @@ object AntiResetGuard {
             UserManager.DISALLOW_MODIFY_ACCOUNTS,
             UserManager.DISALLOW_CONFIG_WIFI,
             UserManager.DISALLOW_CONFIG_BLUETOOTH,
+            UserManager.DISALLOW_CONFIG_VPN,
         )).distinct().forEach { restriction ->
             runCatching { dpm.clearUserRestriction(admin, restriction) }
         }
+        runCatching { dpm.setAlwaysOnVpnPackage(admin, null, false) }
+        runCatching { dpm.setSystemUpdatePolicy(admin, null) }
         runCatching { dpm.setUninstallBlocked(admin, appContext.packageName, false) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching { dpm.setUserControlDisabledPackages(admin, emptyList()) }

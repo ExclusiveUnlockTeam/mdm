@@ -4,6 +4,7 @@ import android.app.Activity
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,31 +29,42 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.SignalWifiOff
-import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,21 +72,23 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mdm.agent.admin.ApkInspectionResult
+import com.mdm.agent.admin.AppFilterCategory
 import com.mdm.agent.admin.BlacklistAction
 import com.mdm.agent.admin.LocalPolicyController
 import com.mdm.agent.admin.ManagedAppRule
-import com.mdm.agent.ui.components.AppIconImage
+import com.mdm.agent.admin.PackageSearchPolicy
 import com.mdm.agent.ui.theme.JetBrainsMonoFamily
 import com.mdm.agent.ui.theme.PgAccent
 import com.mdm.agent.ui.theme.PgAccentSoft
 import com.mdm.agent.ui.theme.PgDanger
 import com.mdm.agent.ui.theme.PgDangerSoft
 import com.mdm.agent.ui.theme.PgLine
-import com.mdm.agent.ui.theme.PgOk
-import com.mdm.agent.ui.theme.PgOkSoft
 import com.mdm.agent.ui.theme.PgOnAccent
 import com.mdm.agent.ui.theme.PgOnAccentMuted
 import com.mdm.agent.ui.theme.PgSurface
@@ -81,6 +96,7 @@ import com.mdm.agent.vpn.GuardState
 import com.mdm.agent.vpn.MdmVpnService
 import com.mdm.agent.vpn.VpnMode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -90,19 +106,34 @@ fun AppNetworkFirewallTab(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val guardSnapshot by GuardState.snapshot.collectAsStateWithLifecycle()
     val isDeviceOwner = controller.isDeviceOwner()
 
     var query by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf(AppFilterCategory.ALL) }
     var manualPkgInput by remember { mutableStateOf("") }
-    var filterIndex by remember { mutableIntStateOf(0) }
+    var manualAction by remember { mutableStateOf(if (isDeviceOwner) BlacklistAction.HIDE else BlacklistAction.NONE) }
+    var manualSectionExpanded by remember { mutableStateOf(false) }
+
     var apps by remember { mutableStateOf<List<ManagedAppRule>>(emptyList()) }
-    var manualPkgs by remember { mutableStateOf(controller.prefs.manualBlacklistPackages().sorted()) }
+    var manualPkgs by remember { mutableStateOf<List<String>>(emptyList()) }
+    var loadingApps by remember { mutableStateOf(true) }
+    var actionBusy by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableIntStateOf(0) }
 
+    var apkInspection by remember { mutableStateOf<ApkInspectionResult?>(null) }
+    var pendingCoreConfirm by remember { mutableStateOf<Pair<ManagedAppRule, BlacklistAction?>?>(null) }
+    var pendingBulkAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+
     LaunchedEffect(refreshTick) {
-        apps = withContext(Dispatchers.IO) { controller.loadInstalledApps() }
-        manualPkgs = controller.prefs.manualBlacklistPackages().sorted()
+        loadingApps = true
+        val (loadedApps, loadedManual) = withContext(Dispatchers.IO) {
+            controller.loadInstalledApps() to controller.prefs.manualBlacklistPackages().sorted()
+        }
+        apps = loadedApps
+        manualPkgs = loadedManual
+        loadingApps = false
     }
 
     val vpnPermissionLauncher = rememberLauncherForActivityResult(
@@ -111,7 +142,7 @@ fun AppNetworkFirewallTab(
         if (res.resultCode == Activity.RESULT_OK) {
             MdmVpnService.startOrRebuild(context)
         } else {
-            Toast.makeText(context, "Permiso VPN requerido para cortar Wi-Fi/Datos sin Admin", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Permiso VPN requerido para cortar Wi-Fi/Datos", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -125,24 +156,68 @@ fun AppNetworkFirewallTab(
         }
     }
 
-    val wifiBlockedCount = apps.count { it.blockWifi }
-    val mobileBlockedCount = apps.count { it.blockMobile }
-    val blacklistCount = apps.count { it.isBlocked } + manualPkgs.size
-
-    val filtered = remember(apps, query, filterIndex) {
-        apps.filter { app ->
-            val matchesQuery = query.isBlank() ||
-                app.label.contains(query, ignoreCase = true) ||
-                app.packageName.contains(query, ignoreCase = true)
-            val matchesFilter = when (filterIndex) {
-                1 -> app.blockWifi
-                2 -> app.blockMobile
-                3 -> app.isBlocked
-                4 -> app.isSystemApp
-                else -> true
-            }
-            matchesQuery && matchesFilter
+    fun runAction(block: () -> Pair<Boolean, String>) {
+        if (actionBusy) return
+        actionBusy = true
+        scope.launch {
+            val (_, msg) = withContext(Dispatchers.IO) { block() }
+            actionBusy = false
+            refreshTick++
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         }
+    }
+
+    val apkPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        actionBusy = true
+        scope.launch {
+            val inspection = withContext(Dispatchers.IO) { controller.inspectApkUri(uri) }
+            actionBusy = false
+            inspection
+                .onSuccess { apkInspection = it }
+                .onFailure {
+                    Toast.makeText(context, it.message ?: "No se pudo analizar el APK.", Toast.LENGTH_SHORT).show()
+                }
+        }
+    }
+
+    val installedByPkg = remember(apps) { apps.associateBy { it.packageName } }
+    val wifiBlockedCount = remember(apps) { apps.count { it.blockWifi } }
+    val mobileBlockedCount = remember(apps) { apps.count { it.blockMobile } }
+    val blockedUniqueCount = remember(apps, manualPkgs) {
+        buildSet {
+            apps.filter { it.isBlocked || it.isManualBlacklist }.forEach { add(it.packageName) }
+            addAll(manualPkgs)
+        }.size
+    }
+    val threatsPending = remember(apps) {
+        apps.filter { it.isThreatDetected && !it.isProtectedCore && !it.isFullyBlocked }
+    }
+    val totalThreatsCount = remember(apps) { apps.count { it.isThreatDetected || it.hasDeviceAdmin } }
+
+    val categoryCounts = remember(apps) {
+        mapOf(
+            AppFilterCategory.ALL to apps.size,
+            AppFilterCategory.THREATS to apps.count { it.isThreatDetected || it.hasDeviceAdmin },
+            AppFilterCategory.BLOCKED to apps.count { it.isBlocked || it.isManualBlacklist || it.hasNetworkBlock },
+            AppFilterCategory.NO_WIFI to apps.count { it.blockWifi },
+            AppFilterCategory.NO_MOBILE to apps.count { it.blockMobile },
+            AppFilterCategory.USER to apps.count { !it.isSystemApp },
+            AppFilterCategory.SYSTEM to apps.count { it.isSystemApp },
+            AppFilterCategory.SERVICES to apps.count { !it.hasLauncherIcon }
+        )
+    }
+
+    val filtered = remember(apps, query, selectedCategory) {
+        PackageSearchPolicy.filterAndRank(apps, query, selectedCategory)
+    }
+    val blockableFiltered = remember(filtered) {
+        filtered.filter { !it.isProtectedCore && !it.isFullyBlocked }
+    }
+    val restorableFiltered = remember(filtered) {
+        filtered.filter { it.hasNetworkBlock || it.isBlocked || it.isManualBlacklist }
     }
 
     LazyColumn(
@@ -161,13 +236,9 @@ fun AppNetworkFirewallTab(
             ) {
                 Column(
                     modifier = Modifier
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFF9E1C13), Color(0xFF6B100A))
-                            )
-                        )
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .background(Brush.linearGradient(listOf(Color(0xFF9E1C13), Color(0xFF6B100A))))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -176,44 +247,57 @@ fun AppNetworkFirewallTab(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Firewall Wi-Fi / Datos & Blacklist",
+                                text = "Paquetes, APKs & Firewall",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = PgOnAccent
                             )
                             Text(
-                                text = "$wifiBlockedCount sin Wi-Fi · $mobileBlockedCount sin Datos · $blacklistCount en Blacklist",
+                                text = if (isDeviceOwner) {
+                                    "Búsqueda total + DNS, red, suspender y ocultar APKs."
+                                } else {
+                                    "Firewall VPN local + análisis e historial de APKs."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = PgOnAccentMuted
                             )
                         }
-                        Icon(
-                            imageVector = Icons.Rounded.Block,
-                            contentDescription = null,
-                            tint = PgOnAccent,
-                            modifier = Modifier.size(28.dp)
-                        )
+                        IconButton(
+                            onClick = { refreshTick++ },
+                            enabled = !loadingApps && !actionBusy,
+                            modifier = Modifier.testTag("refresh_apps_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Actualizar lista",
+                                tint = PgOnAccent
+                            )
+                        }
                     }
-                    Text(
-                        text = "Quita el acceso a Wi-Fi o Datos móviles a cualquier app mediante VPN local (sin necesidad de Admin/Device Owner).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = PgOnAccentMuted
-                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HeroKpiPill("Sin Wi-Fi", wifiBlockedCount, Modifier.weight(1f))
+                        HeroKpiPill("Sin Datos", mobileBlockedCount, Modifier.weight(1f))
+                        HeroKpiPill("Bloqueadas", blockedUniqueCount, Modifier.weight(1f))
+                        HeroKpiPill("MDM/Admin", totalThreatsCount, Modifier.weight(1f))
+                    }
 
                     val firewallActive = guardSnapshot.active && guardSnapshot.mode == VpnMode.APP_FIREWALL
                     if (!firewallActive) {
                         Button(
                             onClick = { activateFirewallVpn() },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = PgSurface,
-                                contentColor = PgDanger
-                            ),
+                            colors = ButtonDefaults.buttonColors(containerColor = PgSurface, contentColor = PgDanger),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(46.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("activate_app_firewall_button")
                         ) {
-                            Text("Activar Firewall de Red (Sin Admin)")
+                            Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Activar Firewall de Red (Wi-Fi / Datos)")
                         }
                     } else {
                         Surface(
@@ -233,77 +317,57 @@ fun AppNetworkFirewallTab(
             }
         }
 
-        item {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = PgSurface),
-                border = BorderStroke(1.dp, PgLine),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 640.dp)
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Añadir paquete a Blacklist manualmente", style = MaterialTheme.typography.titleMedium)
+        if (threatsPending.isNotEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = PgDangerSoft),
+                    border = BorderStroke(1.dp, PgDanger.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp)
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        OutlinedTextField(
-                            value = manualPkgInput,
-                            onValueChange = { manualPkgInput = it },
-                            placeholder = { Text("com.ejemplo.app") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("manual_blacklist_input")
-                        )
+                        Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = PgDanger)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${threatsPending.size} paquete(s) MDM / Admin sin bloqueo total",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PgDanger
+                            )
+                            Text(
+                                text = "Corta red, detén procesos y bloquea sus DNS.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PgDanger.copy(alpha = 0.85f)
+                            )
+                        }
                         Button(
+                            enabled = !actionBusy,
                             onClick = {
-                                val pkg = manualPkgInput.trim()
-                                if (pkg.contains(".")) {
-                                    controller.prefs.addManualBlacklistPackage(pkg)
-                                    val (_, msg) = controller.syncManualBlacklist()
-                                    manualPkgInput = ""
-                                    refreshTick++
-                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                } else {
-                                    Toast.makeText(context, "Ingresa un Package ID válido", Toast.LENGTH_SHORT).show()
+                                val targets = threatsPending.map { it.packageName }
+                                pendingBulkAction = "Se bloquearán ${targets.size} paquete(s) MDM / IT Admin detectados (Wi-Fi, Datos, DNS y proceso)." to {
+                                    runAction {
+                                        controller.blockPackagesBulk(
+                                            targets,
+                                            action = if (isDeviceOwner) BlacklistAction.HIDE else BlacklistAction.NONE
+                                        )
+                                    }
                                 }
                             },
+                            colors = ButtonDefaults.buttonColors(containerColor = PgDanger, contentColor = Color.White),
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
-                                .height(54.dp)
-                                .testTag("add_manual_blacklist_button")
+                                .heightIn(min = 48.dp)
+                                .testTag("block_detected_threats_button")
                         ) {
-                            Icon(Icons.Rounded.Add, contentDescription = "Añadir")
-                        }
-                    }
-
-                    if (manualPkgs.isNotEmpty()) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            manualPkgs.forEach { pkg ->
-                                InputChip(
-                                    selected = true,
-                                    onClick = {
-                                        controller.prefs.removeManualBlacklistPackage(pkg)
-                                        refreshTick++
-                                    },
-                                    label = {
-                                        Text(
-                                            text = pkg,
-                                            fontFamily = JetBrainsMonoFamily,
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                    },
-                                    trailingIcon = {
-                                        Icon(Icons.Rounded.Close, contentDescription = "Quitar", modifier = Modifier.size(16.dp))
-                                    }
-                                )
-                            }
+                            Text("Bloquear")
                         }
                     }
                 }
@@ -317,163 +381,423 @@ fun AppNetworkFirewallTab(
                     .fillMaxWidth()
                     .widthIn(max = 640.dp)
             ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text("Buscar app instalada o package…") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("admin_apps_search")
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = { Text("Buscar app, package, .apk o mdm…") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (query.isNotEmpty()) {
+                                IconButton(onClick = { query = "" }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Limpiar búsqueda")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("admin_apps_search")
+                    )
+                    OutlinedButton(
+                        enabled = !actionBusy,
+                        onClick = {
+                            apkPickerLauncher.launch(arrayOf("application/vnd.android.package-archive", "*/*"))
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        modifier = Modifier
+                            .heightIn(min = 56.dp)
+                            .testTag("inspect_apk_button")
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = "Analizar APK", modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("APK", maxLines = 1)
+                    }
+                }
+
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val labels = listOf("Todas", "Sin Wi-Fi", "Sin Datos", "Blacklist", "Sistema")
-                    items(labels.size) { idx ->
+                    items(AppFilterCategory.entries, key = { it.name }) { category ->
+                        val count = categoryCounts[category] ?: 0
                         FilterChip(
-                            selected = filterIndex == idx,
-                            onClick = { filterIndex = idx },
-                            label = { Text(labels[idx]) }
+                            selected = selectedCategory == category,
+                            onClick = { selectedCategory = category },
+                            label = { Text("${category.label} ($count)") },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("filter_chip_${category.name.lowercase()}")
                         )
                     }
                 }
-            }
-        }
 
-        items(filtered, key = { it.packageName }) { app ->
-            AppNetworkRuleCard(
-                app = app,
-                isDeviceOwner = isDeviceOwner,
-                onToggleWifi = { blockWifi ->
-                    controller.setAppNetworkRule(app.packageName, blockWifi, app.blockMobile)
-                    if (blockWifi && !(guardSnapshot.active && guardSnapshot.mode == VpnMode.APP_FIREWALL)) {
-                        activateFirewallVpn()
-                    }
-                    refreshTick++
-                },
-                onToggleMobile = { blockMobile ->
-                    controller.setAppNetworkRule(app.packageName, app.blockWifi, blockMobile)
-                    if (blockMobile && !(guardSnapshot.active && guardSnapshot.mode == VpnMode.APP_FIREWALL)) {
-                        activateFirewallVpn()
-                    }
-                    refreshTick++
-                },
-                onBlacklistActionChange = { action ->
-                    val (_, msg) = controller.setAppBlacklistAction(app.packageName, action)
-                    refreshTick++
-                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                }
-            )
-        }
-    }
-}
-
-@Composable
-private fun AppNetworkRuleCard(
-    app: ManagedAppRule,
-    isDeviceOwner: Boolean,
-    onToggleWifi: (Boolean) -> Unit,
-    onToggleMobile: (Boolean) -> Unit,
-    onBlacklistActionChange: (BlacklistAction) -> Unit
-) {
-    val borderColor = if (app.hasNetworkBlock || app.isBlocked) PgDanger.copy(alpha = 0.35f) else PgLine
-    Card(
-        colors = CardDefaults.cardColors(containerColor = PgSurface),
-        border = BorderStroke(1.dp, borderColor),
-        shape = RoundedCornerShape(18.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .widthIn(max = 640.dp)
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AppIconImage(packageName = app.packageName, contentDescription = app.label, size = 42.dp)
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Text(
-                        text = app.label,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = if (loadingApps) {
+                            "Escaneando paquetes y APKs…"
+                        } else {
+                            "Mostrando ${filtered.size} de ${apps.size} paquete(s)"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Text(
-                        text = app.packageName,
-                        fontFamily = JetBrainsMonoFamily,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (actionBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    }
                 }
-            }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = app.blockWifi,
-                    onClick = { onToggleWifi(!app.blockWifi) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = if (app.blockWifi) Icons.Rounded.SignalWifiOff else Icons.Rounded.Wifi,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    label = { Text(if (app.blockWifi) "Wi-Fi Bloqueado" else "Wi-Fi Permitido") },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = PgDangerSoft,
-                        selectedLabelColor = PgDanger,
-                        selectedLeadingIconColor = PgDanger
-                    ),
-                    modifier = Modifier.weight(1f)
-                )
-                FilterChip(
-                    selected = app.blockMobile,
-                    onClick = { onToggleMobile(!app.blockMobile) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.CellTower,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    label = { Text(if (app.blockMobile) "Datos Bloqueados" else "Datos Permitidos") },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = PgDangerSoft,
-                        selectedLabelColor = PgDanger,
-                        selectedLeadingIconColor = PgDanger
-                    ),
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            if (isDeviceOwner) {
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    val options = listOf(
-                        BlacklistAction.NONE to "Normal",
-                        BlacklistAction.SUSPEND to "Suspender",
-                        BlacklistAction.HIDE to "Ocultar"
-                    )
-                    options.forEachIndexed { idx, (action, title) ->
-                        SegmentedButton(
-                            selected = app.blacklistAction == action,
-                            onClick = { onBlacklistActionChange(action) },
-                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = options.size),
-                            colors = SegmentedButtonDefaults.colors(
-                                activeContainerColor = if (action == BlacklistAction.NONE) PgAccentSoft else PgDangerSoft,
-                                activeContentColor = if (action == BlacklistAction.NONE) PgAccent else PgDanger
-                            )
-                        ) {
-                            Text(title, maxLines = 1)
+                if ((query.isNotBlank() || selectedCategory != AppFilterCategory.ALL) &&
+                    (blockableFiltered.size > 1 || restorableFiltered.size > 1)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        if (blockableFiltered.isNotEmpty()) {
+                            OutlinedButton(
+                                enabled = !actionBusy,
+                                onClick = {
+                                    val targets = blockableFiltered.map { it.packageName }
+                                    pendingBulkAction = "Se bloquearán ${targets.size} paquete(s) visibles (se omiten paquetes núcleo)." to {
+                                        runAction {
+                                            controller.blockPackagesBulk(
+                                                targets,
+                                                action = if (isDeviceOwner) BlacklistAction.HIDE else BlacklistAction.NONE
+                                            )
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Rounded.Block, contentDescription = null, tint = PgDanger, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Bloquear (${blockableFiltered.size})", color = PgDanger, maxLines = 1)
+                            }
+                        }
+                        if (restorableFiltered.isNotEmpty()) {
+                            OutlinedButton(
+                                enabled = !actionBusy,
+                                onClick = {
+                                    val targets = restorableFiltered.map { it.packageName }
+                                    pendingBulkAction = "Se restaurarán ${targets.size} paquete(s) visibles (red y estado normal)." to {
+                                        runAction { controller.restorePackagesBulk(targets) }
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Restaurar (${restorableFiltered.size})", maxLines = 1)
+                            }
                         }
                     }
                 }
-            } else {
-                Text(
-                    text = "Corte de Wi-Fi y Datos activo vía VPN local sin permisos de Admin.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = PgOk
+            }
+        }
+
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = PgSurface),
+                border = BorderStroke(1.dp, PgLine),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 640.dp)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Bloqueo manual por Package ID", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "${manualPkgs.size} registrado(s) · admite package:, ID o enlace Play Store",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { manualSectionExpanded = !manualSectionExpanded }) {
+                            Icon(
+                                imageVector = if (manualSectionExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (manualSectionExpanded) "Contraer" else "Expandir"
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(visible = manualSectionExpanded || manualPkgs.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = manualPkgInput,
+                                    onValueChange = { manualPkgInput = it },
+                                    placeholder = { Text("com.ejemplo.app o URL Play Store") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("manual_blacklist_input")
+                                )
+                                Button(
+                                    enabled = !actionBusy,
+                                    onClick = {
+                                        val normalized = PackageSearchPolicy.normalizePackageInput(manualPkgInput)
+                                        if (normalized != null) {
+                                            manualPkgInput = ""
+                                            runAction {
+                                                controller.blockPackageCompletely(normalized, action = manualAction)
+                                            }
+                                        } else {
+                                            Toast.makeText(context, "Ingresa un Package ID válido (ej. com.vendor.mdm)", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .height(54.dp)
+                                        .testTag("add_manual_blacklist_button")
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = "Añadir y bloquear")
+                                }
+                            }
+
+                            if (isDeviceOwner) {
+                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                    val modes = listOf(
+                                        BlacklistAction.HIDE to "Ocultar",
+                                        BlacklistAction.SUSPEND to "Suspender",
+                                        BlacklistAction.NONE to "Solo Red"
+                                    )
+                                    modes.forEachIndexed { idx, (mode, label) ->
+                                        SegmentedButton(
+                                            selected = manualAction == mode,
+                                            onClick = { manualAction = mode },
+                                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size)
+                                        ) {
+                                            Text(label, maxLines = 1)
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (manualPkgs.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    manualPkgs.forEach { pkg ->
+                                        val installed = pkg in installedByPkg
+                                        InputChip(
+                                            selected = true,
+                                            enabled = !actionBusy,
+                                            onClick = { runAction { controller.unblockManualPackage(pkg) } },
+                                            label = {
+                                                Text(
+                                                    text = if (installed) pkg else "$pkg (preventivo)",
+                                                    fontFamily = JetBrainsMonoFamily,
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            },
+                                            trailingIcon = {
+                                                Icon(Icons.Rounded.Close, contentDescription = "Desbloquear y quitar", modifier = Modifier.size(16.dp))
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (loadingApps && apps.isEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 36.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator()
+                    Text("Indexando paquetes y APKs del dispositivo…", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        } else if (filtered.isEmpty()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = PgSurface,
+                    border = BorderStroke(1.dp, PgLine),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SearchOff,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(34.dp)
+                        )
+                        Text("Sin resultados", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Prueba otro término, nombre de archivo .apk, o cambia el filtro activo.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        } else {
+            items(filtered, key = { it.packageName }) { app ->
+                AppNetworkRuleCard(
+                    app = app,
+                    isDeviceOwner = isDeviceOwner,
+                    enabled = !actionBusy,
+                    onToggleWifi = { blockWifi ->
+                        controller.setAppNetworkRule(app.packageName, blockWifi, app.blockMobile)
+                        if (blockWifi && !(guardSnapshot.active && guardSnapshot.mode == VpnMode.APP_FIREWALL)) {
+                            activateFirewallVpn()
+                        }
+                        refreshTick++
+                    },
+                    onToggleMobile = { blockMobile ->
+                        controller.setAppNetworkRule(app.packageName, app.blockWifi, blockMobile)
+                        if (blockMobile && !(guardSnapshot.active && guardSnapshot.mode == VpnMode.APP_FIREWALL)) {
+                            activateFirewallVpn()
+                        }
+                        refreshTick++
+                    },
+                    onBlacklistActionChange = { action ->
+                        if (app.isProtectedCore && action != BlacklistAction.NONE) {
+                            pendingCoreConfirm = app to action
+                        } else {
+                            runAction { controller.setAppBlacklistAction(app.packageName, action) }
+                        }
+                    },
+                    onQuickFullBlock = {
+                        if (app.isProtectedCore) {
+                            pendingCoreConfirm = app to null
+                        } else {
+                            runAction {
+                                controller.blockPackageCompletely(
+                                    packageName = app.packageName,
+                                    action = if (isDeviceOwner) BlacklistAction.HIDE else BlacklistAction.NONE,
+                                    addToManualBlacklist = false
+                                )
+                            }
+                            if (!(guardSnapshot.active && guardSnapshot.mode == VpnMode.APP_FIREWALL)) {
+                                activateFirewallVpn()
+                            }
+                        }
+                    },
+                    onQuickRestore = {
+                        runAction { controller.unblockManualPackage(app.packageName) }
+                    }
                 )
             }
         }
+    }
+
+    apkInspection?.let { result ->
+        ApkInspectionDialog(
+            result = result,
+            isDeviceOwner = isDeviceOwner,
+            busy = actionBusy,
+            onDismiss = { apkInspection = null },
+            onBlockApk = { action ->
+                apkInspection = null
+                runAction {
+                    controller.blockPackageCompletely(
+                        packageName = result.packageName,
+                        action = action,
+                        extraDomains = result.extractedDomains,
+                        addToManualBlacklist = true
+                    )
+                }
+            }
+        )
+    }
+
+    pendingCoreConfirm?.let { (coreApp, specificAction) ->
+        AlertDialog(
+            onDismissRequest = { pendingCoreConfirm = null },
+            icon = { Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = PgDanger) },
+            title = { Text("Paquete núcleo del sistema") },
+            text = {
+                Text("${coreApp.label} (${coreApp.packageName}) es un componente protegido de Android. Bloquearlo podría causar inestabilidad. ¿Deseas continuar?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingCoreConfirm = null
+                        if (specificAction != null) {
+                            runAction { controller.setAppBlacklistAction(coreApp.packageName, specificAction) }
+                        } else {
+                            runAction {
+                                controller.blockPackageCompletely(
+                                    coreApp.packageName,
+                                    action = if (isDeviceOwner) BlacklistAction.SUSPEND else BlacklistAction.NONE,
+                                    addToManualBlacklist = false
+                                )
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PgDanger, contentColor = Color.White)
+                ) {
+                    Text("Bloquear de todas formas")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingCoreConfirm = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    pendingBulkAction?.let { (message, execute) ->
+        AlertDialog(
+            onDismissRequest = { pendingBulkAction = null },
+            title = { Text("Confirmar acción masiva") },
+            text = { Text(message) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingBulkAction = null
+                        execute()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PgDanger, contentColor = Color.White)
+                ) {
+                    Text("Confirmar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingBulkAction = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
     }
 }

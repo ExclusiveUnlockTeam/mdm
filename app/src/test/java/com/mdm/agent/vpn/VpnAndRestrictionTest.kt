@@ -283,4 +283,52 @@ class VpnAndRestrictionTest {
             )
         )
     }
+
+    @Test
+    fun externalVpnAndUpdatePolicies_resolveRestrictionsAndAvoidCorePackages() {
+        assertFalse(
+            LocalPolicyController.resolveRestrictionEnabled(
+                key = UserManager.DISALLOW_CONFIG_VPN,
+                savedEnabled = true,
+                override = null,
+                antiResetActive = true,
+                updateInProgress = false,
+                allowExternalVpn = true,
+            )
+        )
+        assertTrue(
+            LocalPolicyController.resolveRestrictionEnabled(
+                key = UserManager.DISALLOW_CONFIG_VPN,
+                savedEnabled = false,
+                override = true,
+                antiResetActive = false,
+                updateInProgress = false,
+                allowExternalVpn = true,
+            )
+        )
+        assertTrue(
+            LocalPolicyController.resolveRestrictionEnabled(
+                key = UserManager.DISALLOW_INSTALL_APPS,
+                savedEnabled = false,
+                override = null,
+                antiResetActive = false,
+                updateInProgress = false,
+                allowAppUpdates = false,
+            )
+        )
+        assertFalse(
+            LocalPolicyController.resolveRestrictionEnabled(
+                key = UserManager.DISALLOW_INSTALL_APPS,
+                savedEnabled = false,
+                override = null,
+                antiResetActive = false,
+                updateInProgress = true,
+                allowAppUpdates = false,
+            )
+        )
+        assertFalse("com.google.android.gms" in LocalPolicyController.OTA_UPDATER_PACKAGES)
+        assertFalse("com.mdm.agent" in LocalPolicyController.OTA_UPDATER_PACKAGES)
+        assertTrue("com.wssyncmldm" in LocalPolicyController.OTA_UPDATER_PACKAGES)
+        assertTrue("com.android.updater" in LocalPolicyController.OTA_UPDATER_PACKAGES)
+    }
 }

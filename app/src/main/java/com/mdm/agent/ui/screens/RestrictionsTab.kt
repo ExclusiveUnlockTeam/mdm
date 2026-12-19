@@ -25,6 +25,8 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.SystemUpdateAlt
+import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -84,6 +86,9 @@ fun RestrictionsTab(
     var tick by remember { mutableIntStateOf(0) }
     val restrictions = remember(tick) { controller.loadRestrictions() }
     val isDeviceOwner = controller.isDeviceOwner()
+    val allowExternalVpn = remember(tick) { controller.prefs.allowExternalVpn }
+    val blockSystemUpdates = remember(tick) { controller.prefs.blockSystemUpdates }
+    val blockAppUpdates = remember(tick) { !controller.prefs.allowAppUpdates }
     val antiResetActive = remember(tick) { AntiResetGuard.isAntiResetLockActive(context) }
     val antiResetVerification = remember(tick) { AntiResetGuard.verifyStatus(context) }
     var blockedThreats by remember { mutableStateOf<List<ResetPackageThreat>>(emptyList()) }
@@ -174,6 +179,89 @@ fun RestrictionsTab(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Aplicar Perfil de Restricciones")
                     }
+                }
+            }
+        }
+
+        item {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = PgSurface),
+                border = BorderStroke(1.dp, PgLine),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 640.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "VPN Externa y Actualizaciones",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    QuickPolicySwitchRow(
+                        icon = Icons.Rounded.VpnKey,
+                        title = "Permitir apps de VPN externas",
+                        subtitle = if (allowExternalVpn) {
+                            "WireGuard, OpenVPN, NordVPN, etc. permitidas (sin bloqueo Always-On)."
+                        } else {
+                            "Configuración de VPN externas restringida (DISALLOW_CONFIG_VPN)."
+                        },
+                        checked = allowExternalVpn,
+                        positiveColor = PgOk,
+                        positiveContainer = PgOkSoft,
+                        testTag = "allow_external_vpn_switch",
+                        onCheckedChange = { allow ->
+                            val res = controller.setAllowExternalVpn(allow)
+                            feedbackMsg = res
+                            tick++
+                            if (!res.first) Toast.makeText(context, res.second, Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                    QuickPolicySwitchRow(
+                        icon = Icons.Rounded.SystemUpdateAlt,
+                        title = "Bloquear actualizaciones del sistema (OTA)",
+                        subtitle = if (blockSystemUpdates) {
+                            if (isDeviceOwner) "Pospuestas vía SystemUpdatePolicy + actualizadores OTA pausados."
+                            else "Guardado en perfil local (se aplicará con Device Owner)."
+                        } else {
+                            "Actualizaciones del sistema permitidas."
+                        },
+                        checked = blockSystemUpdates,
+                        positiveColor = PgDanger,
+                        positiveContainer = PgDangerSoft,
+                        testTag = "block_system_updates_switch",
+                        onCheckedChange = { block ->
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) {
+                                    controller.setBlockSystemUpdates(block)
+                                }
+                                feedbackMsg = res
+                                tick++
+                                if (!res.first) Toast.makeText(context, res.second, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    )
+                    QuickPolicySwitchRow(
+                        icon = Icons.Rounded.Block,
+                        title = "Bloquear actualizaciones de apps",
+                        subtitle = if (blockAppUpdates) {
+                            "Bloquea instalaciones y actualizaciones de apps (DISALLOW_INSTALL_APPS)."
+                        } else {
+                            "Instalaciones y actualizaciones de apps permitidas."
+                        },
+                        checked = blockAppUpdates,
+                        positiveColor = PgDanger,
+                        positiveContainer = PgDangerSoft,
+                        testTag = "block_app_updates_switch",
+                        onCheckedChange = { block ->
+                            val res = controller.setBlockAppUpdates(block)
+                            feedbackMsg = res
+                            tick++
+                            if (!res.first) Toast.makeText(context, res.second, Toast.LENGTH_SHORT).show()
+                        }
+                    )
                 }
             }
         }
@@ -482,5 +570,49 @@ private fun RestrictionCard(
                 modifier = Modifier.testTag("restriction_switch_${item.restriction.name}")
             )
         }
+    }
+}
+
+@Composable
+private fun QuickPolicySwitchRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    positiveColor: Color,
+    positiveContainer: Color,
+    testTag: String,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Surface(
+            color = if (checked) positiveContainer else PgLine.copy(alpha = 0.5f),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.size(36.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (checked) positiveColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(8.dp)
+            )
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag)
+        )
     }
 }

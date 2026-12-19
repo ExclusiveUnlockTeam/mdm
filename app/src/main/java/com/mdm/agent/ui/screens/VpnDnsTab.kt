@@ -167,6 +167,8 @@ fun CompactVpnDnsTopBar(
                     Text(
                         text = if (vpnActive) {
                             "${guardSnapshot.queries} DNS · ${guardSnapshot.blocked} bloq."
+                        } else if (prefs.allowExternalVpn) {
+                            "VPNs externas permitidas"
                         } else {
                             "Protección DNS y bloqueo MDM"
                         },

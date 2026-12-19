@@ -272,6 +272,14 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean("allow_app_updates", true)
         set(value) { prefs.edit().putBoolean("allow_app_updates", value).commit() }
 
+    var allowExternalVpn: Boolean
+        get() = prefs.getBoolean("allow_external_vpn", true)
+        set(value) { prefs.edit().putBoolean("allow_external_vpn", value).commit() }
+
+    var blockSystemUpdates: Boolean
+        get() = prefs.getBoolean("block_system_updates", false)
+        set(value) { prefs.edit().putBoolean("block_system_updates", value).commit() }
+
     var adbKeepEnabledByAdmin: Boolean
         get() = prefs.getBoolean("adb_keep_enabled_by_admin", false)
         set(value) { prefs.edit().putBoolean("adb_keep_enabled_by_admin", value).commit() }

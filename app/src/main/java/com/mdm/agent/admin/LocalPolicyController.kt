@@ -1,6 +1,7 @@
 package com.mdm.agent.admin
 
 import android.app.admin.DevicePolicyManager
+import android.app.admin.SystemUpdatePolicy
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -91,11 +92,33 @@ data class ManagedAppRule(
     val isSystemApp: Boolean,
     val blockWifi: Boolean,
     val blockMobile: Boolean,
-    val blacklistAction: BlacklistAction
+    val blacklistAction: BlacklistAction,
+    val versionName: String = "",
+    val sourceApkPath: String = "",
+    val hasLauncherIcon: Boolean = true,
+    val isThreatDetected: Boolean = false,
+    val hasDeviceAdmin: Boolean = false,
+    val isManualBlacklist: Boolean = false,
+    val isProtectedCore: Boolean = false,
+    val isHiddenInOs: Boolean = false,
+    val isSuspendedInOs: Boolean = false
 ) {
     val hasNetworkBlock: Boolean get() = blockWifi || blockMobile
     val isBlocked: Boolean get() = blacklistAction != BlacklistAction.NONE
+    val isFullyBlocked: Boolean get() = blockWifi && blockMobile && isBlocked
+    val apkFileName: String get() = PackageSearchPolicy.apkFileName(sourceApkPath)
 }
+
+data class ApkInspectionResult(
+    val packageName: String,
+    val label: String,
+    val versionName: String,
+    val hasDeviceAdmin: Boolean,
+    val isThreatDetected: Boolean,
+    val isProtectedCore: Boolean,
+    val isInstalled: Boolean,
+    val extractedDomains: List<String>
+)
 
 class LocalPolicyController(private val context: Context) {
     private val appContext = context.applicationContext
@@ -133,6 +156,12 @@ class LocalPolicyController(private val context: Context) {
                 prefs.adbKeepEnabledByAdmin = false
                 AntiResetGuard.syncDirectBootFlags(appContext, adbEnabledByAdmin = false)
             }
+            if (restriction == Restriction.CONFIG_VPN) {
+                prefs.allowExternalVpn = !enabled
+            }
+            if (restriction == Restriction.INSTALL_APPS) {
+                prefs.allowAppUpdates = !enabled
+            }
             return true to "${restriction.label} guardado en perfil local (sin Admin/Device Owner)."
         }
         if (restriction == Restriction.CONFIG_PRIVATE_DNS && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
@@ -157,6 +186,17 @@ class LocalPolicyController(private val context: Context) {
                 prefs.adbKeepEnabledByAdmin = false
                 AntiResetGuard.syncDirectBootFlags(appContext, adbEnabledByAdmin = false)
             }
+            if (restriction == Restriction.CONFIG_VPN) {
+                prefs.allowExternalVpn = !enabled
+                if (!enabled) {
+                    prefs.alwaysOnVpnPackage = ""
+                    prefs.alwaysOnVpnLockdown = false
+                    runCatching { dpm.setAlwaysOnVpnPackage(admin, null, false) }
+                }
+            }
+            if (restriction == Restriction.INSTALL_APPS) {
+                prefs.allowAppUpdates = !enabled
+            }
             true to "${restriction.label} ${if (enabled) "aplicado" else "desactivado"} por sistema."
         }.getOrElse { error ->
             false to (error.message ?: "No se pudo aplicar ${restriction.detail}")
@@ -180,70 +220,187 @@ class LocalPolicyController(private val context: Context) {
                 override = prefs.restrictionOverride(r.key),
                 antiResetActive = antiResetActive,
                 updateInProgress = updateInProgress,
+                allowExternalVpn = prefs.allowExternalVpn,
+                allowAppUpdates = prefs.allowAppUpdates,
             )
             runCatching {
                 if (shouldAdd) dpm.addUserRestriction(admin, r.key) else dpm.clearUserRestriction(admin, r.key)
                 applied++
             }
         }
+        if (prefs.allowExternalVpn) {
+            runCatching { dpm.setAlwaysOnVpnPackage(admin, null, false) }
+        }
+        reapplySystemUpdatePolicy()
         AntiResetGuard.enforceIfActive(appContext)
         return true to "$applied restricciones sincronizadas con el sistema."
     }
 
     fun loadInstalledApps(): List<ManagedAppRule> {
         val pm = appContext.packageManager
+        val isDo = isDeviceOwner()
         val wifiBlocked = prefs.wifiBlockedPackages()
         val mobileBlocked = prefs.mobileBlockedPackages()
         val suspended = prefs.suspendedPackages()
         val hidden = prefs.hiddenPackages()
+        val manual = prefs.manualBlacklistPackages()
+        val activeAdmins = runCatching { dpm.activeAdmins?.map { it.packageName }.orEmpty().toSet() }.getOrDefault(emptySet())
+        val adminReceivers = com.mdm.agent.vpn.MdmPackageDnsMonitor.queryDeviceAdminPackages(pm)
+        val launcherPackages = queryLauncherPackages(pm)
 
-        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        val flags = PackageManager.GET_PERMISSIONS or if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             PackageManager.MATCH_UNINSTALLED_PACKAGES
         } else {
             @Suppress("DEPRECATION")
             PackageManager.GET_UNINSTALLED_PACKAGES
         }
 
-        val apps = runCatching {
+        val packages = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(flags.toLong()))
+                pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(flags.toLong()))
             } else {
                 @Suppress("DEPRECATION")
-                pm.getInstalledApplications(flags)
+                pm.getInstalledPackages(flags)
             }
         }.getOrDefault(emptyList())
 
-        return apps
-            .filter { it.packageName != appContext.packageName }
-            .filter { app ->
-                val hasLauncher = pm.getLaunchIntentForPackage(app.packageName) != null
-                val isUserApp = (app.flags and ApplicationInfo.FLAG_SYSTEM) == 0
-                val isAlreadyManaged = app.packageName in wifiBlocked ||
-                    app.packageName in mobileBlocked ||
-                    app.packageName in suspended ||
-                    app.packageName in hidden
-                hasLauncher || isUserApp || isAlreadyManaged
-            }
-            .map { app ->
-                val pkg = app.packageName
+        return packages
+            .mapNotNull { info ->
+                val app = info.applicationInfo ?: return@mapNotNull null
+                val pkg = info.packageName
+                if (pkg == appContext.packageName) return@mapNotNull null
+                val isSystem = (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                val label = runCatching { pm.getApplicationLabel(app).toString() }.getOrDefault(pkg)
+                val hasAdmin = pkg in activeAdmins || pkg in adminReceivers
+                val reqPerms = info.requestedPermissions?.toSet().orEmpty()
+                val isThreat = com.mdm.agent.vpn.MdmDnsThreatPolicy.isMdmOrItAdminPackage(
+                    packageName = pkg,
+                    appLabel = label,
+                    hasDeviceAdminReceiver = hasAdmin,
+                    requestedPermissions = reqPerms,
+                    isSystemApp = isSystem,
+                    ownPackageName = appContext.packageName,
+                )
+                val isHiddenInOs = isDo && runCatching { dpm.isApplicationHidden(admin, pkg) }.getOrDefault(false)
+                val isSuspendedInOs = isDo && runCatching { dpm.isPackageSuspended(admin, pkg) }.getOrDefault(false)
                 val action = when {
-                    pkg in hidden -> BlacklistAction.HIDE
-                    pkg in suspended -> BlacklistAction.SUSPEND
+                    pkg in hidden || isHiddenInOs -> BlacklistAction.HIDE
+                    pkg in suspended || isSuspendedInOs -> BlacklistAction.SUSPEND
                     else -> BlacklistAction.NONE
                 }
                 ManagedAppRule(
                     packageName = pkg,
-                    label = runCatching { pm.getApplicationLabel(app).toString() }.getOrDefault(pkg),
-                    isSystemApp = (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0,
+                    label = label,
+                    isSystemApp = isSystem,
                     blockWifi = pkg in wifiBlocked,
                     blockMobile = pkg in mobileBlocked,
-                    blacklistAction = action
+                    blacklistAction = action,
+                    versionName = info.versionName.orEmpty(),
+                    sourceApkPath = app.sourceDir.orEmpty(),
+                    hasLauncherIcon = pkg in launcherPackages,
+                    isThreatDetected = isThreat,
+                    hasDeviceAdmin = hasAdmin,
+                    isManualBlacklist = pkg in manual,
+                    isProtectedCore = AntiResetPackagePolicy.isProtectedCorePackage(pkg, appContext.packageName),
+                    isHiddenInOs = isHiddenInOs,
+                    isSuspendedInOs = isSuspendedInOs,
                 )
             }
             .sortedWith(
-                compareByDescending<ManagedAppRule> { it.hasNetworkBlock || it.isBlocked }
+                compareByDescending<ManagedAppRule> { it.isThreatDetected && !(it.isBlocked && it.blockWifi && it.blockMobile) }
+                    .thenByDescending { it.hasNetworkBlock || it.isBlocked || it.isManualBlacklist }
                     .thenBy { it.label.lowercase() }
             )
+    }
+
+    private fun queryLauncherPackages(pm: PackageManager): Set<String> {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return runCatching {
+            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+            }
+            resolved.mapNotNull { it.activityInfo?.packageName }.toSet()
+        }.getOrDefault(emptySet())
+    }
+
+    fun inspectApkUri(uri: android.net.Uri): Result<ApkInspectionResult> = runCatching {
+        val tempFile = java.io.File.createTempFile("inspect_", ".apk", appContext.cacheDir)
+        try {
+            val copied = appContext.contentResolver.openInputStream(uri)?.use { input ->
+                java.io.FileOutputStream(tempFile).use { output ->
+                    val maxBytes = 180L * 1024L * 1024L
+                    val buffer = ByteArray(16 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        require(total <= maxBytes) { "El archivo APK supera el límite de análisis (180 MB)." }
+                        output.write(buffer, 0, read)
+                    }
+                    total
+                }
+            } ?: error("No se pudo abrir el archivo APK seleccionado.")
+            require(copied > 0L) { "El archivo APK está vacío." }
+
+            val pm = appContext.packageManager
+            val flags = PackageManager.GET_PERMISSIONS or PackageManager.GET_RECEIVERS
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(tempFile.absolutePath, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageArchiveInfo(tempFile.absolutePath, flags)
+            } ?: error("El archivo seleccionado no es un APK válido.")
+
+            val pkg = info.packageName?.trim().orEmpty()
+            require(pkg.isNotEmpty()) { "No se encontró un Package ID válido en el APK." }
+
+            info.applicationInfo?.let { ai ->
+                ai.sourceDir = tempFile.absolutePath
+                ai.publicSourceDir = tempFile.absolutePath
+            }
+            val label = info.applicationInfo?.let {
+                runCatching { pm.getApplicationLabel(it).toString() }.getOrNull()
+            }?.takeIf { it.isNotBlank() } ?: pkg
+
+            val reqPerms = info.requestedPermissions?.toSet().orEmpty()
+            val hasAdminReceiver = info.receivers?.any { r ->
+                r.permission == "android.permission.BIND_DEVICE_ADMIN"
+            } == true
+            val isThreat = com.mdm.agent.vpn.MdmDnsThreatPolicy.isMdmOrItAdminPackage(
+                packageName = pkg,
+                appLabel = label,
+                hasDeviceAdminReceiver = hasAdminReceiver,
+                requestedPermissions = reqPerms,
+                isSystemApp = false,
+                ownPackageName = appContext.packageName,
+            )
+            val protectedHosts = blocklistRepository.protectedServerHostsSet()
+            val domains = LinkedHashSet<String>()
+            domains.addAll(com.mdm.agent.vpn.MdmDnsThreatPolicy.knownDomainsForPackage(pkg, label, protectedHosts))
+            domains.addAll(com.mdm.agent.vpn.MdmDnsThreatPolicy.scanApkDomains(tempFile.absolutePath, protectedHosts))
+
+            val installed = runCatching {
+                pm.getPackageInfo(pkg, 0)
+                true
+            }.getOrDefault(false)
+
+            ApkInspectionResult(
+                packageName = pkg,
+                label = label,
+                versionName = info.versionName.orEmpty(),
+                hasDeviceAdmin = hasAdminReceiver,
+                isThreatDetected = isThreat,
+                isProtectedCore = AntiResetPackagePolicy.isProtectedCorePackage(pkg, appContext.packageName),
+                isInstalled = installed,
+                extractedDomains = domains.toList().sorted(),
+            )
+        } finally {
+            tempFile.delete()
+        }
     }
 
     fun setAppNetworkRule(packageName: String, blockWifi: Boolean, blockMobile: Boolean) {
@@ -256,7 +413,13 @@ class LocalPolicyController(private val context: Context) {
     }
 
     fun setAppBlacklistAction(packageName: String, action: BlacklistAction): Pair<Boolean, String> {
+        if (packageName == appContext.packageName) {
+            return false to "No puedes bloquear el propio agente."
+        }
         prefs.setPackageBlacklistState(packageName, action.name)
+        if (action == BlacklistAction.NONE) {
+            prefs.removeManualBlacklistPackage(packageName)
+        }
         if (!isDeviceOwner()) {
             return true to "Regla guardada localmente (Suspender/Ocultar requiere Device Owner; usa Wi-Fi/Datos sin Admin)."
         }
@@ -265,20 +428,118 @@ class LocalPolicyController(private val context: Context) {
                 BlacklistAction.NONE -> {
                     dpm.setApplicationHidden(admin, packageName, false)
                     dpm.setPackagesSuspended(admin, arrayOf(packageName), false)
+                    true to "$packageName restaurada."
                 }
                 BlacklistAction.SUSPEND -> {
                     dpm.setApplicationHidden(admin, packageName, false)
-                    dpm.setPackagesSuspended(admin, arrayOf(packageName), true)
+                    val failed = dpm.setPackagesSuspended(admin, arrayOf(packageName), true)
+                    com.mdm.agent.vpn.MdmPackageDnsMonitor.stopPackageProcesses(appContext, packageName)
+                    if (failed.isEmpty()) {
+                        true to "$packageName suspendida y detenida."
+                    } else {
+                        false to "Android no permitió suspender $packageName."
+                    }
                 }
                 BlacklistAction.HIDE -> {
                     dpm.setPackagesSuspended(admin, arrayOf(packageName), false)
-                    dpm.setApplicationHidden(admin, packageName, true)
+                    runCatching { dpm.setUninstallBlocked(admin, packageName, false) }
+                    val ok = dpm.setApplicationHidden(admin, packageName, true)
+                    com.mdm.agent.vpn.MdmPackageDnsMonitor.stopPackageProcesses(appContext, packageName)
+                    if (ok) {
+                        true to "$packageName ocultada y detenida."
+                    } else {
+                        false to "Android no permitió ocultar $packageName."
+                    }
                 }
             }
-            true to "Estado de $packageName actualizado."
         }.getOrElse { error ->
             false to (error.message ?: "Error al actualizar $packageName")
         }
+    }
+
+    fun blockPackageCompletely(
+        packageName: String,
+        action: BlacklistAction = BlacklistAction.HIDE,
+        extraDomains: Collection<String> = emptyList(),
+        addToManualBlacklist: Boolean = true
+    ): Pair<Boolean, String> {
+        val normalized = PackageSearchPolicy.normalizePackageInput(packageName) ?: return false to "Package ID inválido."
+        if (normalized == appContext.packageName) return false to "No puedes bloquear el propio agente."
+
+        if (addToManualBlacklist) {
+            prefs.addManualBlacklistPackage(normalized)
+        }
+        prefs.setWifiBlocked(normalized, true)
+        prefs.setMobileBlocked(normalized, true)
+
+        val domainsToBlock = LinkedHashSet<String>()
+        domainsToBlock.addAll(extraDomains)
+        val protectedHosts = blocklistRepository.protectedServerHostsSet()
+        runCatching {
+            val ai = appContext.packageManager.getApplicationInfo(normalized, 0)
+            val label = runCatching { appContext.packageManager.getApplicationLabel(ai).toString() }.getOrDefault(normalized)
+            domainsToBlock.addAll(com.mdm.agent.vpn.MdmDnsThreatPolicy.knownDomainsForPackage(normalized, label, protectedHosts))
+            domainsToBlock.addAll(com.mdm.agent.vpn.MdmDnsThreatPolicy.scanApkDomains(ai.sourceDir, protectedHosts))
+        }.onFailure {
+            domainsToBlock.addAll(com.mdm.agent.vpn.MdmDnsThreatPolicy.knownDomainsForPackage(normalized, normalized, protectedHosts))
+        }
+
+        val addedDns = if (domainsToBlock.isNotEmpty()) {
+            blocklistRepository.blockMdmDomains(domainsToBlock)
+        } else {
+            0
+        }
+
+        val (_, osMsg) = if (action == BlacklistAction.NONE) {
+            true to "Red bloqueada para $normalized."
+        } else {
+            setAppBlacklistAction(normalized, action)
+        }
+        if (action == BlacklistAction.HIDE && isDeviceOwner()) {
+            val hidden = runCatching { dpm.isApplicationHidden(admin, normalized) }.getOrDefault(false)
+            if (!hidden) {
+                setAppBlacklistAction(normalized, BlacklistAction.SUSPEND)
+            }
+        }
+        MdmVpnService.rebuildIfActive(appContext)
+        val dnsNote = if (addedDns > 0) " + $addedDns DNS bloqueados." else ""
+        return true to "$osMsg$dnsNote"
+    }
+
+    fun unblockManualPackage(packageName: String): Pair<Boolean, String> {
+        prefs.removeManualBlacklistPackage(packageName)
+        prefs.setWifiBlocked(packageName, false)
+        prefs.setMobileBlocked(packageName, false)
+        val (ok, msg) = setAppBlacklistAction(packageName, BlacklistAction.NONE)
+        MdmVpnService.rebuildIfActive(appContext)
+        return ok to if (ok) "$packageName quitado de blacklist y restaurado." else msg
+    }
+
+    fun blockPackagesBulk(
+        packageNames: Collection<String>,
+        action: BlacklistAction = BlacklistAction.HIDE
+    ): Pair<Boolean, String> {
+        val targets = packageNames
+            .filter { it != appContext.packageName && !AntiResetPackagePolicy.isProtectedCorePackage(it, appContext.packageName) }
+            .distinct()
+        if (targets.isEmpty()) return false to "No hay paquetes bloqueables en la selección."
+        var okCount = 0
+        targets.forEach { pkg ->
+            val (ok, _) = blockPackageCompletely(pkg, action = action, addToManualBlacklist = false)
+            if (ok) okCount++
+        }
+        return true to "$okCount paquete(s) bloqueados (red + sistema)."
+    }
+
+    fun restorePackagesBulk(packageNames: Collection<String>): Pair<Boolean, String> {
+        val targets = packageNames.filter { it != appContext.packageName }.distinct()
+        if (targets.isEmpty()) return false to "No hay paquetes para restaurar."
+        var okCount = 0
+        targets.forEach { pkg ->
+            val (ok, _) = unblockManualPackage(pkg)
+            if (ok) okCount++
+        }
+        return true to "$okCount paquete(s) restaurados."
     }
 
     fun syncManualBlacklist(): Pair<Boolean, String> {
@@ -289,13 +550,22 @@ class LocalPolicyController(private val context: Context) {
         var okCount = 0
         manual.forEach { pkg ->
             if (pkg != appContext.packageName) {
-                runCatching {
-                    dpm.setPackagesSuspended(admin, arrayOf(pkg), true)
-                    okCount++
+                com.mdm.agent.vpn.MdmPackageDnsMonitor.stopPackageProcesses(appContext, pkg)
+                val targetState = when {
+                    pkg in prefs.hiddenPackages() -> BlacklistAction.HIDE
+                    else -> BlacklistAction.SUSPEND
                 }
+                val ok = runCatching {
+                    if (targetState == BlacklistAction.HIDE) {
+                        dpm.setApplicationHidden(admin, pkg, true)
+                    } else {
+                        dpm.setPackagesSuspended(admin, arrayOf(pkg), true).isEmpty()
+                    }
+                }.getOrDefault(false)
+                if (ok) okCount++
             }
         }
-        return true to "$okCount paquetes suspendidos vía Device Owner."
+        return true to "$okCount/${manual.size} paquetes manuales bloqueados vía Device Owner."
     }
 
     fun syncAllSavedAppBlocks() {
@@ -329,9 +599,109 @@ class LocalPolicyController(private val context: Context) {
                 PrivateDnsMode.OFF -> Unit
             }
         }
-        val vpnPkg = prefs.alwaysOnVpnPackage.trim()
-        if (vpnPkg.isNotBlank()) {
-            runCatching { dpm.setAlwaysOnVpnPackage(admin, vpnPkg, prefs.alwaysOnVpnLockdown) }
+        if (prefs.allowExternalVpn) {
+            runCatching { dpm.setAlwaysOnVpnPackage(admin, null, false) }
+        } else {
+            val vpnPkg = prefs.alwaysOnVpnPackage.trim()
+            if (vpnPkg.isNotBlank()) {
+                runCatching { dpm.setAlwaysOnVpnPackage(admin, vpnPkg, prefs.alwaysOnVpnLockdown) }
+            }
+        }
+    }
+
+    fun setAllowExternalVpn(allow: Boolean): Pair<Boolean, String> {
+        prefs.allowExternalVpn = allow
+        if (allow) {
+            prefs.alwaysOnVpnPackage = ""
+            prefs.alwaysOnVpnLockdown = false
+            val (ok, _) = setRestriction(Restriction.CONFIG_VPN, false)
+            if (isDeviceOwner()) {
+                runCatching { dpm.setAlwaysOnVpnPackage(admin, null, false) }
+            }
+            return ok to if (isDeviceOwner()) {
+                "Apps de VPN externas permitidas (sin bloqueo Always-On)."
+            } else {
+                "Apps de VPN externas permitidas en perfil local."
+            }
+        }
+        return setRestriction(Restriction.CONFIG_VPN, true)
+    }
+
+    fun setBlockSystemUpdates(block: Boolean): Pair<Boolean, String> {
+        prefs.blockSystemUpdates = block
+        if (!isDeviceOwner()) {
+            return true to if (block) {
+                "Bloqueo de actualizaciones del sistema guardado en perfil local."
+            } else {
+                "Actualizaciones del sistema permitidas en perfil local."
+            }
+        }
+        return runCatching {
+            val affectedUpdaters = applySystemUpdatePolicyInternal(block)
+            if (block) {
+                val extra = if (affectedUpdaters > 0) " y $affectedUpdaters actualizador(es) OTA pausado(s)" else ""
+                true to "Actualizaciones del sistema pospuestas (OTA)$extra."
+            } else {
+                val extra = if (affectedUpdaters > 0) " y $affectedUpdaters actualizador(es) OTA restaurado(s)" else ""
+                true to "Actualizaciones del sistema permitidas$extra."
+            }
+        }.getOrElse { error ->
+            false to (error.message ?: "No se pudo actualizar la política OTA.")
+        }
+    }
+
+    fun reapplySystemUpdatePolicy() {
+        if (!isDeviceOwner()) return
+        runCatching { applySystemUpdatePolicyInternal(prefs.blockSystemUpdates) }
+    }
+
+    private fun applySystemUpdatePolicyInternal(block: Boolean): Int {
+        dpm.setSystemUpdatePolicy(
+            admin,
+            if (block) SystemUpdatePolicy.createPostponeInstallPolicy() else null
+        )
+        var affected = 0
+        OTA_UPDATER_PACKAGES.forEach { pkg ->
+            val installed = runCatching {
+                appContext.packageManager.getPackageInfo(pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES)
+                true
+            }.getOrDefault(false)
+            if (!installed) return@forEach
+            if (block) {
+                com.mdm.agent.vpn.MdmPackageDnsMonitor.stopPackageProcesses(appContext, pkg)
+                val hiddenOk = runCatching { dpm.setApplicationHidden(admin, pkg, true) }.getOrDefault(false)
+                val suspendedOk = if (!hiddenOk) {
+                    runCatching { dpm.setPackagesSuspended(admin, arrayOf(pkg), true).isEmpty() }.getOrDefault(false)
+                } else {
+                    false
+                }
+                if (hiddenOk) {
+                    prefs.setPackageBlacklistState(pkg, BlacklistAction.HIDE.name)
+                    affected++
+                } else if (suspendedOk) {
+                    prefs.setPackageBlacklistState(pkg, BlacklistAction.SUSPEND.name)
+                    affected++
+                }
+            } else {
+                val wasManaged = pkg in prefs.hiddenPackages() || pkg in prefs.suspendedPackages()
+                if (wasManaged) {
+                    runCatching { dpm.setApplicationHidden(admin, pkg, false) }
+                    runCatching { dpm.setPackagesSuspended(admin, arrayOf(pkg), false) }
+                    prefs.setPackageBlacklistState(pkg, BlacklistAction.NONE.name)
+                    affected++
+                }
+            }
+        }
+        return affected
+    }
+
+    fun setBlockAppUpdates(block: Boolean): Pair<Boolean, String> {
+        prefs.allowAppUpdates = !block
+        val (ok, _) = setRestriction(Restriction.INSTALL_APPS, block)
+        return ok to if (block) {
+            if (isDeviceOwner()) "Actualizaciones e instalaciones de apps bloqueadas." else "Bloqueo de actualizaciones de apps guardado en perfil local."
+        } else {
+            if (isDeviceOwner()) "Actualizaciones e instalaciones de apps permitidas." else "Actualizaciones de apps permitidas en perfil local."
         }
     }
 
@@ -431,6 +801,21 @@ class LocalPolicyController(private val context: Context) {
     fun prepareVpnIntent(): Intent? = VpnService.prepare(appContext)
 
     companion object {
+        val OTA_UPDATER_PACKAGES: Set<String> = setOf(
+            "com.wssyncmldm",
+            "com.sec.android.soagent",
+            "com.sec.android.fotaclient",
+            "com.android.updater",
+            "com.xiaomi.updater",
+            "com.motorola.ccc.ota",
+            "com.oplus.ota",
+            "com.coloros.ota",
+            "com.oppo.ota",
+            "com.huawei.android.hwouc",
+            "com.oneplus.opbackup",
+            "com.lge.updatecenter"
+        )
+
         fun resolveRestrictionEnabled(
             key: String,
             savedEnabled: Boolean,
@@ -438,8 +823,12 @@ class LocalPolicyController(private val context: Context) {
             antiResetActive: Boolean,
             updateInProgress: Boolean,
             protectedKeys: Collection<String> = AntiResetGuard.PROTECTED_RESTRICTIONS,
+            allowExternalVpn: Boolean? = null,
+            allowAppUpdates: Boolean? = null,
         ): Boolean {
             if (key == UserManager.DISALLOW_INSTALL_APPS && updateInProgress) return false
+            if (key == UserManager.DISALLOW_CONFIG_VPN && allowExternalVpn == true && override != true) return false
+            if (key == UserManager.DISALLOW_INSTALL_APPS && allowAppUpdates != null && override == null) return !allowAppUpdates
             if (override != null) return override
             if (savedEnabled) return true
             return antiResetActive && key in protectedKeys

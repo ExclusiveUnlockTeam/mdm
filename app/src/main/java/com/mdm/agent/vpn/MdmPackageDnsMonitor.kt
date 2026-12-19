@@ -303,7 +303,7 @@ object MdmPackageDnsMonitor {
         return false
     }
 
-    private fun queryDeviceAdminPackages(pm: PackageManager): Set<String> {
+    internal fun queryDeviceAdminPackages(pm: PackageManager): Set<String> {
         val intent = Intent("android.app.action.DEVICE_ADMIN_ENABLED")
         val receivers = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

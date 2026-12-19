@@ -39,6 +39,8 @@ class BootReceiver : BroadcastReceiver() {
             val localController = LocalPolicyController(context)
             if (localController.isDeviceOwner()) {
                 localController.applyAllSavedRestrictions()
+                localController.reapplySavedDnsAndVpn()
+                localController.reapplySystemUpdatePolicy()
                 localController.syncManualBlacklist()
                 localController.syncAllSavedAppBlocks()
                 com.mdm.agent.admin.AntiResetGuard.enforceIfActive(context)
