@@ -238,21 +238,7 @@ class LocalPolicyController(private val context: Context) {
 
     fun loadCachedApps(): List<ManagedAppRule> = AppListCache.load(appContext)
 
-    fun resolveDefaultLauncherPackage(): String? {
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        val info = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                appContext.packageManager.resolveActivity(
-                    intent,
-                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                appContext.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
-            }
-        }.getOrNull()
-        return info?.activityInfo?.packageName?.takeIf { it.isNotBlank() && it != "android" }
-    }
+    fun resolveDefaultLauncherPackage(): String? = resolveDefaultLauncherPackage(appContext)
 
     fun isPackageCritical(packageName: String): Boolean {
         if (AntiResetPackagePolicy.isProtectedCorePackage(packageName, appContext.packageName)) return true
@@ -471,11 +457,11 @@ class LocalPolicyController(private val context: Context) {
         if (packageName == appContext.packageName) {
             return false to "No puedes bloquear el propio agente."
         }
-        prefs.setPackageBlacklistState(packageName, action.name)
-        if (action == BlacklistAction.NONE) {
-            prefs.removeManualBlacklistPackage(packageName)
-        }
         if (!isDeviceOwner()) {
+            prefs.setPackageBlacklistState(packageName, action.name)
+            if (action == BlacklistAction.NONE) {
+                prefs.removeManualBlacklistPackage(packageName)
+            }
             AppListCache.updatePackageRule(appContext, packageName) {
                 it.copy(
                     blacklistAction = action,
@@ -487,9 +473,19 @@ class LocalPolicyController(private val context: Context) {
         return runCatching {
             val outcome = when (action) {
                 BlacklistAction.NONE -> {
-                    dpm.setApplicationHidden(admin, packageName, false)
-                    dpm.setPackagesSuspended(admin, arrayOf(packageName), false)
-                    true to "$packageName restaurada."
+                    val wasHidden = runCatching { dpm.isApplicationHidden(admin, packageName) }.getOrDefault(false)
+                    val unhideOk = if (wasHidden) {
+                        runCatching { dpm.setApplicationHidden(admin, packageName, false) }.getOrDefault(false)
+                    } else {
+                        true
+                    }
+                    val wasSuspended = runCatching { dpm.isPackageSuspended(admin, packageName) }.getOrDefault(false)
+                    val unsuspendOk = if (wasSuspended) {
+                        runCatching { dpm.setPackagesSuspended(admin, arrayOf(packageName), false).isEmpty() }.getOrDefault(false)
+                    } else {
+                        true
+                    }
+                    evaluateRestoreOutcome(packageName, unhideOk, unsuspendOk)
                 }
                 BlacklistAction.SUSPEND -> {
                     dpm.setApplicationHidden(admin, packageName, false)
@@ -514,6 +510,10 @@ class LocalPolicyController(private val context: Context) {
                 }
             }
             if (outcome.first) {
+                prefs.setPackageBlacklistState(packageName, action.name)
+                if (action == BlacklistAction.NONE) {
+                    prefs.removeManualBlacklistPackage(packageName)
+                }
                 AppListCache.updatePackageRule(appContext, packageName) {
                     it.copy(
                         blacklistAction = action,
@@ -613,7 +613,8 @@ class LocalPolicyController(private val context: Context) {
         packageName: String,
         action: BlacklistAction = BlacklistAction.HIDE,
         extraDomains: Collection<String> = emptyList(),
-        addToManualBlacklist: Boolean = true
+        addToManualBlacklist: Boolean = true,
+        rebuildVpn: Boolean = true
     ): Pair<Boolean, String> {
         val normalized = PackageSearchPolicy.normalizePackageInput(packageName) ?: return false to "Package ID inválido."
         if (normalized == appContext.packageName) return false to "No puedes bloquear el propio agente."
@@ -623,6 +624,13 @@ class LocalPolicyController(private val context: Context) {
         }
         prefs.setWifiBlocked(normalized, true)
         prefs.setMobileBlocked(normalized, true)
+        AppListCache.updatePackageRule(appContext, normalized) {
+            it.copy(
+                blockWifi = true,
+                blockMobile = true,
+                isManualBlacklist = addToManualBlacklist || it.isManualBlacklist
+            )
+        }
 
         val domainsToBlock = LinkedHashSet<String>()
         domainsToBlock.addAll(extraDomains)
@@ -653,17 +661,29 @@ class LocalPolicyController(private val context: Context) {
                 setAppBlacklistAction(normalized, BlacklistAction.SUSPEND)
             }
         }
-        MdmVpnService.rebuildIfActive(appContext)
+        if (rebuildVpn) {
+            MdmVpnService.rebuildIfActive(appContext)
+        }
         val dnsNote = if (addedDns > 0) " + $addedDns DNS bloqueados." else ""
         return true to "$osMsg$dnsNote"
     }
 
-    fun unblockManualPackage(packageName: String): Pair<Boolean, String> {
+    fun unblockManualPackage(packageName: String, rebuildVpn: Boolean = true): Pair<Boolean, String> {
         prefs.removeManualBlacklistPackage(packageName)
         prefs.setWifiBlocked(packageName, false)
         prefs.setMobileBlocked(packageName, false)
         val (ok, msg) = setAppBlacklistAction(packageName, BlacklistAction.NONE)
-        MdmVpnService.rebuildIfActive(appContext)
+        AppListCache.updatePackageRule(appContext, packageName) {
+            it.copy(
+                blockWifi = false,
+                blockMobile = false,
+                isManualBlacklist = false,
+                blacklistAction = if (ok) BlacklistAction.NONE else it.blacklistAction
+            )
+        }
+        if (rebuildVpn) {
+            MdmVpnService.rebuildIfActive(appContext)
+        }
         return ok to if (ok) "$packageName quitado de blacklist y restaurado." else msg
     }
 
@@ -682,9 +702,15 @@ class LocalPolicyController(private val context: Context) {
         if (targets.isEmpty()) return false to "No hay paquetes bloqueables en la selección."
         var okCount = 0
         targets.forEach { pkg ->
-            val (ok, _) = blockPackageCompletely(pkg, action = action, addToManualBlacklist = false)
+            val (ok, _) = blockPackageCompletely(
+                pkg,
+                action = action,
+                addToManualBlacklist = false,
+                rebuildVpn = false
+            )
             if (ok) okCount++
         }
+        MdmVpnService.rebuildIfActive(appContext)
         return true to "$okCount paquete(s) bloqueados (red + sistema)."
     }
 
@@ -693,10 +719,16 @@ class LocalPolicyController(private val context: Context) {
         if (targets.isEmpty()) return false to "No hay paquetes para restaurar."
         var okCount = 0
         targets.forEach { pkg ->
-            val (ok, _) = unblockManualPackage(pkg)
+            val (ok, _) = unblockManualPackage(pkg, rebuildVpn = false)
             if (ok) okCount++
         }
-        return true to "$okCount paquete(s) restaurados."
+        MdmVpnService.rebuildIfActive(appContext)
+        val failed = targets.size - okCount
+        return if (failed == 0) {
+            true to "$okCount paquete(s) restaurados."
+        } else {
+            false to "$okCount restaurado(s), $failed no pudieron restaurarse."
+        }
     }
 
     fun syncManualBlacklist(): Pair<Boolean, String> {
@@ -834,9 +866,15 @@ class LocalPolicyController(private val context: Context) {
                 }
                 if (hiddenOk) {
                     prefs.setPackageBlacklistState(pkg, BlacklistAction.HIDE.name)
+                    AppListCache.updatePackageRule(appContext, pkg) {
+                        it.copy(blacklistAction = BlacklistAction.HIDE, isHiddenInOs = true, isSuspendedInOs = false)
+                    }
                     affected++
                 } else if (suspendedOk) {
                     prefs.setPackageBlacklistState(pkg, BlacklistAction.SUSPEND.name)
+                    AppListCache.updatePackageRule(appContext, pkg) {
+                        it.copy(blacklistAction = BlacklistAction.SUSPEND, isHiddenInOs = false, isSuspendedInOs = true)
+                    }
                     affected++
                 }
             } else {
@@ -845,6 +883,9 @@ class LocalPolicyController(private val context: Context) {
                     runCatching { dpm.setApplicationHidden(admin, pkg, false) }
                     runCatching { dpm.setPackagesSuspended(admin, arrayOf(pkg), false) }
                     prefs.setPackageBlacklistState(pkg, BlacklistAction.NONE.name)
+                    AppListCache.updatePackageRule(appContext, pkg) {
+                        it.copy(blacklistAction = BlacklistAction.NONE, isHiddenInOs = false, isSuspendedInOs = false)
+                    }
                     affected++
                 }
             }
@@ -972,6 +1013,33 @@ class LocalPolicyController(private val context: Context) {
             "com.oneplus.opbackup",
             "com.lge.updatecenter"
         )
+
+        fun resolveDefaultLauncherPackage(context: Context): String? {
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            val info = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    context.applicationContext.packageManager.resolveActivity(
+                        intent,
+                        PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.applicationContext.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                }
+            }.getOrNull()
+            return info?.activityInfo?.packageName?.takeIf { it.isNotBlank() && it != "android" }
+        }
+
+        internal fun evaluateRestoreOutcome(
+            packageName: String,
+            unhideOk: Boolean,
+            unsuspendOk: Boolean
+        ): Pair<Boolean, String> = when {
+            unhideOk && unsuspendOk -> true to "$packageName restaurada."
+            !unhideOk && !unsuspendOk -> false to "Android no permitió mostrar ni reactivar $packageName."
+            !unhideOk -> false to "Android no permitió volver a mostrar $packageName."
+            else -> false to "Android no permitió quitar la suspensión de $packageName."
+        }
 
         fun resolveRestrictionEnabled(
             key: String,

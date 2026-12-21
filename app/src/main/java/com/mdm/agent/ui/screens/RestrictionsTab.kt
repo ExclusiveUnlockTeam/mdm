@@ -84,17 +84,62 @@ fun RestrictionsTab(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var tick by remember { mutableIntStateOf(0) }
-    val restrictions = remember(tick) { controller.loadRestrictions() }
-    val isDeviceOwner = controller.isDeviceOwner()
-    val allowExternalVpn = remember(tick) { controller.prefs.allowExternalVpn }
-    val blockSystemUpdates = remember(tick) { controller.prefs.blockSystemUpdates }
-    val blockAppUpdates = remember(tick) { !controller.prefs.allowAppUpdates }
-    val antiResetActive = remember(tick) { AntiResetGuard.isAntiResetLockActive(context) }
-    val antiResetVerification = remember(tick) { AntiResetGuard.verifyStatus(context) }
+    val isDeviceOwner = remember(tick) { controller.isDeviceOwner() }
+    var restrictions by remember { mutableStateOf<List<RestrictionState>>(emptyList()) }
+    var allowExternalVpn by remember { mutableStateOf(controller.prefs.allowExternalVpn) }
+    var blockSystemUpdates by remember { mutableStateOf(controller.prefs.blockSystemUpdates) }
+    var blockAppUpdates by remember { mutableStateOf(!controller.prefs.allowAppUpdates) }
+    var antiResetActive by remember { mutableStateOf(false) }
+    var antiResetVerification by remember {
+        mutableStateOf(
+            com.mdm.agent.admin.AntiResetVerificationPolicy.build(
+                isDeviceOwner = isDeviceOwner,
+                lockPersisted = false,
+                disallowFactoryReset = false,
+                disallowSafeBoot = false,
+                disallowAddUser = false,
+                uninstallBlocked = false,
+                forceStopBlocked = false,
+                blockedPackagesCount = 0
+            )
+        )
+    }
     var blockedThreats by remember { mutableStateOf<List<ResetPackageThreat>>(emptyList()) }
     var manualPackageInput by remember { mutableStateOf("") }
     var scanningThreats by remember { mutableStateOf(false) }
+    var policyBusy by remember { mutableStateOf(false) }
     var feedbackMsg by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    LaunchedEffect(tick) {
+        val loaded = withContext(Dispatchers.IO) {
+            TupleRestrictions(
+                restrictions = controller.loadRestrictions(),
+                allowExternalVpn = controller.prefs.allowExternalVpn,
+                blockSystemUpdates = controller.prefs.blockSystemUpdates,
+                blockAppUpdates = !controller.prefs.allowAppUpdates,
+                antiResetActive = AntiResetGuard.isAntiResetLockActive(context),
+                antiResetVerification = AntiResetGuard.verifyStatus(context),
+            )
+        }
+        restrictions = loaded.restrictions
+        allowExternalVpn = loaded.allowExternalVpn
+        blockSystemUpdates = loaded.blockSystemUpdates
+        blockAppUpdates = loaded.blockAppUpdates
+        antiResetActive = loaded.antiResetActive
+        antiResetVerification = loaded.antiResetVerification
+    }
+
+    fun runPolicyAction(block: () -> Pair<Boolean, String>) {
+        if (policyBusy) return
+        policyBusy = true
+        scope.launch {
+            val res = withContext(Dispatchers.IO) { block() }
+            policyBusy = false
+            feedbackMsg = res
+            tick++
+            if (!res.first) Toast.makeText(context, res.second, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     LaunchedEffect(isDeviceOwner) {
         if (isDeviceOwner && AntiResetGuard.isAntiResetLockActive(context)) {
@@ -164,10 +209,9 @@ fun RestrictionsTab(
                         color = PgOnAccentMuted
                     )
                     Button(
+                        enabled = !policyBusy && !scanningThreats,
                         onClick = {
-                            val res = controller.applyAllSavedRestrictions()
-                            feedbackMsg = res
-                            tick++
+                            runPolicyAction { controller.applyAllSavedRestrictions() }
                         },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -177,7 +221,7 @@ fun RestrictionsTab(
                     ) {
                         Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Aplicar Perfil de Restricciones")
+                        Text(if (policyBusy) "Aplicando…" else "Aplicar Perfil de Restricciones")
                     }
                 }
             }
@@ -204,19 +248,17 @@ fun RestrictionsTab(
                         icon = Icons.Rounded.VpnKey,
                         title = "Permitir apps de VPN externas",
                         subtitle = if (allowExternalVpn) {
-                            "WireGuard, OpenVPN, NordVPN, etc. permitidas (sin bloqueo Always-On)."
+                            "WireGuard, OpenVPN, NordVPN, etc. permitidas (Android solo permite una VPN activa por perfil)."
                         } else {
                             "Configuración de VPN externas restringida (DISALLOW_CONFIG_VPN)."
                         },
                         checked = allowExternalVpn,
+                        enabled = !policyBusy,
                         positiveColor = PgOk,
                         positiveContainer = PgOkSoft,
                         testTag = "allow_external_vpn_switch",
                         onCheckedChange = { allow ->
-                            val res = controller.setAllowExternalVpn(allow)
-                            feedbackMsg = res
-                            tick++
-                            if (!res.first) Toast.makeText(context, res.second, Toast.LENGTH_SHORT).show()
+                            runPolicyAction { controller.setAllowExternalVpn(allow) }
                         }
                     )
                     QuickPolicySwitchRow(
@@ -229,18 +271,12 @@ fun RestrictionsTab(
                             "Actualizaciones del sistema permitidas."
                         },
                         checked = blockSystemUpdates,
+                        enabled = !policyBusy,
                         positiveColor = PgDanger,
                         positiveContainer = PgDangerSoft,
                         testTag = "block_system_updates_switch",
                         onCheckedChange = { block ->
-                            scope.launch {
-                                val res = withContext(Dispatchers.IO) {
-                                    controller.setBlockSystemUpdates(block)
-                                }
-                                feedbackMsg = res
-                                tick++
-                                if (!res.first) Toast.makeText(context, res.second, Toast.LENGTH_SHORT).show()
-                            }
+                            runPolicyAction { controller.setBlockSystemUpdates(block) }
                         }
                     )
                     QuickPolicySwitchRow(
@@ -252,14 +288,12 @@ fun RestrictionsTab(
                             "Instalaciones y actualizaciones de apps permitidas."
                         },
                         checked = blockAppUpdates,
+                        enabled = !policyBusy,
                         positiveColor = PgDanger,
                         positiveContainer = PgDangerSoft,
                         testTag = "block_app_updates_switch",
                         onCheckedChange = { block ->
-                            val res = controller.setBlockAppUpdates(block)
-                            feedbackMsg = res
-                            tick++
-                            if (!res.first) Toast.makeText(context, res.second, Toast.LENGTH_SHORT).show()
+                            runPolicyAction { controller.setBlockAppUpdates(block) }
                         }
                     )
                 }
@@ -430,9 +464,8 @@ fun RestrictionsTab(
             }
         }
 
-        if (feedbackMsg != null) {
+        feedbackMsg?.let { (ok, msg) ->
             item {
-                val (ok, msg) = feedbackMsg!!
                 Surface(
                     color = if (ok) PgOkSoft else PgWarnSoft,
                     shape = RoundedCornerShape(12.dp),
@@ -454,18 +487,23 @@ fun RestrictionsTab(
             RestrictionCard(
                 item = item,
                 isDeviceOwner = isDeviceOwner,
+                enabled = !policyBusy,
                 onToggle = { enabled ->
-                    val (ok, msg) = controller.setRestriction(item.restriction, enabled)
-                    feedbackMsg = ok to msg
-                    tick++
-                    if (!ok) {
-                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                    }
+                    runPolicyAction { controller.setRestriction(item.restriction, enabled) }
                 }
             )
         }
     }
 }
+
+private data class TupleRestrictions(
+    val restrictions: List<RestrictionState>,
+    val allowExternalVpn: Boolean,
+    val blockSystemUpdates: Boolean,
+    val blockAppUpdates: Boolean,
+    val antiResetActive: Boolean,
+    val antiResetVerification: AntiResetVerificationStatus,
+)
 
 @Composable
 private fun AntiResetVerificationSummary(verification: AntiResetVerificationStatus) {
@@ -508,6 +546,7 @@ private fun AntiResetVerificationSummary(verification: AntiResetVerificationStat
 private fun RestrictionCard(
     item: RestrictionState,
     isDeviceOwner: Boolean,
+    enabled: Boolean,
     onToggle: (Boolean) -> Unit
 ) {
     Card(
@@ -566,6 +605,7 @@ private fun RestrictionCard(
             }
             Switch(
                 checked = item.enabled,
+                enabled = enabled,
                 onCheckedChange = onToggle,
                 modifier = Modifier.testTag("restriction_switch_${item.restriction.name}")
             )
@@ -579,6 +619,7 @@ private fun QuickPolicySwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
+    enabled: Boolean = true,
     positiveColor: Color,
     positiveContainer: Color,
     testTag: String,
@@ -611,6 +652,7 @@ private fun QuickPolicySwitchRow(
         }
         Switch(
             checked = checked,
+            enabled = enabled,
             onCheckedChange = onCheckedChange,
             modifier = Modifier.testTag(testTag)
         )

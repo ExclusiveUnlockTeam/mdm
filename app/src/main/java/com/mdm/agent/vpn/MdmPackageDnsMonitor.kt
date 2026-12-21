@@ -13,6 +13,9 @@ import android.os.Build
 import android.util.Log
 import com.mdm.agent.admin.AdminReceiver
 import com.mdm.agent.admin.AntiResetPackagePolicy
+import com.mdm.agent.admin.AppListCache
+import com.mdm.agent.admin.BlacklistAction
+import com.mdm.agent.admin.LocalPolicyController
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -265,9 +268,16 @@ object MdmPackageDnsMonitor {
         if (AntiResetPackagePolicy.isProtectedCorePackage(packageName, appContext.packageName)) {
             return false
         }
+        val defaultLauncher = LocalPolicyController.resolveDefaultLauncherPackage(appContext)
+        if (defaultLauncher != null && packageName == defaultLauncher) {
+            return false
+        }
         val prefs = Prefs(appContext)
         prefs.setWifiBlocked(packageName, true)
         prefs.setMobileBlocked(packageName, true)
+        AppListCache.updatePackageRule(appContext, packageName) {
+            it.copy(blockWifi = true, blockMobile = true)
+        }
         stopPackageProcesses(appContext, packageName)
 
         val dpm = appContext.getSystemService(DevicePolicyManager::class.java) ?: return false
@@ -289,8 +299,26 @@ object MdmPackageDnsMonitor {
 
         if (hiddenOk) {
             prefs.setPackageBlacklistState(packageName, "HIDE")
+            AppListCache.updatePackageRule(appContext, packageName) {
+                it.copy(
+                    blockWifi = true,
+                    blockMobile = true,
+                    blacklistAction = BlacklistAction.HIDE,
+                    isHiddenInOs = true,
+                    isSuspendedInOs = false
+                )
+            }
         } else if (suspendedOk) {
             prefs.setPackageBlacklistState(packageName, "SUSPEND")
+            AppListCache.updatePackageRule(appContext, packageName) {
+                it.copy(
+                    blockWifi = true,
+                    blockMobile = true,
+                    blacklistAction = BlacklistAction.SUSPEND,
+                    isHiddenInOs = false,
+                    isSuspendedInOs = true
+                )
+            }
         }
 
         if (suspendedOk || hiddenOk) {

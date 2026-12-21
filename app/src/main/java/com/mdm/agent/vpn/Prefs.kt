@@ -26,12 +26,12 @@ class Prefs(context: Context) {
         set(value) { prefs.edit().putBoolean("vpn_enabled", value).commit() }
 
     var vpnMode: VpnMode
-        get() = runCatching { VpnMode.valueOf(prefs.getString("vpn_mode", VpnMode.DNS_GUARD.name)!!) }
+        get() = runCatching { VpnMode.valueOf(prefs.getString("vpn_mode", VpnMode.DNS_GUARD.name) ?: VpnMode.DNS_GUARD.name) }
             .getOrDefault(VpnMode.DNS_GUARD)
         set(value) { prefs.edit().putString("vpn_mode", value.name).commit() }
 
     var dnsConfigMode: DnsConfigMode
-        get() = runCatching { DnsConfigMode.valueOf(prefs.getString("dns_config_mode", DnsConfigMode.AUTO.name)!!) }
+        get() = runCatching { DnsConfigMode.valueOf(prefs.getString("dns_config_mode", DnsConfigMode.AUTO.name) ?: DnsConfigMode.AUTO.name) }
             .getOrDefault(DnsConfigMode.AUTO)
         set(value) { prefs.edit().putString("dns_config_mode", value.name).commit() }
 

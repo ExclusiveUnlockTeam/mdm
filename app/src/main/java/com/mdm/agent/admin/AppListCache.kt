@@ -8,31 +8,33 @@ object AppListCache {
     private const val PREFS_NAME = "app_list_cache_prefs"
     private const val KEY_CACHED_APPS = "cached_apps_v2"
 
-    fun load(context: Context): List<ManagedAppRule> {
+    private val lock = Any()
+    @Volatile private var memoryCache: List<ManagedAppRule>? = null
+
+    fun load(context: Context): List<ManagedAppRule> = synchronized(lock) {
+        memoryCache?.let { return it }
         val raw = context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_CACHED_APPS, null)
             ?: return emptyList()
-        return decodeJson(raw)
+        val decoded = decodeJson(raw)
+        memoryCache = decoded
+        return decoded
     }
 
-    fun save(context: Context, apps: List<ManagedAppRule>) {
-        runCatching {
-            val encoded = encodeJson(apps)
-            context.applicationContext
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_CACHED_APPS, encoded)
-                .apply()
-        }
+    fun save(context: Context, apps: List<ManagedAppRule>) = synchronized(lock) {
+        val snapshot = apps.toList()
+        memoryCache = snapshot
+        persistLocked(context, snapshot)
     }
 
-    fun removePackage(context: Context, packageName: String) {
-        val current = load(context)
+    fun removePackage(context: Context, packageName: String) = synchronized(lock) {
+        val current = loadLocked(context)
         if (current.isEmpty()) return
-        val next = current.filterNot { it.packageName == packageName }
-        if (next.size != current.size) {
-            save(context, next)
+        val next = applyRemove(current, packageName)
+        if (next !== current) {
+            memoryCache = next
+            persistLocked(context, next)
         }
     }
 
@@ -40,20 +42,65 @@ object AppListCache {
         context: Context,
         packageName: String,
         transform: (ManagedAppRule) -> ManagedAppRule
-    ) {
-        val current = load(context)
+    ) = synchronized(lock) {
+        val current = loadLocked(context)
         if (current.isEmpty()) return
+        val next = applyUpdate(current, packageName, transform)
+        if (next !== current) {
+            memoryCache = next
+            persistLocked(context, next)
+        }
+    }
+
+    internal fun clearMemoryForTests() = synchronized(lock) {
+        memoryCache = null
+    }
+
+    internal fun applyRemove(
+        current: List<ManagedAppRule>,
+        packageName: String
+    ): List<ManagedAppRule> {
+        val next = current.filterNot { it.packageName == packageName }
+        return if (next.size == current.size) current else next
+    }
+
+    internal fun applyUpdate(
+        current: List<ManagedAppRule>,
+        packageName: String,
+        transform: (ManagedAppRule) -> ManagedAppRule
+    ): List<ManagedAppRule> {
         var changed = false
         val next = current.map { rule ->
             if (rule.packageName == packageName) {
-                changed = true
-                transform(rule)
+                val updated = transform(rule)
+                if (updated != rule) changed = true
+                updated
             } else {
                 rule
             }
         }
-        if (changed) {
-            save(context, next)
+        return if (changed) next else current
+    }
+
+    private fun loadLocked(context: Context): List<ManagedAppRule> {
+        memoryCache?.let { return it }
+        val raw = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_CACHED_APPS, null)
+            ?: return emptyList()
+        val decoded = decodeJson(raw)
+        memoryCache = decoded
+        return decoded
+    }
+
+    private fun persistLocked(context: Context, apps: List<ManagedAppRule>) {
+        runCatching {
+            val encoded = encodeJson(apps)
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_CACHED_APPS, encoded)
+                .apply()
         }
     }
 

@@ -26,7 +26,10 @@ class PolicyManager(private val context: Context) {
     fun isDeviceOwner(): Boolean = dpm.isDeviceOwnerApp(context.packageName)
 
     fun isPaused(): Boolean = context.getSharedPreferences("kiosk_session", Context.MODE_PRIVATE).getBoolean("paused", false)
-    fun isAppClosed(packageName: String): Boolean = context.getSharedPreferences("kiosk_session", Context.MODE_PRIVATE).getStringSet("closed_apps", emptySet())!!.contains(packageName)
+    fun isAppClosed(packageName: String): Boolean =
+        context.getSharedPreferences("kiosk_session", Context.MODE_PRIVATE)
+            .getStringSet("closed_apps", emptySet())
+            ?.contains(packageName) == true
 
     fun resumeKiosk() = synchronized(sessionLock) {
         check(context.getSharedPreferences("kiosk_session", Context.MODE_PRIVATE).edit().putBoolean("paused", false).commit())
@@ -60,13 +63,16 @@ class PolicyManager(private val context: Context) {
         if (!closed && !isAppClosed(packageName)) return@synchronized
         check(dpm.setPackagesSuspended(admin, arrayOf(packageName), closed).isEmpty()) { "Android no permite cerrar esta aplicación" }
         val prefs = context.getSharedPreferences("kiosk_session", Context.MODE_PRIVATE)
-        val packages = prefs.getStringSet("closed_apps", emptySet())!!.toMutableSet()
+        val packages = prefs.getStringSet("closed_apps", emptySet())?.toMutableSet() ?: mutableSetOf()
         if (closed) packages.add(packageName) else packages.remove(packageName)
         prefs.edit().putStringSet("closed_apps", packages).commit()
     }
 
     private fun reopenClosedApps(keepClosed: List<String>) {
-        val packages = context.getSharedPreferences("kiosk_session", Context.MODE_PRIVATE).getStringSet("closed_apps", emptySet())!!.toSet()
+        val packages = context.getSharedPreferences("kiosk_session", Context.MODE_PRIVATE)
+            .getStringSet("closed_apps", emptySet())
+            ?.toSet()
+            .orEmpty()
         packages.filter { it !in keepClosed }.forEach { setAppClosed(it, false) }
     }
 

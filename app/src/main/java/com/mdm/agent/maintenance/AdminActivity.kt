@@ -255,7 +255,10 @@ class AdminActivity : ComponentActivity() {
                 val isDeviceOwner = policyManager.isDeviceOwner()
                 val effectiveTab = if (!isDeviceOwner && selectedAdminTab == TAB_RESTRICTIONS) TAB_GENERAL else selectedAdminTab
                 Column(modifier = Modifier.weight(1f)) {
-                    CompactVpnDnsTopBar(controller = localController)
+                    CompactVpnDnsTopBar(
+                        controller = localController,
+                        onScanBlockedPackages = { refreshTick++ }
+                    )
                     Box(modifier = Modifier.weight(1f)) {
                         when (effectiveTab) {
                             TAB_GENERAL -> MaintenanceDashboardScreen(tick)

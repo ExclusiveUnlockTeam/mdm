@@ -77,7 +77,8 @@ import kotlinx.coroutines.withContext
 @Composable
 fun CompactVpnDnsTopBar(
     controller: LocalPolicyController,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onScanBlockedPackages: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -85,6 +86,7 @@ fun CompactVpnDnsTopBar(
     val prefs = controller.prefs
     val repo = controller.blocklistRepository
 
+    var vpnMode by remember { mutableStateOf(prefs.vpnMode) }
     var dnsMode by remember { mutableStateOf(prefs.dnsConfigMode) }
     var manualDnsInput by remember { mutableStateOf(prefs.manualDnsServer) }
     var showDnsDialog by remember { mutableStateOf(false) }
@@ -92,10 +94,13 @@ fun CompactVpnDnsTopBar(
 
     // Mantiene el proceso de detección y bloqueo automático de paquetes/DNS MDM en segundo plano.
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
+        val blockedCount = withContext(Dispatchers.IO) {
             MdmDnsLogStore.loadIfNeeded(context)
             repo.reload()
-            MdmPackageDnsMonitor.scanAllPackagesAndSessions(context)
+            MdmPackageDnsMonitor.scanAllPackagesAndSessions(context).count { it.packageBlocked }
+        }
+        if (blockedCount > 0) {
+            onScanBlockedPackages()
         }
     }
 
@@ -110,7 +115,14 @@ fun CompactVpnDnsTopBar(
     }
 
     fun startLocalVpn() {
-        prefs.vpnMode = VpnMode.DNS_GUARD
+        vpnMode = prefs.vpnMode
+        if (prefs.allowExternalVpn) {
+            Toast.makeText(
+                context,
+                "Activando VPN interna (${vpnMode.label}). Android solo permite una VPN activa por perfil.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
         val prepareIntent = controller.prepareVpnIntent()
         if (prepareIntent != null) {
             vpnPermissionLauncher.launch(prepareIntent)
@@ -166,7 +178,13 @@ fun CompactVpnDnsTopBar(
                     )
                     Text(
                         text = if (vpnActive) {
-                            "${guardSnapshot.queries} DNS · ${guardSnapshot.blocked} bloq."
+                            if (guardSnapshot.mode == VpnMode.APP_FIREWALL) {
+                                "Firewall · ${guardSnapshot.blockedAppsCount} app(s) aisladas"
+                            } else {
+                                "DNS · ${guardSnapshot.queries} consultas · ${guardSnapshot.blocked} bloq."
+                            }
+                        } else if (vpnMode == VpnMode.APP_FIREWALL) {
+                            "Modo Firewall por app listo"
                         } else if (prefs.allowExternalVpn) {
                             "VPNs externas permitidas"
                         } else {
@@ -187,6 +205,7 @@ fun CompactVpnDnsTopBar(
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(10.dp))
                         .clickable {
+                            vpnMode = prefs.vpnMode
                             dnsMode = prefs.dnsConfigMode
                             manualDnsInput = prefs.manualDnsServer
                             showDnsDialog = true
@@ -249,6 +268,7 @@ fun CompactVpnDnsTopBar(
     }
 
     if (showDnsDialog) {
+        var draftVpnMode by remember(showDnsDialog) { mutableStateOf(vpnMode) }
         var draftMode by remember(showDnsDialog) { mutableStateOf(dnsMode) }
         var draftManual by remember(showDnsDialog) { mutableStateOf(manualDnsInput) }
         var errorMsg by remember(showDnsDialog) { mutableStateOf<String?>(null) }
@@ -257,13 +277,45 @@ fun CompactVpnDnsTopBar(
             onDismissRequest = { if (!isApplyingDns) showDnsDialog = false },
             title = {
                 Text(
-                    text = "Configurar DNS",
+                    text = "Configurar VPN y DNS",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Modo VPN interna",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = PgMuted
+                    )
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        VpnMode.entries.forEachIndexed { index, mode ->
+                            SegmentedButton(
+                                selected = draftVpnMode == mode,
+                                onClick = { draftVpnMode = mode },
+                                shape = SegmentedButtonDefaults.itemShape(
+                                    index = index,
+                                    count = VpnMode.entries.size
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(if (mode == VpnMode.DNS_GUARD) "vpn_mode_dns_guard" else "vpn_mode_app_firewall")
+                            ) {
+                                Text(
+                                    text = if (mode == VpnMode.DNS_GUARD) "DNS Guard" else "Firewall Apps",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Android solo permite una VPN activa por perfil.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PgMuted
+                    )
+
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         DnsConfigMode.entries.forEachIndexed { index, mode ->
                             SegmentedButton(
@@ -325,14 +377,20 @@ fun CompactVpnDnsTopBar(
                         scope.launch {
                             isApplyingDns = true
                             val result = withContext(Dispatchers.IO) {
-                                if (draftMode == DnsConfigMode.AUTO) {
+                                val dnsResult = if (draftMode == DnsConfigMode.AUTO) {
                                     controller.applyAutoDns()
                                 } else {
                                     controller.applyManualDns(draftManual)
                                 }
+                                if (dnsResult.first && prefs.vpnMode != draftVpnMode) {
+                                    prefs.vpnMode = draftVpnMode
+                                    MdmVpnService.rebuildIfActive(context)
+                                }
+                                dnsResult
                             }
                             isApplyingDns = false
                             if (result.first) {
+                                vpnMode = prefs.vpnMode
                                 dnsMode = prefs.dnsConfigMode
                                 manualDnsInput = prefs.manualDnsServer
                                 showDnsDialog = false

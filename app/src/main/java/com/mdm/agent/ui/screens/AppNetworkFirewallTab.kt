@@ -709,18 +709,26 @@ fun AppNetworkFirewallTab(
                     isDeviceOwner = isDeviceOwner,
                     enabled = !actionBusy,
                     onToggleWifi = { blockWifi ->
-                        controller.setAppNetworkRule(app.packageName, blockWifi, app.blockMobile)
-                        if (blockWifi && !(guardSnapshot.active && guardSnapshot.mode == VpnMode.APP_FIREWALL)) {
-                            activateFirewallVpn()
+                        apps = apps.map { if (it.packageName == app.packageName) it.copy(blockWifi = blockWifi) else it }
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                controller.setAppNetworkRule(app.packageName, blockWifi, app.blockMobile)
+                            }
+                            if (blockWifi && !(guardSnapshot.active && guardSnapshot.mode == VpnMode.APP_FIREWALL)) {
+                                activateFirewallVpn()
+                            }
                         }
-                        refreshTick++
                     },
                     onToggleMobile = { blockMobile ->
-                        controller.setAppNetworkRule(app.packageName, app.blockWifi, blockMobile)
-                        if (blockMobile && !(guardSnapshot.active && guardSnapshot.mode == VpnMode.APP_FIREWALL)) {
-                            activateFirewallVpn()
+                        apps = apps.map { if (it.packageName == app.packageName) it.copy(blockMobile = blockMobile) else it }
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                controller.setAppNetworkRule(app.packageName, app.blockWifi, blockMobile)
+                            }
+                            if (blockMobile && !(guardSnapshot.active && guardSnapshot.mode == VpnMode.APP_FIREWALL)) {
+                                activateFirewallVpn()
+                            }
                         }
-                        refreshTick++
                     },
                     onBlacklistActionChange = { action ->
                         if (app.isProtectedCore && action != BlacklistAction.NONE) {

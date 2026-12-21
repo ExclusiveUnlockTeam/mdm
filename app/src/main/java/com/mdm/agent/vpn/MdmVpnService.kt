@@ -134,6 +134,7 @@ class MdmVpnService : VpnService() {
         super.onDestroy()
     }
 
+    @Synchronized
     private fun handleNetworkChanged() {
         val next = detectTransport()
         if (next != currentTransport) {
