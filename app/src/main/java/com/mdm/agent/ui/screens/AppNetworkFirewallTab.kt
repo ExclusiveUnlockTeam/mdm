@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -124,10 +126,21 @@ fun AppNetworkFirewallTab(
 
     var apkInspection by remember { mutableStateOf<ApkInspectionResult?>(null) }
     var pendingCoreConfirm by remember { mutableStateOf<Pair<ManagedAppRule, BlacklistAction?>?>(null) }
+    var pendingForceStopCoreApp by remember { mutableStateOf<ManagedAppRule?>(null) }
+    var pendingClearCacheApp by remember { mutableStateOf<ManagedAppRule?>(null) }
     var pendingBulkAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
 
     LaunchedEffect(refreshTick) {
         loadingApps = true
+        if (apps.isEmpty()) {
+            val (cachedApps, cachedManual) = withContext(Dispatchers.IO) {
+                controller.loadCachedApps() to controller.prefs.manualBlacklistPackages().sorted()
+            }
+            if (cachedApps.isNotEmpty()) {
+                apps = cachedApps
+                manualPkgs = cachedManual
+            }
+        }
         val (loadedApps, loadedManual) = withContext(Dispatchers.IO) {
             controller.loadInstalledApps() to controller.prefs.manualBlacklistPackages().sorted()
         }
@@ -454,6 +467,26 @@ fun AppNetworkFirewallTab(
                     }
                 }
 
+                if (blockedUniqueCount > 0 && ((query.isBlank() && selectedCategory == AppFilterCategory.ALL) || selectedCategory == AppFilterCategory.BLOCKED)) {
+                    OutlinedButton(
+                        enabled = !actionBusy,
+                        onClick = {
+                            pendingBulkAction = "Se descongelarán y restaurarán todas las apps ocultas, suspendidas y en lista negra manual ($blockedUniqueCount)." to {
+                                runAction { controller.unfreezeAllApps() }
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("unfreeze_all_apps_button")
+                    ) {
+                        Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Descongelar todas ($blockedUniqueCount)", maxLines = 1)
+                    }
+                }
+
                 if ((query.isNotBlank() || selectedCategory != AppFilterCategory.ALL) &&
                     (blockableFiltered.size > 1 || restorableFiltered.size > 1)
                 ) {
@@ -696,6 +729,16 @@ fun AppNetworkFirewallTab(
                             runAction { controller.setAppBlacklistAction(app.packageName, action) }
                         }
                     },
+                    onForceStop = {
+                        if (app.isProtectedCore) {
+                            pendingForceStopCoreApp = app
+                        } else {
+                            runAction { controller.forceStopApp(app.packageName) }
+                        }
+                    },
+                    onClearCache = {
+                        pendingClearCacheApp = app
+                    },
                     onQuickFullBlock = {
                         if (app.isProtectedCore) {
                             pendingCoreConfirm = app to null
@@ -771,6 +814,61 @@ fun AppNetworkFirewallTab(
             },
             dismissButton = {
                 TextButton(onClick = { pendingCoreConfirm = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    pendingForceStopCoreApp?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingForceStopCoreApp = null },
+            icon = { Icon(Icons.Rounded.StopCircle, contentDescription = null, tint = PgDanger) },
+            title = { Text("Detener paquete núcleo") },
+            text = {
+                Text("${target.label} (${target.packageName}) es un componente protegido o el launcher principal. Forzar su detención podría cerrar pantallas activas. ¿Continuar?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingForceStopCoreApp = null
+                        runAction { controller.forceStopApp(target.packageName) }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PgDanger, contentColor = Color.White)
+                ) {
+                    Text("Detener de todas formas")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingForceStopCoreApp = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    pendingClearCacheApp?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingClearCacheApp = null },
+            icon = { Icon(Icons.Rounded.CleaningServices, contentDescription = null, tint = PgDanger) },
+            title = { Text("Borrar caché y datos") },
+            text = {
+                val coreNote = if (target.isProtectedCore) "\n\nAdvertencia: es un paquete núcleo o el launcher principal." else ""
+                Text("Android borra caché y datos de la app juntos (incluye sesiones guardadas) mediante Device Owner. ¿Borrar caché y datos de ${target.label} (${target.packageName})?$coreNote")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingClearCacheApp = null
+                        runAction { controller.clearAppCacheAndData(target.packageName) }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PgDanger, contentColor = Color.White)
+                ) {
+                    Text("Borrar caché y datos")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingClearCacheApp = null }) {
                     Text("Cancelar")
                 }
             }

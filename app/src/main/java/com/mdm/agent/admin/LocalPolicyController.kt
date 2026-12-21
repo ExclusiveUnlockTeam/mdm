@@ -236,6 +236,30 @@ class LocalPolicyController(private val context: Context) {
         return true to "$applied restricciones sincronizadas con el sistema."
     }
 
+    fun loadCachedApps(): List<ManagedAppRule> = AppListCache.load(appContext)
+
+    fun resolveDefaultLauncherPackage(): String? {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val info = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appContext.packageManager.resolveActivity(
+                    intent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                appContext.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            }
+        }.getOrNull()
+        return info?.activityInfo?.packageName?.takeIf { it.isNotBlank() && it != "android" }
+    }
+
+    fun isPackageCritical(packageName: String): Boolean {
+        if (AntiResetPackagePolicy.isProtectedCorePackage(packageName, appContext.packageName)) return true
+        val defaultLauncher = resolveDefaultLauncherPackage()
+        return defaultLauncher != null && defaultLauncher == packageName && packageName != appContext.packageName
+    }
+
     fun loadInstalledApps(): List<ManagedAppRule> {
         val pm = appContext.packageManager
         val isDo = isDeviceOwner()
@@ -247,13 +271,17 @@ class LocalPolicyController(private val context: Context) {
         val activeAdmins = runCatching { dpm.activeAdmins?.map { it.packageName }.orEmpty().toSet() }.getOrDefault(emptySet())
         val adminReceivers = com.mdm.agent.vpn.MdmPackageDnsMonitor.queryDeviceAdminPackages(pm)
         val launcherPackages = queryLauncherPackages(pm)
+        val defaultLauncher = resolveDefaultLauncherPackage()
 
-        val flags = PackageManager.GET_PERMISSIONS or if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            PackageManager.MATCH_UNINSTALLED_PACKAGES
-        } else {
-            @Suppress("DEPRECATION")
-            PackageManager.GET_UNINSTALLED_PACKAGES
-        }
+        val flags = PackageManager.GET_PERMISSIONS or
+            PackageManager.GET_META_DATA or
+            PackageManager.MATCH_DISABLED_COMPONENTS or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                PackageManager.MATCH_UNINSTALLED_PACKAGES
+            } else {
+                @Suppress("DEPRECATION")
+                PackageManager.GET_UNINSTALLED_PACKAGES
+            }
 
         val packages = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -262,9 +290,29 @@ class LocalPolicyController(private val context: Context) {
                 @Suppress("DEPRECATION")
                 pm.getInstalledPackages(flags)
             }
-        }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList()).toMutableList()
 
-        return packages
+        // Include any hidden/suspended/manual packages omitted by the bulk scan.
+        val seenPkgs = packages.map { it.packageName }.toHashSet()
+        val trackedPkgs = hidden + suspended + manual
+        trackedPkgs.forEach { pkg ->
+            if (pkg != appContext.packageName && pkg !in seenPkgs) {
+                val info = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(flags.toLong()))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pm.getPackageInfo(pkg, flags)
+                    }
+                }.getOrNull()
+                if (info != null) {
+                    packages.add(info)
+                    seenPkgs.add(pkg)
+                }
+            }
+        }
+
+        val result = packages
             .mapNotNull { info ->
                 val app = info.applicationInfo ?: return@mapNotNull null
                 val pkg = info.packageName
@@ -288,6 +336,8 @@ class LocalPolicyController(private val context: Context) {
                     pkg in suspended || isSuspendedInOs -> BlacklistAction.SUSPEND
                     else -> BlacklistAction.NONE
                 }
+                val isProtected = AntiResetPackagePolicy.isProtectedCorePackage(pkg, appContext.packageName) ||
+                    (defaultLauncher != null && pkg == defaultLauncher)
                 ManagedAppRule(
                     packageName = pkg,
                     label = label,
@@ -301,7 +351,7 @@ class LocalPolicyController(private val context: Context) {
                     isThreatDetected = isThreat,
                     hasDeviceAdmin = hasAdmin,
                     isManualBlacklist = pkg in manual,
-                    isProtectedCore = AntiResetPackagePolicy.isProtectedCorePackage(pkg, appContext.packageName),
+                    isProtectedCore = isProtected,
                     isHiddenInOs = isHiddenInOs,
                     isSuspendedInOs = isSuspendedInOs,
                 )
@@ -311,6 +361,8 @@ class LocalPolicyController(private val context: Context) {
                     .thenByDescending { it.hasNetworkBlock || it.isBlocked || it.isManualBlacklist }
                     .thenBy { it.label.lowercase() }
             )
+        AppListCache.save(appContext, result)
+        return result
     }
 
     private fun queryLauncherPackages(pm: PackageManager): Set<String> {
@@ -406,6 +458,9 @@ class LocalPolicyController(private val context: Context) {
     fun setAppNetworkRule(packageName: String, blockWifi: Boolean, blockMobile: Boolean) {
         prefs.setWifiBlocked(packageName, blockWifi)
         prefs.setMobileBlocked(packageName, blockMobile)
+        AppListCache.updatePackageRule(appContext, packageName) {
+            it.copy(blockWifi = blockWifi, blockMobile = blockMobile)
+        }
         if ((blockWifi || blockMobile) && prefs.vpnMode != VpnMode.APP_FIREWALL) {
             prefs.vpnMode = VpnMode.APP_FIREWALL
         }
@@ -421,10 +476,16 @@ class LocalPolicyController(private val context: Context) {
             prefs.removeManualBlacklistPackage(packageName)
         }
         if (!isDeviceOwner()) {
+            AppListCache.updatePackageRule(appContext, packageName) {
+                it.copy(
+                    blacklistAction = action,
+                    isManualBlacklist = if (action == BlacklistAction.NONE) false else it.isManualBlacklist
+                )
+            }
             return true to "Regla guardada localmente (Suspender/Ocultar requiere Device Owner; usa Wi-Fi/Datos sin Admin)."
         }
         return runCatching {
-            when (action) {
+            val outcome = when (action) {
                 BlacklistAction.NONE -> {
                     dpm.setApplicationHidden(admin, packageName, false)
                     dpm.setPackagesSuspended(admin, arrayOf(packageName), false)
@@ -452,9 +513,100 @@ class LocalPolicyController(private val context: Context) {
                     }
                 }
             }
+            if (outcome.first) {
+                AppListCache.updatePackageRule(appContext, packageName) {
+                    it.copy(
+                        blacklistAction = action,
+                        isHiddenInOs = action == BlacklistAction.HIDE,
+                        isSuspendedInOs = action == BlacklistAction.SUSPEND,
+                        isManualBlacklist = if (action == BlacklistAction.NONE) false else it.isManualBlacklist
+                    )
+                }
+            }
+            outcome
         }.getOrElse { error ->
             false to (error.message ?: "Error al actualizar $packageName")
         }
+    }
+
+    fun forceStopApp(packageName: String): Pair<Boolean, String> {
+        val cleanPkg = PackageSearchPolicy.normalizePackageInput(packageName)
+            ?: return false to "Package ID inválido."
+        if (cleanPkg == appContext.packageName) {
+            return false to "No puedes detener el propio agente."
+        }
+        return runCatching {
+            val am = appContext.getSystemService(android.app.ActivityManager::class.java)
+            am?.killBackgroundProcesses(cleanPkg)
+            var shellOk = false
+            runCatching {
+                val process = ProcessBuilder("am", "force-stop", cleanPkg)
+                    .redirectErrorStream(true)
+                    .start()
+                if (process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                    shellOk = process.exitValue() == 0
+                } else {
+                    process.destroyForcibly()
+                }
+            }
+            if (shellOk) {
+                true to "Detención forzada aplicada a $cleanPkg."
+            } else if (isDeviceOwner()) {
+                true to "Procesos en segundo plano detenidos para $cleanPkg."
+            } else {
+                true to "Solicitud de detención enviada para $cleanPkg."
+            }
+        }.getOrElse { error ->
+            false to (error.message ?: "No se pudo detener $cleanPkg.")
+        }
+    }
+
+    fun clearAppCacheAndData(packageName: String): Pair<Boolean, String> {
+        val cleanPkg = PackageSearchPolicy.normalizePackageInput(packageName)
+            ?: return false to "Package ID inválido."
+        if (cleanPkg == appContext.packageName) {
+            return false to "No puedes borrar los datos del propio agente."
+        }
+        if (!isDeviceOwner()) {
+            return false to "Se requiere Device Owner para borrar caché y datos de otras apps."
+        }
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val resultRef = java.util.concurrent.atomic.AtomicBoolean(false)
+        val callbackExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        return try {
+            dpm.clearApplicationUserData(
+                admin,
+                cleanPkg,
+                callbackExecutor,
+                DevicePolicyManager.OnClearApplicationUserDataListener { _, succeeded ->
+                    resultRef.set(succeeded)
+                    latch.countDown()
+                }
+            )
+            val completed = latch.await(8, java.util.concurrent.TimeUnit.SECONDS)
+            when {
+                !completed -> false to "Tiempo agotado al borrar caché/datos de $cleanPkg."
+                resultRef.get() -> true to "Caché y datos borrados para $cleanPkg."
+                else -> false to "Android no permitió borrar caché/datos de $cleanPkg."
+            }
+        } catch (error: Exception) {
+            false to (error.message ?: "Error al borrar caché/datos de $cleanPkg.")
+        } finally {
+            callbackExecutor.shutdown()
+        }
+    }
+
+    fun unfreezeAllApps(): Pair<Boolean, String> {
+        val osTracked = AppListCache.load(appContext)
+            .filter { it.isHiddenInOs || it.isSuspendedInOs || it.isBlocked }
+            .map { it.packageName }
+        val targets = (prefs.hiddenPackages() + prefs.suspendedPackages() + prefs.manualBlacklistPackages() + osTracked)
+            .filter { it != appContext.packageName }
+            .distinct()
+        if (targets.isEmpty()) {
+            return true to "No hay apps congeladas ni bloqueadas."
+        }
+        return restorePackagesBulk(targets)
     }
 
     fun blockPackageCompletely(
@@ -519,8 +671,13 @@ class LocalPolicyController(private val context: Context) {
         packageNames: Collection<String>,
         action: BlacklistAction = BlacklistAction.HIDE
     ): Pair<Boolean, String> {
+        val defaultLauncher = resolveDefaultLauncherPackage()
         val targets = packageNames
-            .filter { it != appContext.packageName && !AntiResetPackagePolicy.isProtectedCorePackage(it, appContext.packageName) }
+            .filter {
+                it != appContext.packageName &&
+                    !AntiResetPackagePolicy.isProtectedCorePackage(it, appContext.packageName) &&
+                    it != defaultLauncher
+            }
             .distinct()
         if (targets.isEmpty()) return false to "No hay paquetes bloqueables en la selección."
         var okCount = 0

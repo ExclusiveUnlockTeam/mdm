@@ -22,8 +22,10 @@ import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SignalWifiOff
+import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
@@ -75,6 +77,8 @@ internal fun AppNetworkRuleCard(
     onToggleWifi: (Boolean) -> Unit,
     onToggleMobile: (Boolean) -> Unit,
     onBlacklistActionChange: (BlacklistAction) -> Unit,
+    onForceStop: () -> Unit,
+    onClearCache: () -> Unit,
     onQuickFullBlock: () -> Unit,
     onQuickRestore: () -> Unit
 ) {
@@ -245,6 +249,41 @@ internal fun AppNetworkRuleCard(
                         ) {
                             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    enabled = enabled,
+                    onClick = onForceStop,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("force_stop_${app.packageName}")
+                ) {
+                    Icon(Icons.Rounded.StopCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Detener", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (isDeviceOwner) {
+                    OutlinedButton(
+                        enabled = enabled,
+                        onClick = onClearCache,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("clear_cache_${app.packageName}")
+                    ) {
+                        Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Caché", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

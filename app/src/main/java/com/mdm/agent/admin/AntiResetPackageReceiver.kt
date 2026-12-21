@@ -8,6 +8,21 @@ import java.util.concurrent.Executors
 class AntiResetPackageReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
+        if (action == Intent.ACTION_PACKAGE_REMOVED && !intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) {
+            val pkg = intent.data?.schemeSpecificPart
+            if (!pkg.isNullOrBlank()) {
+                val pending = goAsync()
+                val appContext = context.applicationContext
+                executor.execute {
+                    try {
+                        AppListCache.removePackage(appContext, pkg)
+                    } finally {
+                        pending.finish()
+                    }
+                }
+            }
+            return
+        }
         if (action == Intent.ACTION_PACKAGE_ADDED ||
             action == Intent.ACTION_PACKAGE_REPLACED ||
             action == Intent.ACTION_PACKAGE_CHANGED
