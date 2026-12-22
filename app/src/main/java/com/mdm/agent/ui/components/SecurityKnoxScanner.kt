@@ -1,5 +1,7 @@
 package com.mdm.agent.ui.components
 
+import android.app.KeyguardManager
+import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -7,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.UserManager
 import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
@@ -25,6 +28,8 @@ import java.util.Locale
 
 enum class KnoxOverallStatus { INTACT, TRIPPED, UNKNOWN }
 
+enum class SecurityBannerTone { OK, INFO, WARN, ERROR }
+
 enum class ValueSeverity { NORMAL, OK, WARN, ERROR }
 
 data class SecurityDetailRow(
@@ -35,30 +40,40 @@ data class SecurityDetailRow(
 
 data class SecurityKnoxReport(
     val status: KnoxOverallStatus,
+    val bannerTone: SecurityBannerTone,
     val statusTitle: String,
     val statusSubtitle: String,
-    val warrantyChipValue: String,
+    val mdmChipValue: String,
+    val mdmChipSeverity: ValueSeverity,
+    val verifiedBootChipValue: String?,
+    val warrantyChipValue: String?,
     val kgChipValue: String?,
-    val knoxDetails: List<SecurityDetailRow>,
+    val mdmDetails: List<SecurityDetailRow>,
     val integrityDetails: List<SecurityDetailRow>,
     val securityChecks: List<SecurityDetailRow>,
+    val oemKnoxDetails: List<SecurityDetailRow>,
     val csc: String,
     val bootloaderVersion: String,
     val timestamp: String
 ) {
     val worstSecuritySeverity: ValueSeverity
-        get() = (knoxDetails + integrityDetails + securityChecks).maxOfOrNull { it.severity } ?: ValueSeverity.NORMAL
+        get() = (mdmDetails + integrityDetails + securityChecks + oemKnoxDetails)
+            .maxOfOrNull { it.severity } ?: ValueSeverity.NORMAL
 
     fun toReportText(): String = buildString {
-        appendLine("=== ESCANEO KNOX / KG Y SEGURIDAD ($timestamp) ===")
+        appendLine("=== ESCANEO MDM / IT ADMIN Y SEGURIDAD ($timestamp) ===")
         appendLine("Estado: $statusTitle — $statusSubtitle")
-        appendLine("CSC: $csc | Bootloader: $bootloaderVersion")
-        appendLine("-- Knox / KG / Bootloader --")
-        knoxDetails.forEach { appendLine("${it.key}: ${it.value}") }
-        appendLine("-- Integridad y Hardware --")
+        appendLine("MDM: $mdmChipValue | Verified Boot: ${verifiedBootChipValue ?: "N/A"} | CSC: $csc | BL: $bootloaderVersion")
+        appendLine("-- MDM / IT Admin / Políticas --")
+        mdmDetails.forEach { appendLine("${it.key}: ${it.value}") }
+        appendLine("-- Integridad, Bootloader y Hardware --")
         integrityDetails.forEach { appendLine("${it.key}: ${it.value}") }
         appendLine("-- Seguridad y Permisos --")
         securityChecks.forEach { appendLine("${it.key}: ${it.value}") }
+        if (oemKnoxDetails.isNotEmpty()) {
+            appendLine("-- Detalles OEM · Knox / KG --")
+            oemKnoxDetails.forEach { appendLine("${it.key}: ${it.value}") }
+        }
     }.trimEnd()
 }
 
@@ -88,8 +103,9 @@ private object SystemPropertiesReader {
 }
 
 /**
- * Unified non-root scanner inspecting Samsung Knox / Knox Guard (KG), bootloader,
- * verified boot, SELinux, root traces, TEE/StrongBox, and device hijacking vectors.
+ * Universal non-root scanner inspecting Android Enterprise / MDM / IT Admin status,
+ * active device admins, restrictions, encryption, verified boot, SELinux, root traces,
+ * TEE/StrongBox, hijacking vectors, and OEM Knox / KG details when present.
  */
 object SecurityKnoxScanner {
 
@@ -112,6 +128,37 @@ object SecurityKnoxScanner {
         "org.lsposed.manager" to "LSPosed",
         "de.robv.android.xposed.installer" to "Xposed",
         "com.saurik.substrate" to "Substrate"
+    )
+
+    private val knownMdmAgents = linkedMapOf(
+        "com.google.android.apps.work.clouddpc" to "Android Device Policy",
+        "com.google.android.apps.enterprise.dmagent" to "Google DM Agent",
+        "com.microsoft.windowsintune.companyportal" to "Microsoft Intune",
+        "com.airwatch.androidagent" to "Workspace ONE",
+        "com.mobileiron" to "MobileIron / Ivanti",
+        "com.mobileiron.anyware.android" to "Ivanti Go",
+        "net.soti.mobicontrol.androidwork" to "SOTI MobiControl",
+        "net.soti.mobicontrol.elm" to "SOTI ELM",
+        "com.meraki.sm" to "Cisco Meraki SM",
+        "com.jamf.trust" to "Jamf Trust",
+        "com.promobitech.mobilock" to "Scalefusion",
+        "com.nix" to "SureMDM",
+        "com.miradore.client" to "Miradore",
+        "com.manageengine.mdm.android" to "ManageEngine MDM",
+        "com.hexnode.mdm" to "Hexnode MDM",
+        "io.shoonya.shoonyadpc" to "Esper DPC",
+        "com.samsung.android.kgclient" to "Knox Guard Client",
+        "com.samsung.android.knox.kpecore" to "Knox PE Core",
+        "com.samsung.android.mdm" to "Samsung MDM",
+        "com.samsung.klmsagent" to "Knox License Agent",
+        "com.sec.enterprise.knox.cloudmdm.smdms" to "Knox Manage",
+        "com.payjoy.status" to "PayJoy Status",
+        "com.payjoy.access" to "PayJoy Access",
+        "com.trustonic.telecoms.client" to "Trustonic Lock",
+        "com.trustonic.telecoms.standard.dlc" to "Trustonic DLC",
+        "com.google.android.gms.supervision" to "Family Link / Supervision",
+        "com.oplus.customize.coreapp" to "OPPO/OnePlus MDM",
+        "com.huawei.mdm" to "Huawei MDM"
     )
 
     private val suspiciousBinaries = listOf(
@@ -137,6 +184,17 @@ object SecurityKnoxScanner {
             ?.distinct()
             .orEmpty()
 
+    private data class MdmSummary(
+        val chipValue: String,
+        val chipSeverity: ValueSeverity,
+        val deviceOwnerPkg: String?,
+        val profileOwnerPkg: String?,
+        val activeAdminPkgs: List<String>,
+        val detectedAgents: List<String>,
+        val encryptionLabel: String,
+        val details: List<SecurityDetailRow>
+    )
+
     suspend fun scan(context: Context): SecurityKnoxReport = withContext(Dispatchers.IO) {
         val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
         val isSamsung = isSamsungDevice()
@@ -150,38 +208,77 @@ object SecurityKnoxScanner {
             "ro.boot.kg"
         )
         val verifiedBoot = SystemPropertiesReader.getOrNull("ro.boot.verifiedbootstate")
+        val flashLocked = SystemPropertiesReader.getOrNull("ro.boot.flash.locked")
+        val roDebuggable = SystemPropertiesReader.getOrNull("ro.debuggable")
 
-        val knoxDetails = collectKnoxDetails(isSamsung, warrantyRaw, kgState, verifiedBoot)
-        val integrityDetails = collectIntegrityAndHardware(context, verifiedBoot)
+        val mdmSummary = collectMdmDetails(context)
+        val selinux = readSeLinuxStatus()
+        val integrityDetails = collectIntegrityAndHardware(
+            context = context,
+            verifiedBoot = verifiedBoot,
+            flashLocked = flashLocked,
+            roDebuggable = roDebuggable,
+            selinux = selinux
+        )
         val securityChecks = collectHijackingAndPermissionChecks(context)
+        val oemKnoxDetails = collectOemKnoxDetails(isSamsung, warrantyRaw, kgState)
 
-        val (status, title, subtitle) = when {
-            normalizedWarranty == "0" -> Triple(
-                KnoxOverallStatus.INTACT,
-                "KNOX INTACTO (0x0)",
-                "Sin indicios de firmware alterado o manipulación"
+        val knoxStatus = when {
+            normalizedWarranty == "0" -> KnoxOverallStatus.INTACT
+            normalizedWarranty == "1" -> KnoxOverallStatus.TRIPPED
+            else -> KnoxOverallStatus.UNKNOWN
+        }
+
+        val hasIntegrityAlert = normalizedWarranty == "1" ||
+            verifiedBoot.equals("orange", true) ||
+            verifiedBoot.equals("red", true) ||
+            flashLocked == "0" ||
+            roDebuggable == "1" ||
+            selinux.startsWith("Permissive", true) ||
+            integrityDetails.any { it.key == "Root / Hooks" && it.severity == ValueSeverity.ERROR }
+
+        val externalAdmins = mdmSummary.activeAdminPkgs.filterNot { it == context.packageName }
+        val (tone, title, subtitle) = when {
+            mdmSummary.deviceOwnerPkg != null -> {
+                val isSelf = mdmSummary.deviceOwnerPkg == context.packageName
+                Triple(
+                    if (isSelf) SecurityBannerTone.INFO else SecurityBannerTone.WARN,
+                    if (isSelf) "MDM ACTIVO · ESTE AGENTE (DO)" else "MDM ACTIVO · DEVICE OWNER",
+                    "Administrado por ${mdmSummary.deviceOwnerPkg} · ${mdmSummary.encryptionLabel}"
+                )
+            }
+            mdmSummary.profileOwnerPkg != null -> Triple(
+                SecurityBannerTone.INFO,
+                "PERFIL DE TRABAJO (IT ADMIN)",
+                "Profile Owner: ${mdmSummary.profileOwnerPkg} · ${mdmSummary.encryptionLabel}"
             )
-            normalizedWarranty == "1" -> Triple(
-                KnoxOverallStatus.TRIPPED,
-                "KNOX ALTERADO (0x1)",
-                "Warranty bit disparado: root, binario personalizado o bootloader abierto"
+            externalAdmins.isNotEmpty() -> Triple(
+                SecurityBannerTone.WARN,
+                "ADMIN DE DISPOSITIVO ACTIVO (${externalAdmins.size})",
+                "Activos: ${externalAdmins.take(3).joinToString()}"
             )
-            !isSamsung -> Triple(
-                KnoxOverallStatus.UNKNOWN,
-                "KNOX N/A (No Samsung)",
-                "Verified Boot: ${verifiedBoot ?: "N/A"}${kgState?.let { " · KG: $it" }.orEmpty()}"
+            mdmSummary.detectedAgents.isNotEmpty() -> Triple(
+                SecurityBannerTone.WARN,
+                "AGENTE MDM / LOCK DETECTADO (${mdmSummary.detectedAgents.size})",
+                mdmSummary.detectedAgents.take(3).joinToString()
+            )
+            hasIntegrityAlert -> Triple(
+                SecurityBannerTone.ERROR,
+                "SIN MDM · INTEGRIDAD ALTERADA",
+                buildIntegritySubtitle(verifiedBoot, selinux, normalizedWarranty)
             )
             else -> Triple(
-                KnoxOverallStatus.UNKNOWN,
-                "KNOX SIN LECTURA",
-                "No se pudo leer warranty_bit. Verified Boot: ${verifiedBoot ?: "N/A"}"
+                SecurityBannerTone.OK,
+                "SIN GESTIÓN MDM · EQUIPO ÍNTEGRO",
+                buildIntegritySubtitle(verifiedBoot, selinux, normalizedWarranty)
             )
         }
 
-        val warrantyChip = when (normalizedWarranty) {
-            "0" -> "0x0"
-            "1" -> "0x1"
-            else -> if (isSamsung) "?" else "N/A"
+        val warrantyChip = when {
+            normalizedWarranty == "0" -> "0x0"
+            normalizedWarranty == "1" -> "0x1"
+            isSamsung -> "?"
+            else -> null
         }
 
         val csc = SystemPropertiesReader.firstNonEmpty(
@@ -192,19 +289,37 @@ object SecurityKnoxScanner {
         }
 
         SecurityKnoxReport(
-            status = status,
+            status = knoxStatus,
+            bannerTone = tone,
             statusTitle = title,
             statusSubtitle = subtitle,
+            mdmChipValue = mdmSummary.chipValue,
+            mdmChipSeverity = mdmSummary.chipSeverity,
+            verifiedBootChipValue = verifiedBoot?.lowercase(Locale.US),
             warrantyChipValue = warrantyChip,
             kgChipValue = kgState?.take(12),
-            knoxDetails = knoxDetails,
+            mdmDetails = mdmSummary.details,
             integrityDetails = integrityDetails,
             securityChecks = securityChecks,
+            oemKnoxDetails = oemKnoxDetails,
             csc = csc,
             bootloaderVersion = blVer,
             timestamp = timestamp
         )
     }
+
+    private fun buildIntegritySubtitle(
+        verifiedBoot: String?,
+        selinux: String,
+        normalizedWarranty: String?
+    ): String = buildList {
+        verifiedBoot?.let { add("VBoot: $it") }
+        add("SELinux: ${selinux.substringBefore(" (")}")
+        when (normalizedWarranty) {
+            "0" -> add("Knox: 0x0")
+            "1" -> add("Knox: 0x1")
+        }
+    }.joinToString(" · ").ifBlank { "Sin alertas detectadas" }
 
     private fun isSamsungDevice(): Boolean =
         Build.MANUFACTURER.equals("samsung", ignoreCase = true) ||
@@ -212,12 +327,198 @@ object SecurityKnoxScanner {
             SystemPropertiesReader.getOrNull("ro.config.knox") != null ||
             SystemPropertiesReader.getOrNull("ro.build.version.sem") != null
 
-    private fun collectKnoxDetails(
+    private fun collectMdmDetails(context: Context): MdmSummary {
+        val dpm = context.getSystemService(DevicePolicyManager::class.java)
+        val um = context.getSystemService(UserManager::class.java)
+        val km = context.getSystemService(KeyguardManager::class.java)
+        val pm = context.packageManager
+        val cr = context.contentResolver
+
+        val activeAdmins = runCatching {
+            dpm?.activeAdmins?.map { it.packageName }?.distinct().orEmpty()
+        }.getOrDefault(emptyList())
+
+        val installedApps = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstalledApplications(0)
+            }.map { it.packageName }.toSet()
+        }.getOrDefault(emptySet())
+
+        val candidatePkgs = (activeAdmins + context.packageName + knownMdmAgents.keys).distinct()
+        val deviceOwnerPkg = candidatePkgs.firstOrNull { pkg ->
+            runCatching { dpm?.isDeviceOwnerApp(pkg) == true }.getOrDefault(false)
+        }
+        val profileOwnerPkg = candidatePkgs.firstOrNull { pkg ->
+            runCatching { dpm?.isProfileOwnerApp(pkg) == true }.getOrDefault(false)
+        }
+        val profileCount = runCatching { um?.userProfiles?.size ?: 1 }.getOrDefault(1)
+        val hasManagedProfile = profileOwnerPkg != null || profileCount > 1
+
+        val detectedAgents = knownMdmAgents.entries.mapNotNull { (pkg, label) ->
+            if (pkg in installedApps || isPackageInstalled(pm, pkg)) "$label ($pkg)" else null
+        }
+
+        val (chipVal, chipSev, mgmtMode) = when {
+            deviceOwnerPkg != null -> Triple(
+                "DO",
+                if (deviceOwnerPkg == context.packageName) ValueSeverity.OK else ValueSeverity.WARN,
+                "Device Owner ($deviceOwnerPkg)"
+            )
+            profileOwnerPkg != null -> Triple(
+                "PO",
+                ValueSeverity.WARN,
+                "Profile Owner ($profileOwnerPkg)"
+            )
+            hasManagedProfile -> Triple(
+                "Work",
+                ValueSeverity.WARN,
+                "Perfil secundario / trabajo ($profileCount perfiles)"
+            )
+            activeAdmins.any { it != context.packageName } -> Triple(
+                "Admin",
+                ValueSeverity.WARN,
+                "Device Admin externo activo"
+            )
+            context.packageName in activeAdmins -> Triple(
+                "Self",
+                ValueSeverity.OK,
+                "Device Admin local (este agente)"
+            )
+            detectedAgents.isNotEmpty() -> Triple(
+                "Agente",
+                ValueSeverity.WARN,
+                "Sin owner · Agente MDM/Lock instalado"
+            )
+            else -> Triple(
+                "Libre",
+                ValueSeverity.OK,
+                "Sin administración MDM / Enterprise"
+            )
+        }
+
+        val encStatus = runCatching { dpm?.storageEncryptionStatus }.getOrNull()
+        val (encLabel, encSev) = when (encStatus) {
+            DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE_PER_USER -> "Cifrado por usuario (FBE)" to ValueSeverity.OK
+            DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE -> "Cifrado activo" to ValueSeverity.OK
+            DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE_DEFAULT_KEY -> "Cifrado clave por defecto" to ValueSeverity.WARN
+            DevicePolicyManager.ENCRYPTION_STATUS_INACTIVE -> "Sin cifrar" to ValueSeverity.ERROR
+            DevicePolicyManager.ENCRYPTION_STATUS_UNSUPPORTED -> "No soportado" to ValueSeverity.WARN
+            else -> "No legible" to ValueSeverity.NORMAL
+        }
+        val secureLock = runCatching { km?.isDeviceSecure == true }.getOrDefault(false)
+        val encFull = "$encLabel · Bloqueo seguro: ${if (secureLock) "Sí" else "No"}"
+
+        val restrictedKeys = runCatching {
+            val bundle = um?.userRestrictions
+            if (bundle != null && !bundle.isEmpty) {
+                bundle.keySet().filter { bundle.getBoolean(it, false) }.sorted()
+            } else {
+                emptyList()
+            }
+        }.getOrDefault(emptyList())
+
+        val restrictionVal = if (restrictedKeys.isEmpty()) {
+            "Ninguna restricción de usuario activa"
+        } else {
+            "${restrictedKeys.size}: ${restrictedKeys.take(6).joinToString()}"
+        }
+        val restrictionSev = if (restrictedKeys.isEmpty()) ValueSeverity.OK else ValueSeverity.WARN
+
+        val privateDnsMode = runCatching {
+            Settings.Global.getString(cr, "private_dns_mode")
+        }.getOrNull()?.ifBlank { null } ?: "default"
+        val privateDnsHost = runCatching {
+            Settings.Global.getString(cr, "private_dns_specifier")
+        }.getOrNull()?.ifBlank { null }
+        val alwaysOnVpn = runCatching {
+            Settings.Secure.getString(cr, "always_on_vpn_app")
+        }.getOrNull()?.takeIf { it.isNotBlank() && it != "null" }
+        val netPolicyVal = buildList {
+            val dnsPart = if (privateDnsHost != null) "$privateDnsMode ($privateDnsHost)" else privateDnsMode
+            add("DNS: $dnsPart")
+            if (alwaysOnVpn != null) add("VPN fija: $alwaysOnVpn")
+        }.joinToString(" · ")
+
+        val cameraDisabled = runCatching { dpm?.getCameraDisabled(null) == true }.getOrDefault(false)
+        val keyguardDisabled = runCatching { dpm?.getKeyguardDisabledFeatures(null) ?: 0 }.getOrDefault(0)
+        val policyFlags = buildList {
+            if (cameraDisabled) add("cámara bloqueada")
+            if (keyguardDisabled != 0) add("keyguard=0x${keyguardDisabled.toString(16)}")
+            val provisioned = runCatching {
+                Settings.Global.getInt(cr, Settings.Global.DEVICE_PROVISIONED, 1)
+            }.getOrDefault(1)
+            add("provisionado=${provisioned == 1}")
+        }.joinToString(" · ")
+
+        val adminsVal = if (activeAdmins.isEmpty()) {
+            "Ninguno"
+        } else {
+            activeAdmins.joinToString { pkg ->
+                if (pkg == context.packageName) "$pkg (este)" else pkg
+            }
+        }
+        val adminsSev = when {
+            activeAdmins.any { it != context.packageName } -> ValueSeverity.WARN
+            activeAdmins.isNotEmpty() -> ValueSeverity.OK
+            else -> ValueSeverity.NORMAL
+        }
+
+        val agentsVal = if (detectedAgents.isEmpty()) {
+            "Ninguno de ${knownMdmAgents.size} agentes conocidos"
+        } else {
+            detectedAgents.take(5).joinToString(", ")
+        }
+        val agentsSev = if (detectedAgents.isEmpty()) ValueSeverity.OK else ValueSeverity.WARN
+
+        val details = listOf(
+            SecurityDetailRow("Modo de gestión", mgmtMode, chipSev),
+            SecurityDetailRow("Device Admins", adminsVal, adminsSev),
+            SecurityDetailRow("Agentes MDM / Lock", agentsVal, agentsSev),
+            SecurityDetailRow("Restricciones IT", restrictionVal, restrictionSev),
+            SecurityDetailRow("Cifrado / Bloqueo", encFull, if (secureLock) encSev else ValueSeverity.WARN),
+            SecurityDetailRow("Políticas / Provision", policyFlags, if (cameraDisabled) ValueSeverity.WARN else ValueSeverity.NORMAL),
+            SecurityDetailRow("DNS / VPN fija", netPolicyVal, if (alwaysOnVpn != null) ValueSeverity.WARN else ValueSeverity.NORMAL)
+        )
+
+        return MdmSummary(
+            chipValue = chipVal,
+            chipSeverity = chipSev,
+            deviceOwnerPkg = deviceOwnerPkg,
+            profileOwnerPkg = profileOwnerPkg,
+            activeAdminPkgs = activeAdmins,
+            detectedAgents = detectedAgents,
+            encryptionLabel = encLabel,
+            details = details
+        )
+    }
+
+    private fun collectOemKnoxDetails(
         isSamsung: Boolean,
         warrantyRaw: String?,
-        kgState: String?,
-        verifiedBoot: String?
+        kgState: String?
     ): List<SecurityDetailRow> {
+        val knoxProp = SystemPropertiesReader.getOrNull("ro.config.knox")
+        val semProp = SystemPropertiesReader.getOrNull("ro.build.version.sem")
+        val sepProp = SystemPropertiesReader.getOrNull("ro.build.version.sep")
+        val matrixProp = SystemPropertiesReader.getOrNull("ro.security.knoxmatrix")
+        val vaultProp = SystemPropertiesReader.getOrNull("ro.security.vaultkeeper.feature")
+        val timaProp = SystemPropertiesReader.firstNonEmpty("ro.config.tima", "sys.tima.status", "ro.boot.tima")
+        val rkpProp = SystemPropertiesReader.firstNonEmpty("ro.boot.rkp", "ro.security.rkp", "sys.knox.rkp")
+
+        val hasAnySamsungOrKnoxSignal = isSamsung ||
+            warrantyRaw != null ||
+            kgState != null ||
+            knoxProp != null ||
+            semProp != null ||
+            sepProp != null ||
+            timaProp != null ||
+            rkpProp != null
+
+        if (!hasAnySamsungOrKnoxSignal) return emptyList()
+
         val bootW = SystemPropertiesReader.getOrNull("ro.boot.warranty_bit")
         val roW = SystemPropertiesReader.getOrNull("ro.warranty_bit")
         val warrantyDisplay = when {
@@ -226,8 +527,7 @@ object SecurityKnoxScanner {
                 val src = listOfNotNull(bootW?.let { "boot=$it" }, roW?.let { "ro=$it" }).joinToString(", ")
                 "$hex ($src)"
             }
-            !isSamsung -> "N/A (No Samsung)"
-            else -> "N/A (No disponible)"
+            else -> "No expuesto"
         }
         val warrantySev = when (normalizeBit(warrantyRaw)) {
             "0" -> ValueSeverity.OK
@@ -235,7 +535,7 @@ object SecurityKnoxScanner {
             else -> ValueSeverity.NORMAL
         }
 
-        val kgDisplay = kgState?.let { "KG=$it" } ?: if (isSamsung) "Sin estado expuesto" else "N/A"
+        val kgDisplay = kgState?.let { "KG=$it" } ?: "Sin estado expuesto"
         val kgSev = when {
             kgState == null -> ValueSeverity.NORMAL
             kgState.equals("1", true) || kgState.contains("lock", true) || kgState.contains("prenormal", true) -> ValueSeverity.WARN
@@ -244,50 +544,58 @@ object SecurityKnoxScanner {
         }
 
         val knoxVer = buildList {
-            SystemPropertiesReader.getOrNull("ro.config.knox")?.let { add("Knox=$it") }
-            SystemPropertiesReader.getOrNull("ro.build.version.sem")?.let { add("SEM=$it") }
-            SystemPropertiesReader.getOrNull("ro.build.version.sep")?.let { add("SEP=${formatSepVersion(it)}") }
-            SystemPropertiesReader.getOrNull("ro.security.knoxmatrix")?.let { add("Matrix=$it") }
-            SystemPropertiesReader.getOrNull("ro.security.vaultkeeper.feature")?.let { add("Vault=$it") }
-        }.ifEmpty { listOf(if (isSamsung) "Estándar" else "N/A") }.joinToString(" | ")
+            knoxProp?.let { add("Knox=$it") }
+            semProp?.let { add("SEM=$it") }
+            sepProp?.let { add("SEP=${formatSepVersion(it)}") }
+            matrixProp?.let { add("Matrix=$it") }
+            vaultProp?.let { add("Vault=$it") }
+        }.ifEmpty { listOf("Estándar") }.joinToString(" | ")
 
-        val flashLocked = SystemPropertiesReader.getOrNull("ro.boot.flash.locked")
+        val extraFlags = buildList {
+            timaProp?.let { add("TIMA=$it") }
+            rkpProp?.let { add("RKP=$it") }
+            SystemPropertiesReader.getOrNull("ro.boot.em.status")?.let { add("EM=$it") }
+        }.ifEmpty { listOf("N/A") }.joinToString(" | ")
+
+        return listOf(
+            SecurityDetailRow("Warranty Bit", warrantyDisplay, warrantySev),
+            SecurityDetailRow("Knox Guard (KG)", kgDisplay, kgSev),
+            SecurityDetailRow("Knox / One UI / Vault", knoxVer, ValueSeverity.NORMAL),
+            SecurityDetailRow("TIMA / RKP / EM", extraFlags, ValueSeverity.NORMAL)
+        )
+    }
+
+    private fun collectIntegrityAndHardware(
+        context: Context,
+        verifiedBoot: String?,
+        flashLocked: String?,
+        roDebuggable: String?,
+        selinux: String
+    ): List<SecurityDetailRow> {
         val roSecure = SystemPropertiesReader.getOrNull("ro.secure")
-        val roDebuggable = SystemPropertiesReader.getOrNull("ro.debuggable")
+        val vbmeta = SystemPropertiesReader.getOrNull("ro.boot.vbmeta.device_state")
+        val avb = SystemPropertiesReader.getOrNull("ro.boot.vbmeta.avb_version")
         val blSev = when {
             verifiedBoot.equals("orange", true) || verifiedBoot.equals("red", true) ||
                 flashLocked == "0" || roDebuggable == "1" -> ValueSeverity.WARN
             verifiedBoot.equals("green", true) && flashLocked == "1" -> ValueSeverity.OK
             else -> ValueSeverity.NORMAL
         }
-        val blVal = "vb=${verifiedBoot ?: "N/A"} · locked=${flashLocked ?: "N/A"} · sec=${roSecure ?: "N/A"} · dbg=${roDebuggable ?: "N/A"}"
+        val blVal = buildList {
+            add("vb=${verifiedBoot ?: "N/A"}")
+            add("locked=${flashLocked ?: "N/A"}")
+            vbmeta?.let { add("vbmeta=$it") }
+            avb?.let { add("AVB=$it") }
+            add("sec=${roSecure ?: "N/A"}")
+            add("dbg=${roDebuggable ?: "N/A"}")
+        }.joinToString(" · ")
 
-        val extraFlags = buildList {
-            SystemPropertiesReader.firstNonEmpty("ro.config.tima", "sys.tima.status", "ro.boot.tima")?.let { add("TIMA=$it") }
-            SystemPropertiesReader.firstNonEmpty("ro.boot.rkp", "ro.security.rkp", "sys.knox.rkp")?.let { add("RKP=$it") }
-            SystemPropertiesReader.getOrNull("ro.boot.em.status")?.let { add("EM=$it") }
-            SystemPropertiesReader.getOrNull("ro.boot.vbmeta.device_state")?.let { add("vbmeta=$it") }
-            SystemPropertiesReader.getOrNull("ro.boot.vbmeta.avb_version")?.let { add("AVB=$it") }
-        }.ifEmpty { listOf("N/A") }.joinToString(" | ")
-
-        val selinux = readSeLinuxStatus()
         val selinuxSev = when {
             selinux.startsWith("Enforcing", true) -> ValueSeverity.OK
             selinux.startsWith("Permissive", true) -> ValueSeverity.ERROR
             else -> ValueSeverity.WARN
         }
 
-        return listOf(
-            SecurityDetailRow("Warranty Bit", warrantyDisplay, warrantySev),
-            SecurityDetailRow("Knox Guard (KG)", kgDisplay, kgSev),
-            SecurityDetailRow("Knox / One UI / Vault", knoxVer, ValueSeverity.NORMAL),
-            SecurityDetailRow("Bootloader", blVal, blSev),
-            SecurityDetailRow("TIMA / RKP / vbmeta", extraFlags, ValueSeverity.NORMAL),
-            SecurityDetailRow("SELinux", selinux, selinuxSev)
-        )
-    }
-
-    private fun collectIntegrityAndHardware(context: Context, verifiedBoot: String?): List<SecurityDetailRow> {
         val foundBins = suspiciousBinaries.filter { runCatching { File(it).exists() }.getOrDefault(false) }
         val mountHits = checkSuspiciousMounts()
         val pm = context.packageManager
@@ -342,6 +650,8 @@ object SecurityKnoxScanner {
         val oemSev = if (oemAllowed == "1" || adbWifi) ValueSeverity.WARN else ValueSeverity.NORMAL
 
         return listOf(
+            SecurityDetailRow("Bootloader / VBoot", blVal, blSev),
+            SecurityDetailRow("SELinux", selinux, selinuxSev),
             rootRow,
             SecurityDetailRow("Firma / Build", "tags=$tags · type=$type · adb.sec=$adbSec", sigSev),
             SecurityDetailRow("Keystore / TEE", "$keystoreLevel (SB=$hasStrongBox, HW=$hasHw)", ksSev),

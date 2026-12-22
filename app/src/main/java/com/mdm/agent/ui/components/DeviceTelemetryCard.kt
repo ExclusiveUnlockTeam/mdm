@@ -416,19 +416,55 @@ fun DeviceTelemetryCard(
                     )
                     val kr = knoxReport
                     TelemetryChip(
-                        label = "Knox",
-                        value = kr?.warrantyChipValue ?: if (scanningKnox) "…" else "—",
-                        accentColor = when (kr?.status) {
-                            KnoxOverallStatus.INTACT -> PgOk
-                            KnoxOverallStatus.TRIPPED -> PgDanger
+                        label = "MDM",
+                        value = kr?.mdmChipValue ?: if (scanningKnox) "…" else "—",
+                        accentColor = when (kr?.mdmChipSeverity) {
+                            ValueSeverity.OK -> PgOk
+                            ValueSeverity.WARN -> PgWarn
+                            ValueSeverity.ERROR -> PgDanger
                             else -> PgMuted
                         },
-                        containerColor = when (kr?.status) {
-                            KnoxOverallStatus.INTACT -> PgOkSoft
-                            KnoxOverallStatus.TRIPPED -> PgDangerSoft
+                        containerColor = when (kr?.mdmChipSeverity) {
+                            ValueSeverity.OK -> PgOkSoft
+                            ValueSeverity.WARN -> PgWarnSoft
+                            ValueSeverity.ERROR -> PgDangerSoft
                             else -> PgKeyBg
                         }
                     )
+                    kr?.verifiedBootChipValue?.let { vb ->
+                        val vbOk = vb == "green"
+                        val vbWarn = vb == "yellow" || vb == "orange"
+                        TelemetryChip(
+                            label = "VBoot",
+                            value = vb,
+                            accentColor = when {
+                                vbOk -> PgOk
+                                vbWarn -> PgWarn
+                                else -> PgDanger
+                            },
+                            containerColor = when {
+                                vbOk -> PgOkSoft
+                                vbWarn -> PgWarnSoft
+                                else -> PgDangerSoft
+                            }
+                        )
+                    }
+                    kr?.warrantyChipValue?.let { wVal ->
+                        TelemetryChip(
+                            label = "Knox",
+                            value = wVal,
+                            accentColor = when (kr.status) {
+                                KnoxOverallStatus.INTACT -> PgOk
+                                KnoxOverallStatus.TRIPPED -> PgDanger
+                                else -> PgMuted
+                            },
+                            containerColor = when (kr.status) {
+                                KnoxOverallStatus.INTACT -> PgOkSoft
+                                KnoxOverallStatus.TRIPPED -> PgDangerSoft
+                                else -> PgKeyBg
+                            }
+                        )
+                    }
                     kr?.kgChipValue?.let { kgVal ->
                         TelemetryChip(
                             label = "KG",
@@ -770,7 +806,7 @@ private fun KnoxSecuritySection(
             .testTag("knox_security_section"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        TelemetryEyebrow("Knox / KG y Seguridad")
+        TelemetryEyebrow("MDM / IT Admin y Seguridad")
 
         if (scanning && report == null) {
             Surface(
@@ -791,7 +827,7 @@ private fun KnoxSecuritySection(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Escaneando Knox, KG, bootloader y seguridad…",
+                        text = "Escaneando MDM, IT Admin, bootloader y seguridad…",
                         fontSize = 12.sp,
                         color = PgMuted
                     )
@@ -817,15 +853,17 @@ private fun KnoxSecuritySection(
             return@Column
         }
 
-        val bannerAccent = when (report.status) {
-            KnoxOverallStatus.INTACT -> PgOk
-            KnoxOverallStatus.TRIPPED -> PgDanger
-            KnoxOverallStatus.UNKNOWN -> PgWarn
+        val bannerAccent = when (report.bannerTone) {
+            SecurityBannerTone.OK -> PgOk
+            SecurityBannerTone.INFO -> PgAccentCyan
+            SecurityBannerTone.WARN -> PgWarn
+            SecurityBannerTone.ERROR -> PgDanger
         }
-        val bannerBg = when (report.status) {
-            KnoxOverallStatus.INTACT -> PgOkSoft
-            KnoxOverallStatus.TRIPPED -> PgDangerSoft
-            KnoxOverallStatus.UNKNOWN -> PgWarnSoft
+        val bannerBg = when (report.bannerTone) {
+            SecurityBannerTone.OK -> PgOkSoft
+            SecurityBannerTone.INFO -> PgAccentSoft
+            SecurityBannerTone.WARN -> PgWarnSoft
+            SecurityBannerTone.ERROR -> PgDangerSoft
         }
 
         Surface(
@@ -884,8 +922,8 @@ private fun KnoxSecuritySection(
             }
         }
 
-        if (report.knoxDetails.isNotEmpty()) {
-            TelemetryEyebrow("Knox / KG / Bootloader")
+        if (report.mdmDetails.isNotEmpty()) {
+            TelemetryEyebrow("MDM / IT Admin / Políticas")
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -894,14 +932,14 @@ private fun KnoxSecuritySection(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                report.knoxDetails.forEach { row ->
+                report.mdmDetails.forEach { row ->
                     SecurityDetailLine(row)
                 }
             }
         }
 
         if (report.integrityDetails.isNotEmpty()) {
-            TelemetryEyebrow("Integridad y Hardware")
+            TelemetryEyebrow("Integridad, Bootloader y Hardware")
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -932,8 +970,25 @@ private fun KnoxSecuritySection(
             }
         }
 
+        if (report.oemKnoxDetails.isNotEmpty()) {
+            TelemetryEyebrow("Detalles OEM · Knox / KG")
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(PgKeyBg)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                report.oemKnoxDetails.forEach { row ->
+                    SecurityDetailLine(row)
+                }
+            }
+        }
+
         Text(
-            text = "Escaneo local sin root ni admin · ${report.timestamp} · CSC ${report.csc} · BL ${report.bootloaderVersion}",
+            text = "Escaneo universal sin root ni admin · ${report.timestamp} · BL ${report.bootloaderVersion}" +
+                if (report.csc != "N/A") " · CSC ${report.csc}" else "",
             fontSize = 10.sp,
             fontFamily = JetBrainsMonoFamily,
             color = PgMuted,
