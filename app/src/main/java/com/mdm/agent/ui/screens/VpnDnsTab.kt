@@ -1,6 +1,7 @@
 package com.mdm.agent.ui.screens
 
 import android.app.Activity
+import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -9,6 +10,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,12 +25,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
@@ -59,6 +66,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mdm.agent.admin.LocalPolicyController
 import com.mdm.agent.ui.theme.JetBrainsMonoFamily
 import com.mdm.agent.ui.theme.PgAccent
+import com.mdm.agent.ui.theme.PgAccentCyan
 import com.mdm.agent.ui.theme.PgAccentSoft
 import com.mdm.agent.ui.theme.PgDanger
 import com.mdm.agent.ui.theme.PgLine
@@ -67,8 +75,11 @@ import com.mdm.agent.ui.theme.PgOk
 import com.mdm.agent.ui.theme.PgOkSoft
 import com.mdm.agent.ui.theme.PgOnAccent
 import com.mdm.agent.ui.theme.PgSurface
+import com.mdm.agent.vpn.BlocklistRepository
 import com.mdm.agent.vpn.CustomRules
 import com.mdm.agent.vpn.DnsConfigMode
+import com.mdm.agent.vpn.DnsListDownloadResult
+import com.mdm.agent.vpn.DnsListSpec
 import com.mdm.agent.vpn.DnsListUpdater
 import com.mdm.agent.vpn.DnsTransportMode
 import com.mdm.agent.vpn.DnsUpstreamProvider
@@ -80,6 +91,73 @@ import com.mdm.agent.vpn.VpnMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** Shared IO loader for custom rules text, downloaded list sizes, and loaded hash counts. */
+internal suspend fun loadDnsConfigSnapshot(
+    context: Context,
+    repo: BlocklistRepository
+): Triple<String, Map<String, Long>, Map<String, Int>> = withContext(Dispatchers.IO) {
+    MdmDnsLogStore.loadIfNeeded(context)
+    repo.reload()
+    val rulesText = repo.readCustomRulesText()
+    val sizes = DnsListUpdater.CATALOG.associate { it.key to DnsListUpdater.downloadedSizeKb(context, it.key) }
+    val counts = repo.hashedListCounts()
+    Triple(rulesText, sizes, counts)
+}
+
+/** Shared IO download + SHA-256 verification + repository reload helper. */
+internal suspend fun downloadAndReloadDnsList(
+    context: Context,
+    controller: LocalPolicyController,
+    key: String
+): Triple<DnsListDownloadResult, Long, Map<String, Int>> = withContext(Dispatchers.IO) {
+    val res = DnsListUpdater.download(context, key)
+    if (res.ok) {
+        controller.prefs.setDnsListEnabled(key, true)
+        controller.blocklistRepository.reload()
+        MdmVpnService.rebuildIfActive(context)
+    }
+    val sizeKb = DnsListUpdater.downloadedSizeKb(context, key)
+    val counts = controller.blocklistRepository.hashedListCounts()
+    Triple(res, sizeKb, counts)
+}
+
+/** Shared IO save & apply helper (always saves custom rules/blocklists without requiring admin). */
+internal suspend fun saveAndApplyDnsConfig(
+    context: Context,
+    controller: LocalPolicyController,
+    draftVpnMode: VpnMode,
+    draftMode: DnsConfigMode,
+    draftTransport: DnsTransportMode,
+    draftProvider: DnsUpstreamProvider,
+    draftManual: String,
+    draftCustomRules: String,
+    draftListEnabled: Map<String, Boolean>
+): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+    val prefs = controller.prefs
+    prefs.dnsTransportMode = draftTransport
+    prefs.dnsProvider = draftProvider
+    if (draftMode == DnsConfigMode.AUTO) {
+        prefs.upstreamDnsPrimary = draftProvider.udpFallbackIps.first()
+        prefs.upstreamDnsSecondary = draftProvider.udpFallbackIps.getOrElse(1) { "9.9.9.9" }
+    }
+    DnsListUpdater.CATALOG.forEach { spec ->
+        prefs.setDnsListEnabled(spec.key, draftListEnabled[spec.key] ?: spec.defaultEnabled)
+    }
+    val savedRulesCount = controller.blocklistRepository.saveCustomRulesText(draftCustomRules)
+    prefs.vpnMode = draftVpnMode
+    val dnsResult = if (draftMode == DnsConfigMode.AUTO) {
+        controller.applyAutoDns()
+    } else {
+        controller.applyManualDns(draftManual)
+    }
+    MdmVpnService.rebuildIfActive(context)
+    if (dnsResult.first && !GuardState.active.get()) {
+        true to "Guardado ($savedRulesCount regla(s)). Activa la VPN para filtrar sin Admin."
+    } else {
+        dnsResult
+    }
+}
 
 @Composable
 fun CompactVpnDnsTopBar(
@@ -100,7 +178,6 @@ fun CompactVpnDnsTopBar(
     var showDnsDialog by remember { mutableStateOf(false) }
     var isApplyingDns by remember { mutableStateOf(false) }
 
-    // Mantiene el proceso de detección y bloqueo automático de paquetes/DNS MDM en segundo plano.
     LaunchedEffect(Unit) {
         val blockedCount = withContext(Dispatchers.IO) {
             MdmDnsLogStore.loadIfNeeded(context)
@@ -300,12 +377,7 @@ fun CompactVpnDnsTopBar(
         var errorMsg by remember(showDnsDialog) { mutableStateOf<String?>(null) }
 
         LaunchedEffect(showDnsDialog) {
-            val loaded = withContext(Dispatchers.IO) {
-                val rulesText = repo.readCustomRulesText()
-                val sizes = DnsListUpdater.CATALOG.associate { it.key to DnsListUpdater.downloadedSizeKb(context, it.key) }
-                val counts = repo.hashedListCounts()
-                Triple(rulesText, sizes, counts)
-            }
+            val loaded = loadDnsConfigSnapshot(context, repo)
             draftCustomRules = loaded.first
             listSizesKb.clear()
             listSizesKb.putAll(loaded.second)
@@ -320,11 +392,7 @@ fun CompactVpnDnsTopBar(
         AlertDialog(
             onDismissRequest = { if (!isApplyingDns && downloadingKey == null) showDnsDialog = false },
             title = {
-                Text(
-                    text = "Configurar VPN y DNS",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Text("Configurar VPN y DNS", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             },
             text = {
                 Column(
@@ -334,20 +402,13 @@ fun CompactVpnDnsTopBar(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "Modo VPN interna",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = PgMuted
-                    )
+                    Text("Modo VPN interna", style = MaterialTheme.typography.labelMedium, color = PgMuted)
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         VpnMode.entries.forEachIndexed { index, mode ->
                             SegmentedButton(
                                 selected = draftVpnMode == mode,
                                 onClick = { draftVpnMode = mode },
-                                shape = SegmentedButtonDefaults.itemShape(
-                                    index = index,
-                                    count = VpnMode.entries.size
-                                ),
+                                shape = SegmentedButtonDefaults.itemShape(index, VpnMode.entries.size),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag(if (mode == VpnMode.DNS_GUARD) "vpn_mode_dns_guard" else "vpn_mode_app_firewall")
@@ -380,10 +441,7 @@ fun CompactVpnDnsTopBar(
                                     draftMode = mode
                                     errorMsg = null
                                 },
-                                shape = SegmentedButtonDefaults.itemShape(
-                                    index = index,
-                                    count = DnsConfigMode.entries.size
-                                ),
+                                shape = SegmentedButtonDefaults.itemShape(index, DnsConfigMode.entries.size),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag(if (mode == DnsConfigMode.AUTO) "dns_mode_auto" else "dns_mode_manual")
@@ -427,24 +485,12 @@ fun CompactVpnDnsTopBar(
                         downloadingKey = downloadingKey,
                         statusMessage = listStatusMsg,
                         statusIsError = listStatusIsError,
-                        onToggleList = { key, enabled ->
-                            draftListEnabled[key] = enabled
-                        },
+                        onToggleList = { key, enabled -> draftListEnabled[key] = enabled },
                         onDownloadList = { key ->
                             scope.launch {
                                 downloadingKey = key
                                 listStatusMsg = null
-                                val result = withContext(Dispatchers.IO) {
-                                    val res = DnsListUpdater.download(context, key)
-                                    if (res.ok) {
-                                        prefs.setDnsListEnabled(key, true)
-                                        repo.reload()
-                                        MdmVpnService.rebuildIfActive(context)
-                                    }
-                                    val sizeKb = DnsListUpdater.downloadedSizeKb(context, key)
-                                    val counts = repo.hashedListCounts()
-                                    Triple(res, sizeKb, counts)
-                                }
+                                val result = downloadAndReloadDnsList(context, controller, key)
                                 downloadingKey = null
                                 val dlResult = result.first
                                 listStatusMsg = dlResult.message
@@ -460,11 +506,7 @@ fun CompactVpnDnsTopBar(
                     )
 
                     if (!errorMsg.isNullOrBlank()) {
-                        Text(
-                            text = errorMsg.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = PgDanger
-                        )
+                        Text(errorMsg.orEmpty(), style = MaterialTheme.typography.bodySmall, color = PgDanger)
                     }
                 }
             },
@@ -474,33 +516,17 @@ fun CompactVpnDnsTopBar(
                     onClick = {
                         scope.launch {
                             isApplyingDns = true
-                            val result = withContext(Dispatchers.IO) {
-                                prefs.dnsTransportMode = draftTransport
-                                prefs.dnsProvider = draftProvider
-                                if (draftMode == DnsConfigMode.AUTO) {
-                                    prefs.upstreamDnsPrimary = draftProvider.udpFallbackIps.first()
-                                    prefs.upstreamDnsSecondary = draftProvider.udpFallbackIps.getOrElse(1) { "9.9.9.9" }
-                                }
-                                DnsListUpdater.CATALOG.forEach { spec ->
-                                    prefs.setDnsListEnabled(
-                                        spec.key,
-                                        draftListEnabled[spec.key] ?: spec.defaultEnabled
-                                    )
-                                }
-                                val savedRulesCount = repo.saveCustomRulesText(draftCustomRules)
-                                prefs.vpnMode = draftVpnMode
-                                val dnsResult = if (draftMode == DnsConfigMode.AUTO) {
-                                    controller.applyAutoDns()
-                                } else {
-                                    controller.applyManualDns(draftManual)
-                                }
-                                MdmVpnService.rebuildIfActive(context)
-                                if (dnsResult.first && !GuardState.active.get()) {
-                                    true to "Guardado ($savedRulesCount regla(s)). Activa la VPN para filtrar sin Admin."
-                                } else {
-                                    dnsResult
-                                }
-                            }
+                            val result = saveAndApplyDnsConfig(
+                                context = context,
+                                controller = controller,
+                                draftVpnMode = draftVpnMode,
+                                draftMode = draftMode,
+                                draftTransport = draftTransport,
+                                draftProvider = draftProvider,
+                                draftManual = draftManual,
+                                draftCustomRules = draftCustomRules,
+                                draftListEnabled = draftListEnabled
+                            )
                             isApplyingDns = false
                             if (result.first) {
                                 vpnMode = prefs.vpnMode
@@ -517,11 +543,7 @@ fun CompactVpnDnsTopBar(
                     modifier = Modifier.testTag("apply_dns_dialog_button")
                 ) {
                     if (isApplyingDns) {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.dp,
-                            color = PgOnAccent,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        CircularProgressIndicator(strokeWidth = 2.dp, color = PgOnAccent, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                     }
                     Text("Aplicar")
@@ -536,5 +558,225 @@ fun CompactVpnDnsTopBar(
                 }
             }
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DnsTransportAndProviderSection(
+    selectedTransport: DnsTransportMode,
+    selectedProvider: DnsUpstreamProvider,
+    onTransportChange: (DnsTransportMode) -> Unit,
+    onProviderChange: (DnsUpstreamProvider) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Transporte cifrado", style = MaterialTheme.typography.labelMedium, color = PgMuted)
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            DnsTransportMode.entries.forEachIndexed { index, mode ->
+                SegmentedButton(
+                    selected = selectedTransport == mode,
+                    onClick = { onTransportChange(mode) },
+                    shape = SegmentedButtonDefaults.itemShape(index, DnsTransportMode.entries.size),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("dns_transport_${mode.key}")
+                ) {
+                    Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        Text(
+            text = when (selectedTransport) {
+                DnsTransportMode.DOH -> "HTTPS cifrado (RFC 8484) con respaldo UDP."
+                DnsTransportMode.DOT -> "TLS puerto 853 (RFC 7858) con respaldo UDP."
+                DnsTransportMode.UDP -> "Consultas UDP protegidas con bloqueo MDM y caché TTL."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = PgMuted
+        )
+        Text("Proveedor DNS", style = MaterialTheme.typography.labelMedium, color = PgMuted)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            DnsUpstreamProvider.entries.forEach { provider ->
+                FilterChip(
+                    selected = selectedProvider == provider,
+                    onClick = { onProviderChange(provider) },
+                    label = { Text(provider.label, maxLines = 1) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("dns_provider_${provider.key}")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun DnsCustomRulesSection(
+    rulesText: String,
+    activeRuleCount: Int,
+    onRulesTextChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        HorizontalDivider(thickness = 1.dp, color = PgLine)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = "Reglas personalizadas",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Surface(shape = RoundedCornerShape(6.dp), color = PgAccentSoft) {
+                    Text(
+                        text = "Predeterminada",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PgAccentCyan,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Text("$activeRuleCount regla(s)", style = MaterialTheme.typography.labelSmall, color = PgMuted, maxLines = 1)
+        }
+        OutlinedTextField(
+            value = rulesText,
+            onValueChange = onRulesTextChange,
+            placeholder = { Text("ads.ejemplo.com\n*.tracker.net\n!permitido.com", fontFamily = JetBrainsMonoFamily) },
+            minLines = 3,
+            maxLines = 6,
+            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("dns_custom_rules_input")
+        )
+        Text(
+            text = "!dominio permite · *.dominio comodín · # comentario",
+            style = MaterialTheme.typography.labelSmall,
+            color = PgMuted
+        )
+    }
+}
+
+@Composable
+fun DnsBlocklistsSection(
+    catalog: List<DnsListSpec>,
+    enabledMap: Map<String, Boolean>,
+    sizeKbMap: Map<String, Long>,
+    loadedCountsMap: Map<String, Int>,
+    deviceBlockedDomainsCount: Int,
+    downloadingKey: String?,
+    statusMessage: String?,
+    statusIsError: Boolean,
+    onToggleList: (String, Boolean) -> Unit,
+    onDownloadList: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        HorizontalDivider(thickness = 1.dp, color = PgLine)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Listas por hash (FNV-1a)",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "$deviceBlockedDomainsCount en equipo",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (deviceBlockedDomainsCount > 0) PgOk else PgMuted,
+                maxLines = 1
+            )
+        }
+
+        catalog.forEach { spec ->
+            val enabled = enabledMap[spec.key] ?: spec.defaultEnabled
+            val sizeKb = sizeKbMap[spec.key] ?: 0L
+            val count = loadedCountsMap[spec.key] ?: 0
+            val isDownloading = downloadingKey == spec.key
+            val subtitle = when {
+                isDownloading -> "Descargando y verificando SHA-256…"
+                sizeKb > 0L && count > 0 -> "$sizeKb KB · $count dom. activos"
+                sizeKb > 0L -> "$sizeKb KB · descargada"
+                else -> "Sin descargar"
+            }
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = PgSurface,
+                border = BorderStroke(1.dp, PgLine),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(spec.label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (sizeKb > 0L && enabled) PgOk else PgMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        enabled = downloadingKey == null,
+                        onClick = { onDownloadList(spec.key) },
+                        modifier = Modifier.testTag("dns_list_download_${spec.key}")
+                    ) {
+                        if (isDownloading) {
+                            CircularProgressIndicator(strokeWidth = 2.dp, color = PgAccent, modifier = Modifier.size(18.dp))
+                        } else {
+                            Icon(
+                                imageVector = if (sizeKb > 0L) Icons.Rounded.Refresh else Icons.Rounded.Download,
+                                contentDescription = if (sizeKb > 0L) "Actualizar ${spec.label}" else "Descargar ${spec.label}",
+                                tint = PgAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = enabled,
+                        onCheckedChange = { onToggleList(spec.key, it) },
+                        colors = SwitchDefaults.colors(checkedThumbColor = PgOnAccent, checkedTrackColor = PgOk),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("dns_list_toggle_${spec.key}")
+                    )
+                }
+            }
+        }
+
+        if (!statusMessage.isNullOrBlank()) {
+            Text(statusMessage, style = MaterialTheme.typography.labelSmall, color = if (statusIsError) PgDanger else PgOk)
+        }
     }
 }

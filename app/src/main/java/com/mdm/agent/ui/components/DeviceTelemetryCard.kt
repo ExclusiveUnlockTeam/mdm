@@ -46,6 +46,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -237,11 +238,16 @@ fun DeviceTelemetryCard(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var telemetry by remember { mutableStateOf<DeviceTelemetryInfo?>(null) }
+    var knoxReport by remember { mutableStateOf<SecurityKnoxReport?>(null) }
+    var scanningKnox by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var expanded by rememberSaveable(defaultExpanded) { mutableStateOf(defaultExpanded) }
 
     LaunchedEffect(Unit) {
         telemetry = withContext(Dispatchers.IO) { DeviceTelemetryCollector.collect(context) }
+        scanningKnox = true
+        knoxReport = SecurityKnoxScanner.scan(context)
+        scanningKnox = false
     }
 
     val chevronAngle by animateFloatAsState(
@@ -408,6 +414,29 @@ fun DeviceTelemetryCard(
                         accentColor = if (vpnActive) EuGradientTeal else PgMuted,
                         containerColor = if (vpnActive) PgAccentSoft else PgKeyBg
                     )
+                    val kr = knoxReport
+                    TelemetryChip(
+                        label = "Knox",
+                        value = kr?.warrantyChipValue ?: if (scanningKnox) "…" else "—",
+                        accentColor = when (kr?.status) {
+                            KnoxOverallStatus.INTACT -> PgOk
+                            KnoxOverallStatus.TRIPPED -> PgDanger
+                            else -> PgMuted
+                        },
+                        containerColor = when (kr?.status) {
+                            KnoxOverallStatus.INTACT -> PgOkSoft
+                            KnoxOverallStatus.TRIPPED -> PgDangerSoft
+                            else -> PgKeyBg
+                        }
+                    )
+                    kr?.kgChipValue?.let { kgVal ->
+                        TelemetryChip(
+                            label = "KG",
+                            value = kgVal,
+                            accentColor = PgWarn,
+                            containerColor = PgWarnSoft
+                        )
+                    }
                 }
             }
 
@@ -504,6 +533,14 @@ fun DeviceTelemetryCard(
                             monospace = true
                         )
 
+                        HorizontalDivider(thickness = 0.5.dp, color = PgLine)
+
+                        // Knox / KG & Security Scan Section
+                        KnoxSecuritySection(
+                            report = knoxReport,
+                            scanning = scanningKnox
+                        )
+
                         // Action Footer
                         Row(
                             modifier = Modifier
@@ -519,13 +556,16 @@ fun DeviceTelemetryCard(
                                     .background(PgKeyBg)
                                     .clickable {
                                         val snap = info ?: return@clickable
+                                        val fullText = buildString {
+                                            append(snap.toDiagnosticsText(dotText, enrollmentRecord?.deviceId, isDeviceOwner))
+                                            knoxReport?.let {
+                                                appendLine()
+                                                appendLine()
+                                                append(it.toReportText())
+                                            }
+                                        }
                                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        cm?.setPrimaryClip(
-                                            ClipData.newPlainText(
-                                                "Diagnóstico del equipo",
-                                                snap.toDiagnosticsText(dotText, enrollmentRecord?.deviceId, isDeviceOwner)
-                                            )
-                                        )
+                                        cm?.setPrimaryClip(ClipData.newPlainText("Diagnóstico del equipo", fullText))
                                         Toast.makeText(context, "Datos copiados", Toast.LENGTH_SHORT).show()
                                     }
                                     .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -569,12 +609,15 @@ fun DeviceTelemetryCard(
                                     .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(PgKeyBg)
-                                    .clickable(enabled = !refreshing) {
+                                    .clickable(enabled = !refreshing && !scanningKnox) {
                                         scope.launch {
                                             refreshing = true
+                                            scanningKnox = true
                                             telemetry = withContext(Dispatchers.IO) {
                                                 DeviceTelemetryCollector.collect(context)
                                             }
+                                            knoxReport = SecurityKnoxScanner.scan(context)
+                                            scanningKnox = false
                                             refreshing = false
                                         }
                                     }
@@ -715,3 +758,218 @@ private fun TelemetryCapacityBar(
         }
     }
 }
+
+@Composable
+private fun KnoxSecuritySection(
+    report: SecurityKnoxReport?,
+    scanning: Boolean
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("knox_security_section"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        TelemetryEyebrow("Knox / KG y Seguridad")
+
+        if (scanning && report == null) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = PgKeyBg,
+                border = BorderStroke(0.5.dp, PgLine)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Security,
+                        contentDescription = null,
+                        tint = PgMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Escaneando Knox, KG, bootloader y seguridad…",
+                        fontSize = 12.sp,
+                        color = PgMuted
+                    )
+                }
+            }
+            return@Column
+        }
+
+        if (report == null) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = PgKeyBg,
+                border = BorderStroke(0.5.dp, PgLine)
+            ) {
+                Text(
+                    text = "Sin resultados de escaneo. Pulsa Actualizar para analizar el equipo.",
+                    fontSize = 12.sp,
+                    color = PgMuted,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+            return@Column
+        }
+
+        val bannerAccent = when (report.status) {
+            KnoxOverallStatus.INTACT -> PgOk
+            KnoxOverallStatus.TRIPPED -> PgDanger
+            KnoxOverallStatus.UNKNOWN -> PgWarn
+        }
+        val bannerBg = when (report.status) {
+            KnoxOverallStatus.INTACT -> PgOkSoft
+            KnoxOverallStatus.TRIPPED -> PgDangerSoft
+            KnoxOverallStatus.UNKNOWN -> PgWarnSoft
+        }
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("knox_status_banner"),
+            shape = RoundedCornerShape(12.dp),
+            color = bannerBg,
+            border = BorderStroke(0.75.dp, bannerAccent.copy(alpha = 0.45f))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(bannerAccent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Security,
+                        contentDescription = null,
+                        tint = bannerAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = report.statusTitle,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = bannerAccent
+                    )
+                    Text(
+                        text = report.statusSubtitle,
+                        fontSize = 11.sp,
+                        color = PgInk.copy(alpha = 0.85f)
+                    )
+                }
+                if (scanning) {
+                    Text(
+                        text = "…",
+                        fontSize = 12.sp,
+                        fontFamily = JetBrainsMonoFamily,
+                        color = PgMuted
+                    )
+                }
+            }
+        }
+
+        if (report.knoxDetails.isNotEmpty()) {
+            TelemetryEyebrow("Knox / KG / Bootloader")
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(PgKeyBg)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                report.knoxDetails.forEach { row ->
+                    SecurityDetailLine(row)
+                }
+            }
+        }
+
+        if (report.integrityDetails.isNotEmpty()) {
+            TelemetryEyebrow("Integridad y Hardware")
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(PgKeyBg)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                report.integrityDetails.forEach { row ->
+                    SecurityDetailLine(row)
+                }
+            }
+        }
+
+        if (report.securityChecks.isNotEmpty()) {
+            TelemetryEyebrow("Seguridad y Permisos")
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(PgKeyBg)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                report.securityChecks.forEach { row ->
+                    SecurityDetailLine(row)
+                }
+            }
+        }
+
+        Text(
+            text = "Escaneo local sin root ni admin · ${report.timestamp} · CSC ${report.csc} · BL ${report.bootloaderVersion}",
+            fontSize = 10.sp,
+            fontFamily = JetBrainsMonoFamily,
+            color = PgMuted,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun SecurityDetailLine(row: SecurityDetailRow) {
+    val valueColor = when (row.severity) {
+        ValueSeverity.OK -> PgOk
+        ValueSeverity.WARN -> PgWarn
+        ValueSeverity.ERROR -> PgDanger
+        ValueSeverity.NORMAL -> PgInk
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = row.key,
+            fontSize = 11.sp,
+            color = PgMuted,
+            modifier = Modifier.weight(0.42f)
+        )
+        Text(
+            text = row.value,
+            fontSize = 11.sp,
+            fontFamily = JetBrainsMonoFamily,
+            fontWeight = FontWeight.Medium,
+            color = valueColor,
+            modifier = Modifier.weight(0.58f)
+        )
+    }
+}
+

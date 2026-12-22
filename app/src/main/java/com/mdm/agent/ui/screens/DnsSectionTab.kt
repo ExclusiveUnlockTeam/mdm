@@ -76,12 +76,9 @@ import com.mdm.agent.vpn.CustomRules
 import com.mdm.agent.vpn.DnsConfigMode
 import com.mdm.agent.vpn.DnsListUpdater
 import com.mdm.agent.vpn.GuardState
-import com.mdm.agent.vpn.MdmDnsLogStore
 import com.mdm.agent.vpn.MdmVpnService
 import com.mdm.agent.vpn.VpnMode
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @Composable
 fun DnsSectionTab(
@@ -117,14 +114,7 @@ fun DnsSectionTab(
     var isApplying by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        val loaded = withContext(Dispatchers.IO) {
-            MdmDnsLogStore.loadIfNeeded(context)
-            repo.reload()
-            val rulesText = repo.readCustomRulesText()
-            val sizes = DnsListUpdater.CATALOG.associate { it.key to DnsListUpdater.downloadedSizeKb(context, it.key) }
-            val counts = repo.hashedListCounts()
-            Triple(rulesText, sizes, counts)
-        }
+        val loaded = loadDnsConfigSnapshot(context, repo)
         draftCustomRules = loaded.first
         listSizesKb.clear()
         listSizesKb.putAll(loaded.second)
@@ -170,7 +160,6 @@ fun DnsSectionTab(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Hero card with live status and VPN toggle
         item {
             Card(
                 shape = RoundedCornerShape(brandStyle.cardCorner),
@@ -242,21 +231,9 @@ fun DnsSectionTab(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            DnsMetricPill(
-                                label = "Consultas",
-                                value = guardSnapshot.queries.toString(),
-                                modifier = Modifier.weight(1f)
-                            )
-                            DnsMetricPill(
-                                label = "Bloqueadas",
-                                value = guardSnapshot.blocked.toString(),
-                                modifier = Modifier.weight(1f)
-                            )
-                            DnsMetricPill(
-                                label = "Bloq. equipo",
-                                value = guardSnapshot.deviceBlockedDomainsCount.toString(),
-                                modifier = Modifier.weight(1f)
-                            )
+                            DnsMetricPill("Consultas", guardSnapshot.queries.toString(), Modifier.weight(1f))
+                            DnsMetricPill("Bloqueadas", guardSnapshot.blocked.toString(), Modifier.weight(1f))
+                            DnsMetricPill("Bloq. equipo", guardSnapshot.deviceBlockedDomainsCount.toString(), Modifier.weight(1f))
                         }
 
                         if (!guardSnapshot.lastError.isNullOrBlank()) {
@@ -291,7 +268,6 @@ fun DnsSectionTab(
             }
         }
 
-        // VPN & DNS mode + upstream transport/provider
         item {
             Card(
                 shape = RoundedCornerShape(brandStyle.cardCorner),
@@ -305,20 +281,13 @@ fun DnsSectionTab(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "Modo VPN interna",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = PgMuted
-                    )
+                    Text("Modo VPN interna", style = MaterialTheme.typography.labelMedium, color = PgMuted)
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         VpnMode.entries.forEachIndexed { index, mode ->
                             SegmentedButton(
                                 selected = draftVpnMode == mode,
                                 onClick = { draftVpnMode = mode },
-                                shape = SegmentedButtonDefaults.itemShape(
-                                    index = index,
-                                    count = VpnMode.entries.size
-                                ),
+                                shape = SegmentedButtonDefaults.itemShape(index, VpnMode.entries.size),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag(if (mode == VpnMode.DNS_GUARD) "dns_tab_mode_guard" else "dns_tab_mode_firewall")
@@ -337,11 +306,7 @@ fun DnsSectionTab(
                         color = PgMuted
                     )
 
-                    Text(
-                        text = "Configuración DNS",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = PgMuted
-                    )
+                    Text("Configuración DNS", style = MaterialTheme.typography.labelMedium, color = PgMuted)
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         DnsConfigMode.entries.forEachIndexed { index, mode ->
                             SegmentedButton(
@@ -350,10 +315,7 @@ fun DnsSectionTab(
                                     draftMode = mode
                                     errorMsg = null
                                 },
-                                shape = SegmentedButtonDefaults.itemShape(
-                                    index = index,
-                                    count = DnsConfigMode.entries.size
-                                ),
+                                shape = SegmentedButtonDefaults.itemShape(index, DnsConfigMode.entries.size),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag(if (mode == DnsConfigMode.AUTO) "dns_tab_auto" else "dns_tab_manual")
@@ -389,17 +351,12 @@ fun DnsSectionTab(
                     }
 
                     if (!errorMsg.isNullOrBlank()) {
-                        Text(
-                            text = errorMsg.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = PgDanger
-                        )
+                        Text(errorMsg.orEmpty(), style = MaterialTheme.typography.bodySmall, color = PgDanger)
                     }
                 }
             }
         }
 
-        // Blocklists card
         item {
             Card(
                 shape = RoundedCornerShape(brandStyle.cardCorner),
@@ -419,24 +376,12 @@ fun DnsSectionTab(
                         downloadingKey = downloadingKey,
                         statusMessage = listStatusMsg,
                         statusIsError = listStatusIsError,
-                        onToggleList = { key, enabled ->
-                            draftListEnabled[key] = enabled
-                        },
+                        onToggleList = { key, enabled -> draftListEnabled[key] = enabled },
                         onDownloadList = { key ->
                             scope.launch {
                                 downloadingKey = key
                                 listStatusMsg = null
-                                val result = withContext(Dispatchers.IO) {
-                                    val res = DnsListUpdater.download(context, key)
-                                    if (res.ok) {
-                                        prefs.setDnsListEnabled(key, true)
-                                        repo.reload()
-                                        MdmVpnService.rebuildIfActive(context)
-                                    }
-                                    val sizeKb = DnsListUpdater.downloadedSizeKb(context, key)
-                                    val counts = repo.hashedListCounts()
-                                    Triple(res, sizeKb, counts)
-                                }
+                                val result = downloadAndReloadDnsList(context, controller, key)
                                 downloadingKey = null
                                 val dlResult = result.first
                                 listStatusMsg = dlResult.message
@@ -454,40 +399,23 @@ fun DnsSectionTab(
             }
         }
 
-        // Apply button
         item {
             Button(
                 enabled = !isApplying && downloadingKey == null,
                 onClick = {
                     scope.launch {
                         isApplying = true
-                        val result = withContext(Dispatchers.IO) {
-                            prefs.dnsTransportMode = draftTransport
-                            prefs.dnsProvider = draftProvider
-                            if (draftMode == DnsConfigMode.AUTO) {
-                                prefs.upstreamDnsPrimary = draftProvider.udpFallbackIps.first()
-                                prefs.upstreamDnsSecondary = draftProvider.udpFallbackIps.getOrElse(1) { "9.9.9.9" }
-                            }
-                            DnsListUpdater.CATALOG.forEach { spec ->
-                                prefs.setDnsListEnabled(
-                                    spec.key,
-                                    draftListEnabled[spec.key] ?: spec.defaultEnabled
-                                )
-                            }
-                            val savedRulesCount = repo.saveCustomRulesText(draftCustomRules)
-                            prefs.vpnMode = draftVpnMode
-                            val dnsResult = if (draftMode == DnsConfigMode.AUTO) {
-                                controller.applyAutoDns()
-                            } else {
-                                controller.applyManualDns(draftManual)
-                            }
-                            MdmVpnService.rebuildIfActive(context)
-                            if (dnsResult.first && !GuardState.active.get()) {
-                                true to "Guardado ($savedRulesCount regla(s)). Activa la VPN para filtrar sin Admin."
-                            } else {
-                                dnsResult
-                            }
-                        }
+                        val result = saveAndApplyDnsConfig(
+                            context = context,
+                            controller = controller,
+                            draftVpnMode = draftVpnMode,
+                            draftMode = draftMode,
+                            draftTransport = draftTransport,
+                            draftProvider = draftProvider,
+                            draftManual = draftManual,
+                            draftCustomRules = draftCustomRules,
+                            draftListEnabled = draftListEnabled
+                        )
                         isApplying = false
                         if (result.first) {
                             errorMsg = null
@@ -513,11 +441,7 @@ fun DnsSectionTab(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Aplicando…")
                 } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Aplicar configuración DNS")
                 }
