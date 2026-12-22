@@ -76,6 +76,7 @@ import com.mdm.agent.vpn.CustomRules
 import com.mdm.agent.vpn.DnsConfigMode
 import com.mdm.agent.vpn.DnsListUpdater
 import com.mdm.agent.vpn.GuardState
+import com.mdm.agent.vpn.MdmDnsLogStore
 import com.mdm.agent.vpn.MdmVpnService
 import com.mdm.agent.vpn.VpnMode
 import kotlinx.coroutines.Dispatchers
@@ -117,6 +118,7 @@ fun DnsSectionTab(
 
     LaunchedEffect(Unit) {
         val loaded = withContext(Dispatchers.IO) {
+            MdmDnsLogStore.loadIfNeeded(context)
             repo.reload()
             val rulesText = repo.readCustomRulesText()
             val sizes = DnsListUpdater.CATALOG.associate { it.key to DnsListUpdater.downloadedSizeKb(context, it.key) }
@@ -251,8 +253,8 @@ fun DnsSectionTab(
                                 modifier = Modifier.weight(1f)
                             )
                             DnsMetricPill(
-                                label = "Listas hash",
-                                value = guardSnapshot.hashedDomainsCount.toString(),
+                                label = "Bloq. equipo",
+                                value = guardSnapshot.deviceBlockedDomainsCount.toString(),
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -265,6 +267,26 @@ fun DnsSectionTab(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // Custom rules card (default primary configuration)
+        item {
+            Card(
+                shape = RoundedCornerShape(brandStyle.cardCorner),
+                colors = CardDefaults.cardColors(containerColor = PgSurface),
+                border = BorderStroke(1.dp, PgLine),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 640.dp)
+            ) {
+                Box(modifier = Modifier.padding(16.dp)) {
+                    DnsCustomRulesSection(
+                        rulesText = draftCustomRules,
+                        activeRuleCount = draftRuleCount,
+                        onRulesTextChange = { draftCustomRules = it }
+                    )
                 }
             }
         }
@@ -377,26 +399,6 @@ fun DnsSectionTab(
             }
         }
 
-        // Custom rules card
-        item {
-            Card(
-                shape = RoundedCornerShape(brandStyle.cardCorner),
-                colors = CardDefaults.cardColors(containerColor = PgSurface),
-                border = BorderStroke(1.dp, PgLine),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 640.dp)
-            ) {
-                Box(modifier = Modifier.padding(16.dp)) {
-                    DnsCustomRulesSection(
-                        rulesText = draftCustomRules,
-                        activeRuleCount = draftRuleCount,
-                        onRulesTextChange = { draftCustomRules = it }
-                    )
-                }
-            }
-        }
-
         // Blocklists card
         item {
             Card(
@@ -413,7 +415,7 @@ fun DnsSectionTab(
                         enabledMap = draftListEnabled,
                         sizeKbMap = listSizesKb,
                         loadedCountsMap = loadedCounts,
-                        totalHashedDomains = guardSnapshot.hashedDomainsCount,
+                        deviceBlockedDomainsCount = guardSnapshot.deviceBlockedDomainsCount,
                         downloadingKey = downloadingKey,
                         statusMessage = listStatusMsg,
                         statusIsError = listStatusIsError,
@@ -460,29 +462,31 @@ fun DnsSectionTab(
                     scope.launch {
                         isApplying = true
                         val result = withContext(Dispatchers.IO) {
+                            prefs.dnsTransportMode = draftTransport
+                            prefs.dnsProvider = draftProvider
+                            if (draftMode == DnsConfigMode.AUTO) {
+                                prefs.upstreamDnsPrimary = draftProvider.udpFallbackIps.first()
+                                prefs.upstreamDnsSecondary = draftProvider.udpFallbackIps.getOrElse(1) { "9.9.9.9" }
+                            }
+                            DnsListUpdater.CATALOG.forEach { spec ->
+                                prefs.setDnsListEnabled(
+                                    spec.key,
+                                    draftListEnabled[spec.key] ?: spec.defaultEnabled
+                                )
+                            }
+                            val savedRulesCount = repo.saveCustomRulesText(draftCustomRules)
+                            prefs.vpnMode = draftVpnMode
                             val dnsResult = if (draftMode == DnsConfigMode.AUTO) {
                                 controller.applyAutoDns()
                             } else {
                                 controller.applyManualDns(draftManual)
                             }
-                            if (dnsResult.first) {
-                                prefs.dnsTransportMode = draftTransport
-                                prefs.dnsProvider = draftProvider
-                                if (draftMode == DnsConfigMode.AUTO) {
-                                    prefs.upstreamDnsPrimary = draftProvider.udpFallbackIps.first()
-                                    prefs.upstreamDnsSecondary = draftProvider.udpFallbackIps.getOrElse(1) { "9.9.9.9" }
-                                }
-                                DnsListUpdater.CATALOG.forEach { spec ->
-                                    prefs.setDnsListEnabled(
-                                        spec.key,
-                                        draftListEnabled[spec.key] ?: spec.defaultEnabled
-                                    )
-                                }
-                                repo.saveCustomRulesText(draftCustomRules)
-                                prefs.vpnMode = draftVpnMode
-                                MdmVpnService.rebuildIfActive(context)
+                            MdmVpnService.rebuildIfActive(context)
+                            if (dnsResult.first && !GuardState.active.get()) {
+                                true to "Guardado ($savedRulesCount regla(s)). Activa la VPN para filtrar sin Admin."
+                            } else {
+                                dnsResult
                             }
-                            dnsResult
                         }
                         isApplying = false
                         if (result.first) {

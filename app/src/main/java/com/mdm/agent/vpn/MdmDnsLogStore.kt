@@ -44,6 +44,15 @@ object MdmDnsLogStore {
         }
     }
 
+    fun blockedDomains(context: Context): Set<String> {
+        return loadIfNeeded(context)
+            .asSequence()
+            .filter { it.dnsBlocked }
+            .flatMap { it.domains.asSequence() }
+            .mapNotNull { DomainMatcher.normalize(it) }
+            .toSet()
+    }
+
     fun record(
         context: Context,
         packageName: String?,

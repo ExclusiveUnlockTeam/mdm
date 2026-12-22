@@ -991,10 +991,6 @@ class LocalPolicyController(private val context: Context) {
             }.getOrNull()
         }
 
-        if (!isIpv4 && resolvedIp == null && !isDeviceOwner()) {
-            return false to "No se pudo resolver $clean. Verifica la red o ingresa la IP del DNS."
-        }
-
         prefs.dnsConfigMode = DnsConfigMode.MANUAL
         prefs.manualDnsServer = clean
         prefs.manualDnsResolvedIp = resolvedIp.orEmpty()
@@ -1027,7 +1023,8 @@ class LocalPolicyController(private val context: Context) {
         }
 
         val targetDetail = if (!isIpv4 && !resolvedIp.isNullOrBlank()) "$clean ($resolvedIp)" else clean
-        return true to "DNS Manual guardado ($targetDetail). Activa la VPN para aplicarlo sin Admin."
+        val unresolvedNote = if (!isIpv4 && resolvedIp == null) " (pendiente de resolver)" else ""
+        return true to "DNS Manual guardado: $targetDetail$unresolvedNote. Funciona con la VPN local sin Admin."
     }
 
     private fun isValidIpv4(value: String): Boolean {

@@ -104,8 +104,9 @@ fun CompactVpnDnsTopBar(
     LaunchedEffect(Unit) {
         val blockedCount = withContext(Dispatchers.IO) {
             MdmDnsLogStore.loadIfNeeded(context)
+            val count = MdmPackageDnsMonitor.scanAllPackagesAndSessions(context).count { it.packageBlocked }
             repo.reload()
-            MdmPackageDnsMonitor.scanAllPackagesAndSessions(context).count { it.packageBlocked }
+            count
         }
         if (blockedCount > 0) {
             onScanBlockedPackages()
@@ -365,6 +366,12 @@ fun CompactVpnDnsTopBar(
                         color = PgMuted
                     )
 
+                    DnsCustomRulesSection(
+                        rulesText = draftCustomRules,
+                        activeRuleCount = draftRuleCount,
+                        onRulesTextChange = { draftCustomRules = it }
+                    )
+
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         DnsConfigMode.entries.forEachIndexed { index, mode ->
                             SegmentedButton(
@@ -411,18 +418,12 @@ fun CompactVpnDnsTopBar(
                         )
                     }
 
-                    DnsCustomRulesSection(
-                        rulesText = draftCustomRules,
-                        activeRuleCount = draftRuleCount,
-                        onRulesTextChange = { draftCustomRules = it }
-                    )
-
                     DnsBlocklistsSection(
                         catalog = DnsListUpdater.CATALOG,
                         enabledMap = draftListEnabled,
                         sizeKbMap = listSizesKb,
                         loadedCountsMap = loadedCounts,
-                        totalHashedDomains = guardSnapshot.hashedDomainsCount,
+                        deviceBlockedDomainsCount = guardSnapshot.deviceBlockedDomainsCount,
                         downloadingKey = downloadingKey,
                         statusMessage = listStatusMsg,
                         statusIsError = listStatusIsError,
@@ -474,29 +475,31 @@ fun CompactVpnDnsTopBar(
                         scope.launch {
                             isApplyingDns = true
                             val result = withContext(Dispatchers.IO) {
+                                prefs.dnsTransportMode = draftTransport
+                                prefs.dnsProvider = draftProvider
+                                if (draftMode == DnsConfigMode.AUTO) {
+                                    prefs.upstreamDnsPrimary = draftProvider.udpFallbackIps.first()
+                                    prefs.upstreamDnsSecondary = draftProvider.udpFallbackIps.getOrElse(1) { "9.9.9.9" }
+                                }
+                                DnsListUpdater.CATALOG.forEach { spec ->
+                                    prefs.setDnsListEnabled(
+                                        spec.key,
+                                        draftListEnabled[spec.key] ?: spec.defaultEnabled
+                                    )
+                                }
+                                val savedRulesCount = repo.saveCustomRulesText(draftCustomRules)
+                                prefs.vpnMode = draftVpnMode
                                 val dnsResult = if (draftMode == DnsConfigMode.AUTO) {
                                     controller.applyAutoDns()
                                 } else {
                                     controller.applyManualDns(draftManual)
                                 }
-                                if (dnsResult.first) {
-                                    prefs.dnsTransportMode = draftTransport
-                                    prefs.dnsProvider = draftProvider
-                                    if (draftMode == DnsConfigMode.AUTO) {
-                                        prefs.upstreamDnsPrimary = draftProvider.udpFallbackIps.first()
-                                        prefs.upstreamDnsSecondary = draftProvider.udpFallbackIps.getOrElse(1) { "9.9.9.9" }
-                                    }
-                                    DnsListUpdater.CATALOG.forEach { spec ->
-                                        prefs.setDnsListEnabled(
-                                            spec.key,
-                                            draftListEnabled[spec.key] ?: spec.defaultEnabled
-                                        )
-                                    }
-                                    repo.saveCustomRulesText(draftCustomRules)
-                                    prefs.vpnMode = draftVpnMode
-                                    MdmVpnService.rebuildIfActive(context)
+                                MdmVpnService.rebuildIfActive(context)
+                                if (dnsResult.first && !GuardState.active.get()) {
+                                    true to "Guardado ($savedRulesCount regla(s)). Activa la VPN para filtrar sin Admin."
+                                } else {
+                                    dnsResult
                                 }
-                                dnsResult
                             }
                             isApplyingDns = false
                             if (result.first) {

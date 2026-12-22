@@ -15,6 +15,7 @@ data class GuardSnapshot(
     val blocked: Long = 0L,
     val blockedAppsCount: Int = 0,
     val hashedDomainsCount: Int = 0,
+    val deviceBlockedDomainsCount: Int = 0,
     val customRulesCount: Int = 0,
     val lastError: String? = null,
 )
@@ -29,6 +30,7 @@ object GuardState {
     @Volatile var activeNetworkLabel: String = "Sin red"
     @Volatile var blockedAppsCount: Int = 0
     @Volatile var hashedDomainsCount: Int = 0
+    @Volatile var deviceBlockedDomainsCount: Int = 0
     @Volatile var customRulesCount: Int = 0
     @Volatile var lastError: String? = null
     @Volatile var startedAt: Long = 0L
@@ -57,6 +59,7 @@ object GuardState {
             blocked = blocked.get(),
             blockedAppsCount = blockedAppsCount,
             hashedDomainsCount = hashedDomainsCount,
+            deviceBlockedDomainsCount = deviceBlockedDomainsCount,
             customRulesCount = customRulesCount,
             lastError = lastError,
         )

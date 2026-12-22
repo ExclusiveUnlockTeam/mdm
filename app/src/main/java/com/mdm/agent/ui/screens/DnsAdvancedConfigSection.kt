@@ -38,6 +38,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mdm.agent.ui.theme.JetBrainsMonoFamily
 import com.mdm.agent.ui.theme.PgAccent
+import com.mdm.agent.ui.theme.PgAccentCyan
+import com.mdm.agent.ui.theme.PgAccentSoft
 import com.mdm.agent.ui.theme.PgDanger
 import com.mdm.agent.ui.theme.PgLine
 import com.mdm.agent.ui.theme.PgMuted
@@ -138,16 +140,38 @@ fun DnsCustomRulesSection(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "Reglas personalizadas",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = "Reglas personalizadas",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = PgAccentSoft
+                ) {
+                    Text(
+                        text = "Predeterminada",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PgAccentCyan,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
             Text(
                 text = "$activeRuleCount regla(s)",
                 style = MaterialTheme.typography.labelSmall,
-                color = PgMuted
+                color = PgMuted,
+                maxLines = 1
             )
         }
         OutlinedTextField(
@@ -180,7 +204,7 @@ fun DnsBlocklistsSection(
     enabledMap: Map<String, Boolean>,
     sizeKbMap: Map<String, Long>,
     loadedCountsMap: Map<String, Int>,
-    totalHashedDomains: Int,
+    deviceBlockedDomainsCount: Int,
     downloadingKey: String?,
     statusMessage: String?,
     statusIsError: Boolean,
@@ -202,12 +226,16 @@ fun DnsBlocklistsSection(
                 text = "Listas por hash (FNV-1a)",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
             Text(
-                text = "$totalHashedDomains dom.",
+                text = "$deviceBlockedDomainsCount en equipo",
                 style = MaterialTheme.typography.labelSmall,
-                color = if (totalHashedDomains > 0) PgOk else PgMuted
+                color = if (deviceBlockedDomainsCount > 0) PgOk else PgMuted,
+                maxLines = 1
             )
         }
 

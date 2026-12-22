@@ -37,6 +37,7 @@ class BlocklistRepository(private val context: Context) {
     @Volatile private var protectedHostsSnapshot: Set<String> = emptySet()
 
     @Volatile var remoteCount = 0; private set
+    @Volatile var deviceBlockedDomainsCount = 0; private set
     val hashedDomainsCount: Int get() = blocklistStoreRef.get().totalDomains()
     val customRulesCount: Int get() = customRulesRef.get().size()
 
@@ -78,9 +79,18 @@ class BlocklistRepository(private val context: Context) {
         }
         blocklistStoreRef.set(nextStore)
 
+        val deviceFoundBlocked = HashSet<String>()
+        deviceFoundBlocked.addAll(autoMdmBlocked)
+        deviceFoundBlocked.addAll(adsDebloatBlocked)
+        deviceFoundBlocked.addAll(MdmDnsLogStore.blockedDomains(context))
+        deviceFoundBlocked.removeAll(protectedHosts)
+        deviceFoundBlocked.removeAll(mdmAllowed)
+
         remoteCount = autoMdmBlocked.size
+        deviceBlockedDomainsCount = deviceFoundBlocked.size
         matcher.load(blocked, allow)
         GuardState.hashedDomainsCount = nextStore.totalDomains()
+        GuardState.deviceBlockedDomainsCount = deviceFoundBlocked.size
         GuardState.customRulesCount = loadedCustom.size()
         GuardState.publish()
     }
