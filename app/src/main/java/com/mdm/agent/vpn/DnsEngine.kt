@@ -7,6 +7,7 @@ import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.Socket
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -19,6 +20,9 @@ class DnsEngine(
     private val upstreams: () -> List<String>,
     private val sinkholeOnly: Boolean = false,
     private val dynamicMdmBlocker: ((domain: String) -> Boolean)? = null,
+    private val domainEvaluator: ((domain: String) -> DomainDecision)? = null,
+    private val protectPlainSocket: ((Socket) -> Boolean)? = null,
+    private val encryptedTransport: (() -> EncryptedDnsConfig?)? = null,
     private val onQuery: (domain: String, blocked: Boolean) -> Unit
 ) {
 
@@ -29,7 +33,8 @@ class DnsEngine(
         LinkedBlockingQueue(512),
         ThreadPoolExecutor.DiscardPolicy()
     ).apply { allowCoreThreadTimeOut(true) }
-    private val cache = ResponseCache(512, 180_000L)
+    private val cache = ResponseCache(1024)
+    private val encryptedClient = protectPlainSocket?.let { EncryptedDnsClient(it) }
 
     @Volatile private var reader: Thread? = null
     private var output: FileOutputStream? = null
@@ -56,7 +61,7 @@ class DnsEngine(
         while (running.get()) {
             val n = try {
                 input.read(buffer)
-            } catch (e: IOException) {
+            } catch (_: IOException) {
                 break
             }
             if (n <= 0) continue
@@ -103,14 +108,23 @@ class DnsEngine(
         val query = DnsPacket.parseQuery(payload, payload.size)
             ?: return forward(payload)
 
-        val listBlocked = matcher().isBlocked(query.name)
-        val dynamicBlocked = !listBlocked && (dynamicMdmBlocker?.invoke(query.name) == true)
-        val blocked = listBlocked || dynamicBlocked
+        val evaluation = domainEvaluator?.invoke(query.name)
+        val blocked = if (evaluation != null) {
+            when {
+                evaluation.allowedExplicitly -> false
+                evaluation.blocked -> true
+                else -> dynamicMdmBlocker?.invoke(query.name) == true
+            }
+        } else {
+            val listBlocked = matcher().isBlocked(query.name)
+            listBlocked || (dynamicMdmBlocker?.invoke(query.name) == true)
+        }
         onQuery(query.name, blocked)
 
         if (blocked) {
             if (GuardState.hasUiSubscribers()) GuardState.publish()
-            return DnsPacket.buildBlockResponse(query)
+            return DnsCore.buildNxdomain(payload, payload.size)
+                ?: DnsPacket.buildBlockResponse(query)
         }
 
         val key = query.name + "|" + query.qtype
@@ -122,15 +136,36 @@ class DnsEngine(
         }
 
         val response = forward(payload) ?: return DnsPacket.buildErrorResponse(query, DnsPacket.RCODE_SERVFAIL)
-        if (response.size > 12 && response[3].toInt() and 0x0F == 0) {
-            val anCount = DnsPacket.u16(response, 6)
-            if (anCount > 0) cache.put(key, response.copyOf())
+        if (response.size > 12 && (response[3].toInt() and 0x0F) == 0) {
+            val ttlSeconds = DnsCore.minTtl(response, response.size)
+            if (ttlSeconds > 0) {
+                cache.put(key, response.copyOf(), ttlSeconds.coerceIn(1, MAX_CACHE_TTL_SECONDS) * 1000L)
+            }
         }
         return response
     }
 
     private fun forward(payload: ByteArray): ByteArray? {
-        for (upstream in upstreams()) {
+        val config = encryptedTransport?.invoke()
+        if (encryptedClient != null && config != null) {
+            when (config.mode) {
+                DnsTransportMode.DOT -> {
+                    encryptedClient.queryDot(config.provider.dotHost, config.provider.dotIp, payload)?.let { return it }
+                    encryptedClient.queryDoh(config.provider.dohUrl, payload)?.let { return it }
+                }
+                DnsTransportMode.DOH -> {
+                    encryptedClient.queryDoh(config.provider.dohUrl, payload)?.let { return it }
+                    encryptedClient.queryDot(config.provider.dotHost, config.provider.dotIp, payload)?.let { return it }
+                }
+                DnsTransportMode.UDP -> Unit
+            }
+        }
+
+        val fallbackList = buildList {
+            addAll(upstreams())
+            config?.provider?.udpFallbackIps?.forEach { if (it !in this) add(it) }
+        }
+        for (upstream in fallbackList) {
             try {
                 DatagramSocket().use { socket ->
                     if (!protectSocket(socket)) return@use
@@ -167,8 +202,8 @@ class DnsEngine(
         }
     }
 
-    private class ResponseCache(private val max: Int, private val ttlMs: Long) {
-        private val map = object : LinkedHashMap<String, Entry>(64, 0.75f, true) {
+    private class ResponseCache(private val max: Int) {
+        private val map = object : LinkedHashMap<String, Entry>(128, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean = size > max
         }
 
@@ -185,8 +220,13 @@ class DnsEngine(
         }
 
         @Synchronized
-        fun put(key: String, bytes: ByteArray) {
+        fun put(key: String, bytes: ByteArray, ttlMs: Long) {
+            if (ttlMs <= 0L) return
             map[key] = Entry(bytes, System.currentTimeMillis() + ttlMs)
         }
+    }
+
+    companion object {
+        private const val MAX_CACHE_TTL_SECONDS = 3_600
     }
 }

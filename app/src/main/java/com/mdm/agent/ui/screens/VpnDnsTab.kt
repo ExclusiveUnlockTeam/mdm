@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Shield
@@ -40,6 +42,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,7 +67,11 @@ import com.mdm.agent.ui.theme.PgOk
 import com.mdm.agent.ui.theme.PgOkSoft
 import com.mdm.agent.ui.theme.PgOnAccent
 import com.mdm.agent.ui.theme.PgSurface
+import com.mdm.agent.vpn.CustomRules
 import com.mdm.agent.vpn.DnsConfigMode
+import com.mdm.agent.vpn.DnsListUpdater
+import com.mdm.agent.vpn.DnsTransportMode
+import com.mdm.agent.vpn.DnsUpstreamProvider
 import com.mdm.agent.vpn.GuardState
 import com.mdm.agent.vpn.MdmDnsLogStore
 import com.mdm.agent.vpn.MdmPackageDnsMonitor
@@ -88,6 +95,7 @@ fun CompactVpnDnsTopBar(
 
     var vpnMode by remember { mutableStateOf(prefs.vpnMode) }
     var dnsMode by remember { mutableStateOf(prefs.dnsConfigMode) }
+    var dnsTransport by remember { mutableStateOf(prefs.dnsTransportMode) }
     var manualDnsInput by remember { mutableStateOf(prefs.manualDnsServer) }
     var showDnsDialog by remember { mutableStateOf(false) }
     var isApplyingDns by remember { mutableStateOf(false) }
@@ -133,7 +141,7 @@ fun CompactVpnDnsTopBar(
 
     val vpnActive = guardSnapshot.active
     val dnsChipLabel = if (dnsMode == DnsConfigMode.AUTO) {
-        "DNS Auto"
+        "DNS ${dnsTransport.label}"
     } else {
         prefs.manualDnsServer.ifBlank { "DNS Manual" }
     }
@@ -181,7 +189,8 @@ fun CompactVpnDnsTopBar(
                             if (guardSnapshot.mode == VpnMode.APP_FIREWALL) {
                                 "Firewall · ${guardSnapshot.blockedAppsCount} app(s) aisladas"
                             } else {
-                                "DNS · ${guardSnapshot.queries} consultas · ${guardSnapshot.blocked} bloq."
+                                val modeTag = if (dnsMode == DnsConfigMode.AUTO) dnsTransport.label else "Manual"
+                                "$modeTag · ${guardSnapshot.queries} DNS · ${guardSnapshot.blocked} bloq."
                             }
                         } else if (vpnMode == VpnMode.APP_FIREWALL) {
                             "Modo Firewall por app listo"
@@ -207,6 +216,7 @@ fun CompactVpnDnsTopBar(
                         .clickable {
                             vpnMode = prefs.vpnMode
                             dnsMode = prefs.dnsConfigMode
+                            dnsTransport = prefs.dnsTransportMode
                             manualDnsInput = prefs.manualDnsServer
                             showDnsDialog = true
                         }
@@ -270,11 +280,44 @@ fun CompactVpnDnsTopBar(
     if (showDnsDialog) {
         var draftVpnMode by remember(showDnsDialog) { mutableStateOf(vpnMode) }
         var draftMode by remember(showDnsDialog) { mutableStateOf(dnsMode) }
+        var draftTransport by remember(showDnsDialog) { mutableStateOf(prefs.dnsTransportMode) }
+        var draftProvider by remember(showDnsDialog) { mutableStateOf(prefs.dnsProvider) }
         var draftManual by remember(showDnsDialog) { mutableStateOf(manualDnsInput) }
+        var draftCustomRules by remember(showDnsDialog) { mutableStateOf("") }
+        val draftListEnabled = remember(showDnsDialog) {
+            mutableStateMapOf<String, Boolean>().apply {
+                DnsListUpdater.CATALOG.forEach { spec ->
+                    put(spec.key, prefs.isDnsListEnabled(spec.key, spec.defaultEnabled))
+                }
+            }
+        }
+        val listSizesKb = remember(showDnsDialog) { mutableStateMapOf<String, Long>() }
+        val loadedCounts = remember(showDnsDialog) { mutableStateMapOf<String, Int>() }
+        var downloadingKey by remember(showDnsDialog) { mutableStateOf<String?>(null) }
+        var listStatusMsg by remember(showDnsDialog) { mutableStateOf<String?>(null) }
+        var listStatusIsError by remember(showDnsDialog) { mutableStateOf(false) }
         var errorMsg by remember(showDnsDialog) { mutableStateOf<String?>(null) }
 
+        LaunchedEffect(showDnsDialog) {
+            val loaded = withContext(Dispatchers.IO) {
+                val rulesText = repo.readCustomRulesText()
+                val sizes = DnsListUpdater.CATALOG.associate { it.key to DnsListUpdater.downloadedSizeKb(context, it.key) }
+                val counts = repo.hashedListCounts()
+                Triple(rulesText, sizes, counts)
+            }
+            draftCustomRules = loaded.first
+            listSizesKb.clear()
+            listSizesKb.putAll(loaded.second)
+            loadedCounts.clear()
+            loadedCounts.putAll(loaded.third)
+        }
+
+        val draftRuleCount = remember(draftCustomRules) {
+            CustomRules.parseText(draftCustomRules).size()
+        }
+
         AlertDialog(
-            onDismissRequest = { if (!isApplyingDns) showDnsDialog = false },
+            onDismissRequest = { if (!isApplyingDns && downloadingKey == null) showDnsDialog = false },
             title = {
                 Text(
                     text = "Configurar VPN y DNS",
@@ -283,7 +326,13 @@ fun CompactVpnDnsTopBar(
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Text(
                         text = "Modo VPN interna",
                         style = MaterialTheme.typography.labelMedium,
@@ -338,10 +387,11 @@ fun CompactVpnDnsTopBar(
                     }
 
                     if (draftMode == DnsConfigMode.AUTO) {
-                        Text(
-                            text = "Usa 1.1.1.1 / 9.9.9.9 con bloqueo automático activo en segundo plano para paquetes y DNS MDM / IT Admin.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = PgMuted
+                        DnsTransportAndProviderSection(
+                            selectedTransport = draftTransport,
+                            selectedProvider = draftProvider,
+                            onTransportChange = { draftTransport = it },
+                            onProviderChange = { draftProvider = it }
                         )
                     } else {
                         OutlinedTextField(
@@ -361,6 +411,53 @@ fun CompactVpnDnsTopBar(
                         )
                     }
 
+                    DnsCustomRulesSection(
+                        rulesText = draftCustomRules,
+                        activeRuleCount = draftRuleCount,
+                        onRulesTextChange = { draftCustomRules = it }
+                    )
+
+                    DnsBlocklistsSection(
+                        catalog = DnsListUpdater.CATALOG,
+                        enabledMap = draftListEnabled,
+                        sizeKbMap = listSizesKb,
+                        loadedCountsMap = loadedCounts,
+                        totalHashedDomains = guardSnapshot.hashedDomainsCount,
+                        downloadingKey = downloadingKey,
+                        statusMessage = listStatusMsg,
+                        statusIsError = listStatusIsError,
+                        onToggleList = { key, enabled ->
+                            draftListEnabled[key] = enabled
+                        },
+                        onDownloadList = { key ->
+                            scope.launch {
+                                downloadingKey = key
+                                listStatusMsg = null
+                                val result = withContext(Dispatchers.IO) {
+                                    val res = DnsListUpdater.download(context, key)
+                                    if (res.ok) {
+                                        prefs.setDnsListEnabled(key, true)
+                                        repo.reload()
+                                        MdmVpnService.rebuildIfActive(context)
+                                    }
+                                    val sizeKb = DnsListUpdater.downloadedSizeKb(context, key)
+                                    val counts = repo.hashedListCounts()
+                                    Triple(res, sizeKb, counts)
+                                }
+                                downloadingKey = null
+                                val dlResult = result.first
+                                listStatusMsg = dlResult.message
+                                listStatusIsError = !dlResult.ok
+                                if (dlResult.ok) {
+                                    draftListEnabled[key] = true
+                                    listSizesKb[key] = result.second
+                                    loadedCounts.clear()
+                                    loadedCounts.putAll(result.third)
+                                }
+                            }
+                        }
+                    )
+
                     if (!errorMsg.isNullOrBlank()) {
                         Text(
                             text = errorMsg.orEmpty(),
@@ -372,7 +469,7 @@ fun CompactVpnDnsTopBar(
             },
             confirmButton = {
                 Button(
-                    enabled = !isApplyingDns,
+                    enabled = !isApplyingDns && downloadingKey == null,
                     onClick = {
                         scope.launch {
                             isApplyingDns = true
@@ -382,7 +479,20 @@ fun CompactVpnDnsTopBar(
                                 } else {
                                     controller.applyManualDns(draftManual)
                                 }
-                                if (dnsResult.first && prefs.vpnMode != draftVpnMode) {
+                                if (dnsResult.first) {
+                                    prefs.dnsTransportMode = draftTransport
+                                    prefs.dnsProvider = draftProvider
+                                    if (draftMode == DnsConfigMode.AUTO) {
+                                        prefs.upstreamDnsPrimary = draftProvider.udpFallbackIps.first()
+                                        prefs.upstreamDnsSecondary = draftProvider.udpFallbackIps.getOrElse(1) { "9.9.9.9" }
+                                    }
+                                    DnsListUpdater.CATALOG.forEach { spec ->
+                                        prefs.setDnsListEnabled(
+                                            spec.key,
+                                            draftListEnabled[spec.key] ?: spec.defaultEnabled
+                                        )
+                                    }
+                                    repo.saveCustomRulesText(draftCustomRules)
                                     prefs.vpnMode = draftVpnMode
                                     MdmVpnService.rebuildIfActive(context)
                                 }
@@ -392,6 +502,7 @@ fun CompactVpnDnsTopBar(
                             if (result.first) {
                                 vpnMode = prefs.vpnMode
                                 dnsMode = prefs.dnsConfigMode
+                                dnsTransport = prefs.dnsTransportMode
                                 manualDnsInput = prefs.manualDnsServer
                                 showDnsDialog = false
                                 Toast.makeText(context, result.second, Toast.LENGTH_SHORT).show()
@@ -415,7 +526,7 @@ fun CompactVpnDnsTopBar(
             },
             dismissButton = {
                 TextButton(
-                    enabled = !isApplyingDns,
+                    enabled = !isApplyingDns && downloadingKey == null,
                     onClick = { showDnsDialog = false }
                 ) {
                     Text("Cancelar")

@@ -14,6 +14,8 @@ data class GuardSnapshot(
     val queries: Long = 0L,
     val blocked: Long = 0L,
     val blockedAppsCount: Int = 0,
+    val hashedDomainsCount: Int = 0,
+    val customRulesCount: Int = 0,
     val lastError: String? = null,
 )
 
@@ -26,6 +28,8 @@ object GuardState {
     @Volatile var mode: VpnMode = VpnMode.DNS_GUARD
     @Volatile var activeNetworkLabel: String = "Sin red"
     @Volatile var blockedAppsCount: Int = 0
+    @Volatile var hashedDomainsCount: Int = 0
+    @Volatile var customRulesCount: Int = 0
     @Volatile var lastError: String? = null
     @Volatile var startedAt: Long = 0L
     @Volatile private var lastQueryPublishAtMs: Long = 0L
@@ -52,6 +56,8 @@ object GuardState {
             queries = queries.get(),
             blocked = blocked.get(),
             blockedAppsCount = blockedAppsCount,
+            hashedDomainsCount = hashedDomainsCount,
+            customRulesCount = customRulesCount,
             lastError = lastError,
         )
     }

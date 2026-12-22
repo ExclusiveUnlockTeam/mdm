@@ -13,6 +13,12 @@ data class RemoteDnsSyncResult(
     val error: String? = null
 )
 
+data class DomainDecision(
+    val blocked: Boolean,
+    val allowedExplicitly: Boolean,
+    val source: String? = null
+)
+
 class BlocklistRepository(private val context: Context) {
 
     private val prefs = Prefs(context)
@@ -24,8 +30,15 @@ class BlocklistRepository(private val context: Context) {
     private val autoMdmBlockedFile = File(context.filesDir, "auto_mdm_blocked.txt")
     private val mdmAllowFile = File(context.filesDir, "mdm_allowlist.txt")
     private val adsDebloatBlockedFile = File(context.filesDir, "ads_debloat_blocked.txt")
+    private val customRulesFile = File(context.filesDir, "custom-rules.txt")
+
+    private val customRulesRef = java.util.concurrent.atomic.AtomicReference(CustomRules())
+    private val blocklistStoreRef = java.util.concurrent.atomic.AtomicReference(BlocklistStore())
+    @Volatile private var protectedHostsSnapshot: Set<String> = emptySet()
 
     @Volatile var remoteCount = 0; private set
+    val hashedDomainsCount: Int get() = blocklistStoreRef.get().totalDomains()
+    val customRulesCount: Int get() = customRulesRef.get().size()
 
     @Synchronized
     fun reload() {
@@ -45,15 +58,65 @@ class BlocklistRepository(private val context: Context) {
         blocked.addAll(adsDebloatBlocked)
 
         val protectedHosts = protectedServerHosts()
+        protectedHostsSnapshot = protectedHosts
         blocked.removeAll(protectedHosts)
         blocked.removeAll(mdmAllowed)
         allow.addAll(protectedHosts)
         allow.addAll(mdmAllowed)
 
+        val loadedCustom = CustomRules.load(customRulesFile)
+        customRulesRef.set(loadedCustom)
+
+        val nextStore = BlocklistStore()
+        DnsListUpdater.CATALOG.forEach { spec ->
+            if (prefs.isDnsListEnabled(spec.key, spec.defaultEnabled)) {
+                val file = DnsListUpdater.listFile(context, spec.key)
+                if (file.isFile) {
+                    nextStore.loadFile(spec.key, file)
+                }
+            }
+        }
+        blocklistStoreRef.set(nextStore)
+
         remoteCount = autoMdmBlocked.size
         matcher.load(blocked, allow)
+        GuardState.hashedDomainsCount = nextStore.totalDomains()
+        GuardState.customRulesCount = loadedCustom.size()
         GuardState.publish()
     }
+
+    fun evaluateDomain(host: String): DomainDecision {
+        val norm = DomainMatcher.normalize(host) ?: return DomainDecision(blocked = false, allowedExplicitly = false)
+        if (MdmDnsThreatPolicy.isProtectedHost(norm, protectedHostsSnapshot)) {
+            return DomainDecision(blocked = false, allowedExplicitly = true, source = "protected")
+        }
+        when (customRulesRef.get().verdict(norm)) {
+            CustomRules.Verdict.ALLOW -> return DomainDecision(blocked = false, allowedExplicitly = true, source = "custom")
+            CustomRules.Verdict.BLOCK -> return DomainDecision(blocked = true, allowedExplicitly = false, source = "custom")
+            CustomRules.Verdict.NONE -> Unit
+        }
+        if (matcher.isBlocked(norm)) {
+            return DomainDecision(blocked = true, allowedExplicitly = false, source = "mdm")
+        }
+        val hashedList = blocklistStoreRef.get().blockingList(norm)
+        if (hashedList != null) {
+            return DomainDecision(blocked = true, allowedExplicitly = false, source = hashedList)
+        }
+        return DomainDecision(blocked = false, allowedExplicitly = false)
+    }
+
+    fun readCustomRulesText(): String = runCatching {
+        if (customRulesFile.isFile) customRulesFile.readText(Charsets.UTF_8) else ""
+    }.getOrDefault("")
+
+    @Synchronized
+    fun saveCustomRulesText(text: String): Int {
+        CustomRules.saveText(customRulesFile, text)
+        reload()
+        return customRulesRef.get().size()
+    }
+
+    fun hashedListCounts(): Map<String, Int> = blocklistStoreRef.get().listCounts()
 
     private fun protectedServerHosts(): Set<String> {
         val out = HashSet<String>()
@@ -67,7 +130,7 @@ class BlocklistRepository(private val context: Context) {
         return out
     }
 
-    fun isBlocked(host: String): Boolean = matcher.isBlocked(host)
+    fun isBlocked(host: String): Boolean = evaluateDomain(host).blocked
 
     fun protectedServerHostsSet(): Set<String> = protectedServerHosts()
 

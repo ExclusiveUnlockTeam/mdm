@@ -224,6 +224,18 @@ class MdmVpnService : VpnService() {
                             false
                         }
                     },
+                    domainEvaluator = { domain -> repo.evaluateDomain(domain) },
+                    protectPlainSocket = { sock -> protect(sock) },
+                    encryptedTransport = {
+                        if (prefs.dnsConfigMode == DnsConfigMode.MANUAL) {
+                            null
+                        } else {
+                            EncryptedDnsConfig(
+                                mode = prefs.dnsTransportMode,
+                                provider = prefs.dnsProvider
+                            )
+                        }
+                    },
                     onQuery = { domain, blocked ->
                         GuardState.queries.incrementAndGet()
                         if (blocked) {

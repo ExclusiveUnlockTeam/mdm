@@ -284,6 +284,21 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean("adb_keep_enabled_by_admin", false)
         set(value) { prefs.edit().putBoolean("adb_keep_enabled_by_admin", value).commit() }
 
+    var dnsTransportMode: DnsTransportMode
+        get() = DnsTransportMode.fromKey(prefs.getString("dns_transport_mode", DnsTransportMode.DOH.key))
+        set(value) { prefs.edit().putString("dns_transport_mode", value.key).commit() }
+
+    var dnsProvider: DnsUpstreamProvider
+        get() = DnsUpstreamProvider.fromKey(prefs.getString("dns_provider", DnsUpstreamProvider.CLOUDFLARE.key))
+        set(value) { prefs.edit().putString("dns_provider", value.key).commit() }
+
+    fun isDnsListEnabled(key: String, defaultEnabled: Boolean = false): Boolean =
+        prefs.getBoolean("dns_list_enabled_$key", defaultEnabled)
+
+    fun setDnsListEnabled(key: String, enabled: Boolean) {
+        prefs.edit().putBoolean("dns_list_enabled_$key", enabled).commit()
+    }
+
     companion object {
         const val DEFAULT_REMOTE_DNS_URL = "https://exclusiveunlock.xyz/storage/dns.json"
     }
