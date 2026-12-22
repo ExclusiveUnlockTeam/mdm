@@ -1,6 +1,10 @@
 package com.mdm.agent.ui.screens
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,6 +35,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -128,7 +133,29 @@ fun AppNetworkFirewallTab(
     var pendingCoreConfirm by remember { mutableStateOf<Pair<ManagedAppRule, BlacklistAction?>?>(null) }
     var pendingForceStopCoreApp by remember { mutableStateOf<ManagedAppRule?>(null) }
     var pendingClearCacheApp by remember { mutableStateOf<ManagedAppRule?>(null) }
+    var pendingUninstallApp by remember { mutableStateOf<ManagedAppRule?>(null) }
     var pendingBulkAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+
+    androidx.compose.runtime.DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action == Intent.ACTION_PACKAGE_REMOVED) {
+                    val replacing = intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
+                    if (!replacing) refreshTick++
+                }
+            }
+        }
+        val filter = IntentFilter(Intent.ACTION_PACKAGE_REMOVED).apply {
+            addDataScheme("package")
+        }
+        androidx.core.content.ContextCompat.registerReceiver(
+            context,
+            receiver,
+            filter,
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
 
     LaunchedEffect(refreshTick) {
         loadingApps = true
@@ -747,6 +774,9 @@ fun AppNetworkFirewallTab(
                     onClearCache = {
                         pendingClearCacheApp = app
                     },
+                    onUninstall = {
+                        pendingUninstallApp = app
+                    },
                     onQuickFullBlock = {
                         if (app.isProtectedCore) {
                             pendingCoreConfirm = app to null
@@ -877,6 +907,46 @@ fun AppNetworkFirewallTab(
             },
             dismissButton = {
                 TextButton(onClick = { pendingClearCacheApp = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    pendingUninstallApp?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingUninstallApp = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = null,
+                    tint = PgDanger
+                )
+            },
+            title = { Text("Desinstalar aplicación") },
+            text = {
+                val modeNote = if (isDeviceOwner) {
+                    "Se desinstalará de forma directa mediante Device Owner."
+                } else {
+                    "Se abrirá el diálogo de desinstalación de Android."
+                }
+                val coreNote = if (target.isProtectedCore) "\n\nAdvertencia: es un paquete núcleo o el launcher principal." else ""
+                Text("¿Desinstalar ${target.label} (${target.packageName})?\n\n$modeNote$coreNote")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingUninstallApp = null
+                        runAction { controller.uninstallApp(target.packageName) }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PgDanger, contentColor = Color.White),
+                    modifier = Modifier.testTag("confirm_uninstall_button")
+                ) {
+                    Text("Desinstalar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingUninstallApp = null }) {
                     Text("Cancelar")
                 }
             }

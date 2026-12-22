@@ -4,7 +4,9 @@ import android.app.admin.DevicePolicyManager
 import android.app.admin.SystemUpdatePolicy
 import android.content.ComponentName
 import android.content.Context
+import android.app.PendingIntent
 import android.content.Intent
+import android.net.Uri
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.VpnService
@@ -593,6 +595,50 @@ class LocalPolicyController(private val context: Context) {
             false to (error.message ?: "Error al borrar caché/datos de $cleanPkg.")
         } finally {
             callbackExecutor.shutdown()
+        }
+    }
+
+    fun uninstallApp(packageName: String): Pair<Boolean, String> {
+        val cleanPkg = PackageSearchPolicy.normalizePackageInput(packageName)
+            ?: return false to "Package ID inválido."
+        if (cleanPkg == appContext.packageName) {
+            return false to "No puedes desinstalar el propio agente."
+        }
+        val appInfo = runCatching {
+            appContext.packageManager.getApplicationInfo(cleanPkg, 0)
+        }.getOrNull() ?: return false to "El paquete $cleanPkg no está instalado."
+
+        val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+        val isUpdatedSystem = (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+        if (isSystem && !isUpdatedSystem) {
+            return false to "Es una app de sistema; usa Ocultar o Suspender en su lugar."
+        }
+
+        return runCatching {
+            if (isDeviceOwner()) {
+                runCatching { dpm.setUninstallBlocked(admin, cleanPkg, false) }
+                val callbackIntent = Intent(appContext, UninstallResultReceiver::class.java).apply {
+                    putExtra(UninstallResultReceiver.EXTRA_PACKAGE_NAME, cleanPkg)
+                }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+                val pending = PendingIntent.getBroadcast(
+                    appContext,
+                    cleanPkg.hashCode(),
+                    callbackIntent,
+                    flags
+                )
+                appContext.packageManager.packageInstaller.uninstall(cleanPkg, pending.intentSender)
+                true to "Desinstalando $cleanPkg…"
+            } else {
+                val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$cleanPkg")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                appContext.startActivity(intent)
+                true to "Abriendo desinstalador para $cleanPkg."
+            }
+        }.getOrElse { error ->
+            false to (error.message ?: "No se pudo desinstalar $cleanPkg.")
         }
     }
 

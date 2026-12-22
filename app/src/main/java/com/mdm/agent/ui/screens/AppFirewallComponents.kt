@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SignalWifiOff
 import androidx.compose.material.icons.rounded.StopCircle
@@ -79,6 +80,7 @@ internal fun AppNetworkRuleCard(
     onBlacklistActionChange: (BlacklistAction) -> Unit,
     onForceStop: () -> Unit,
     onClearCache: () -> Unit,
+    onUninstall: () -> Unit = {},
     onQuickFullBlock: () -> Unit,
     onQuickRestore: () -> Unit
 ) {
@@ -324,6 +326,24 @@ internal fun AppNetworkRuleCard(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(if (isDeviceOwner) "Bloqueo total" else "Bloquear red", maxLines = 1)
                     }
+                }
+            }
+
+            if (!app.isSystemApp) {
+                OutlinedButton(
+                    enabled = enabled,
+                    onClick = onUninstall,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, PgDanger.copy(alpha = 0.55f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PgDanger),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("uninstall_${app.packageName}")
+                ) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Desinstalar", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
