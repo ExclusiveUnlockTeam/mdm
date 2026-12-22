@@ -25,6 +25,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -92,6 +94,8 @@ import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.sync.DeviceSyncManager
 import com.mdm.agent.sync.DeviceSyncService
 import androidx.compose.runtime.LaunchedEffect
+import com.mdm.agent.ui.components.BrandEnrollmentLoadingScreen
+import com.mdm.agent.ui.components.BrandLaunchSplashScreen
 import com.mdm.agent.ui.components.UnifiedPermissionsDialog
 import com.mdm.agent.ui.screens.AgentDashboardScreen
 import com.mdm.agent.ui.screens.AppsFirewallSubScreen
@@ -135,6 +139,8 @@ class KioskActivity : ComponentActivity() {
     private var batteryPercentState by mutableStateOf<Int?>(null)
     private var isSyncingState by mutableStateOf(false)
     private var isProvisioningState by mutableStateOf(false)
+    private var provisioningCompleteState by mutableStateOf(false)
+    private var showLaunchSplashState by mutableStateOf(true)
     private var provisioningErrorState by mutableStateOf<String?>(null)
     private var refreshTick by mutableIntStateOf(0)
 
@@ -192,6 +198,7 @@ class KioskActivity : ComponentActivity() {
         enableEdgeToEdge()
         autoLaunchPending = savedInstanceState?.getBoolean("auto_launch_pending", true) ?: true
         startupPermissionsRequested = savedInstanceState?.getBoolean("startup_permissions_requested", false) ?: false
+        val splashAlreadyShown = savedInstanceState?.getBoolean("launch_splash_shown", false) ?: false
         storage = SecureStorage(this)
         prefs = Prefs(this)
         prefs.resetStaleCuratedLauncherOnce()
@@ -199,6 +206,7 @@ class KioskActivity : ComponentActivity() {
         policyManager = PolicyManager(this)
         enrollmentManager = EnrollmentManager(this)
         val homeRequested = intent?.hasCategory(Intent.CATEGORY_HOME) == true
+        showLaunchSplashState = !splashAlreadyShown && !homeRequested
         if (!homeRequested) {
             policyManager.resumeKiosk()
         }
@@ -239,18 +247,19 @@ class KioskActivity : ComponentActivity() {
 
         if (!storage.hasEnrollment() && ProvisioningExtrasStore.load(this) != null) {
             isProvisioningState = true
+            provisioningCompleteState = false
             provisioningErrorState = null
+            showLaunchSplashState = false
             thread {
                 try {
                     ProvisioningRunner.runIfNeeded(this)
                     runOnUiThread {
-                        isProvisioningState = false
-                        render()
-                        scheduleStartupPermissionCheck()
+                        provisioningCompleteState = true
                     }
                 } catch (e: Exception) {
                     runOnUiThread {
                         isProvisioningState = false
+                        provisioningCompleteState = false
                         provisioningErrorState = MyMDMApi.cleanExceptionMessage(e, "Error en aprovisionamiento")
                         render()
                     }
@@ -315,6 +324,7 @@ class KioskActivity : ComponentActivity() {
             }
         }
 
+        Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -559,6 +569,30 @@ class KioskActivity : ComponentActivity() {
                         )
                     }
                 }
+            }
+        }
+
+            if (isProvisioningState) {
+                BrandEnrollmentLoadingScreen(
+                    isComplete = provisioningCompleteState,
+                    statusText = "Enrolando dispositivo en MDM-EU…",
+                    onReachedHundred = {
+                        isProvisioningState = false
+                        provisioningCompleteState = false
+                        render()
+                        scheduleStartupPermissionCheck()
+                    }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showLaunchSplashState && !isProvisioningState,
+                exit = fadeOut()
+            ) {
+                BrandLaunchSplashScreen(
+                    statusText = "Iniciando Exclusive Unlock…",
+                    onFinished = { showLaunchSplashState = false }
+                )
             }
         }
 
@@ -983,6 +1017,7 @@ class KioskActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("auto_launch_pending", autoLaunchPending)
         outState.putBoolean("startup_permissions_requested", startupPermissionsRequested)
+        outState.putBoolean("launch_splash_shown", !showLaunchSplashState)
         super.onSaveInstanceState(outState)
     }
 

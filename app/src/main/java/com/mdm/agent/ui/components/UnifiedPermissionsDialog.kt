@@ -96,7 +96,7 @@ fun UnifiedPermissionsDialog(
                         .fillMaxWidth()
                         .background(
                             Brush.linearGradient(
-                                listOf(Color(0xFF0E1620), Color(0xFF0A49A8))
+                                com.mdm.agent.ui.theme.EuHeroGradient
                             )
                         )
                         .padding(20.dp)

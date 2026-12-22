@@ -88,13 +88,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val ConsoleDarkBg = Color(0xFF0D141D)
-private val ConsoleDarkCard = Color(0xFF131D2B)
-private val ConsolePromptColor = Color(0xFF5CE1E6)
-private val ConsoleTextColor = Color(0xFFE6EDF3)
-private val ConsoleMutedText = Color(0xFF8B99AB)
-private val ConsoleOkColor = Color(0xFF34D399)
-private val ConsoleErrorColor = Color(0xFFF87171)
+private val ConsoleDarkBg = Color(0xFF060A0F)
+private val ConsoleDarkCard = Color(0xFF0D131D)
+private val ConsolePromptColor = Color(0xFF00C2D1)
+private val ConsoleTextColor = Color(0xFFF1F5F9)
+private val ConsoleMutedText = Color(0xFF8FA3B8)
+private val ConsoleOkColor = Color(0xFF4CD964)
+private val ConsoleErrorColor = Color(0xFFFF6B6B)
 
 @Composable
 fun ConsoleAdbTab(
@@ -235,7 +235,7 @@ fun ConsoleAdbTab(
                     modifier = Modifier
                         .background(
                             Brush.linearGradient(
-                                listOf(Color(0xFF0E1620), Color(0xFF153459))
+                                com.mdm.agent.ui.theme.EuHeroGradient
                             )
                         )
                         .padding(18.dp),

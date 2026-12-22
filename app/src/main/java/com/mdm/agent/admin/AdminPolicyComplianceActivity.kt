@@ -38,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,16 +48,15 @@ import com.mdm.agent.console.AdbConsoleRunner
 import com.mdm.agent.enrollment.EnrollmentManager
 import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.sync.DeviceSyncService
+import com.mdm.agent.ui.components.BrandEnrollmentLoadingScreen
 import com.mdm.agent.ui.theme.MdmeuTheme
 import com.mdm.agent.ui.theme.PgAccent
-import com.mdm.agent.ui.theme.PgBg
 import com.mdm.agent.ui.theme.PgDanger
 import com.mdm.agent.ui.theme.PgDangerSoft
 import com.mdm.agent.ui.theme.PgLine
 import com.mdm.agent.ui.theme.PgOk
 import com.mdm.agent.ui.theme.PgOkSoft
 import com.mdm.agent.ui.theme.PgOnAccent
-import com.mdm.agent.ui.theme.PgSurface
 import com.mdm.agent.vpn.MdmPackageDnsMonitor
 import kotlin.concurrent.thread
 
@@ -92,171 +92,189 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
                         cancelEnrollmentAndFinish()
                     }
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(PgBg)
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Card(
-                        shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = PgSurface),
-                        border = BorderStroke(1.dp, PgLine),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 460.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Shield,
-                                contentDescription = null,
-                                tint = if (errorText != null) PgDanger else PgAccent,
-                                modifier = Modifier.size(36.dp)
-                            )
-                            Text(
-                                text = if (errorText != null) "Enrollment cancelado" else "Configuración MDM-EU",
-                                style = MaterialTheme.typography.titleLarge
-                            )
-                            if (isBusy) {
-                                CircularProgressIndicator(modifier = Modifier.size(30.dp))
-                            }
-                            Text(
-                                text = errorText ?: statusText,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (errorText != null) PgDanger else MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-
-                            if (errorText == null) {
-                                Surface(
-                                    color = PgBg,
-                                    shape = RoundedCornerShape(16.dp),
-                                    border = BorderStroke(1.dp, PgLine),
-                                    modifier = Modifier.fillMaxWidth()
+                if (errorText == null) {
+                    BrandEnrollmentLoadingScreen(
+                        isComplete = enrollmentReady,
+                        statusText = statusText,
+                        bottomContent = {
+                            Surface(
+                                color = Color(0xFF12161C),
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.dp, Color(0xFF232C36)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 440.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Terminal,
-                                                contentDescription = null,
-                                                tint = PgAccent,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                text = "Opción de depuración ADB",
-                                                style = MaterialTheme.typography.titleSmall
-                                            )
-                                        }
-                                        Text(
-                                            text = "Puedes activar ADB durante el enrollment o presionar SKIP para continuar.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        Icon(
+                                            imageVector = Icons.Rounded.Terminal,
+                                            contentDescription = null,
+                                            tint = Color(0xFF00D2B8),
+                                            modifier = Modifier.size(18.dp)
                                         )
+                                        Text(
+                                            text = "Opción de depuración ADB",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = Color.White
+                                        )
+                                    }
+                                    Text(
+                                        text = "Puedes activar ADB durante el enrollment o presionar SKIP para continuar.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFFB0BEC5)
+                                    )
 
-                                        if (adbStatusMessage != null) {
-                                            Surface(
-                                                color = PgOkSoft,
-                                                shape = RoundedCornerShape(10.dp),
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Text(
-                                                    text = adbStatusMessage!!,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = PgOk,
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                                )
-                                            }
-                                        }
-                                        if (adbErrorMessage != null) {
-                                            Surface(
-                                                color = PgDangerSoft,
-                                                shape = RoundedCornerShape(10.dp),
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Text(
-                                                    text = adbErrorMessage!!,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = PgDanger,
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                                )
-                                            }
-                                        }
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    if (adbStatusMessage != null) {
+                                        Surface(
+                                            color = PgOkSoft,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Button(
-                                                onClick = { enableAdbAndContinue() },
-                                                enabled = !adbEnabled,
-                                                shape = RoundedCornerShape(12.dp),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .minimumInteractiveComponentSize()
-                                                    .testTag("compliance_enable_adb_button")
-                                            ) {
-                                                Text(
-                                                    text = "ENABLE ADB",
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            OutlinedButton(
-                                                onClick = { skipAdbAndContinue() },
-                                                shape = RoundedCornerShape(12.dp),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .minimumInteractiveComponentSize()
-                                                    .testTag("compliance_skip_adb_button")
-                                            ) {
-                                                Text(
-                                                    text = "SKIP",
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
+                                            Text(
+                                                text = adbStatusMessage!!,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = PgOk,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                    if (adbErrorMessage != null) {
+                                        Surface(
+                                            color = PgDangerSoft,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = adbErrorMessage!!,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = PgDanger,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Button(
+                                            onClick = { enableAdbAndContinue() },
+                                            enabled = !adbEnabled,
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = PgAccent,
+                                                contentColor = PgOnAccent
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("compliance_enable_adb_button")
+                                        ) {
+                                            Text(
+                                                text = "ENABLE ADB",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = { skipAdbAndContinue() },
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, Color(0xFF34414F)),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                contentColor = Color.White
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("compliance_skip_adb_button")
+                                        ) {
+                                            Text(
+                                                text = "SKIP",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
                                 }
                             }
-
-                            if (!isBusy && errorText != null) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Button(
-                                    onClick = { cancelEnrollmentAndFinish() },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = PgDanger,
-                                        contentColor = PgOnAccent
-                                    ),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("compliance_cancel_enrollment_button")
-                                ) {
-                                    Text("Cancelar enrollment")
-                                }
-                                if (canRetry) {
-                                    OutlinedButton(
-                                        onClick = { enroll() },
+                        }
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black)
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Card(
+                            shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF12161C)),
+                            border = BorderStroke(1.dp, PgLine.copy(alpha = 0.25f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 460.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shield,
+                                    contentDescription = null,
+                                    tint = PgDanger,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                                Text(
+                                    text = "Enrollment cancelado",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = errorText.orEmpty(),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = PgDanger,
+                                    textAlign = TextAlign.Center
+                                )
+                                if (!isBusy) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Button(
+                                        onClick = { cancelEnrollmentAndFinish() },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = PgDanger,
+                                            contentColor = PgOnAccent
+                                        ),
                                         shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .minimumInteractiveComponentSize()
-                                            .testTag("compliance_retry_enrollment_button")
+                                            .testTag("compliance_cancel_enrollment_button")
                                     ) {
-                                        Text("Reintentar conexión")
+                                        Text("Cancelar enrollment")
+                                    }
+                                    if (canRetry) {
+                                        OutlinedButton(
+                                            onClick = { enroll() },
+                                            shape = RoundedCornerShape(14.dp),
+                                            border = BorderStroke(1.dp, Color(0xFF34414F)),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                contentColor = Color.White
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("compliance_retry_enrollment_button")
+                                        ) {
+                                            Text("Reintentar conexión")
+                                        }
                                     }
                                 }
                             }

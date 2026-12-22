@@ -169,7 +169,7 @@ fun RestrictionsTab(
                     modifier = Modifier
                         .background(
                             Brush.linearGradient(
-                                listOf(Color(0xFF0E1620), Color(0xFF0A3A82))
+                                com.mdm.agent.ui.theme.EuHeroGradient
                             )
                         )
                         .padding(18.dp),

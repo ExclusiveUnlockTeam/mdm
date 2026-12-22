@@ -210,34 +210,50 @@ class AdminActivity : ComponentActivity() {
                     .background(Brush.horizontalGradient(brandStyle.headerGradient))
                     .windowInsetsPadding(WindowInsets.statusBars)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = { finish() },
-                        modifier = Modifier.minimumInteractiveComponentSize()
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Volver",
-                            tint = PgOnAccent
-                        )
+                        IconButton(
+                            onClick = { finish() },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Volver",
+                                tint = PgOnAccent
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (selectedAdminTab == TAB_HIDDEN_APPS) "Sección Apps" else "Mantenimiento Exclusive Unlock",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = PgOnAccent
+                            )
+                            Text(
+                                text = "Agente ${BuildConfig.VERSION_NAME} · build ${BuildConfig.VERSION_CODE}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = PgOnAccentMuted
+                            )
+                        }
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (selectedAdminTab == TAB_HIDDEN_APPS) "Sección Apps" else "Mantenimiento MDM-EU",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = PgOnAccent
-                        )
-                        Text(
-                            text = "Agente ${BuildConfig.VERSION_NAME} · build ${BuildConfig.VERSION_CODE}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = PgOnAccentMuted
-                        )
-                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        com.mdm.agent.ui.theme.EuGradientGreen,
+                                        com.mdm.agent.ui.theme.EuGradientTeal,
+                                        com.mdm.agent.ui.theme.EuGradientBlue
+                                    )
+                                )
+                            )
+                    )
                 }
             }
 

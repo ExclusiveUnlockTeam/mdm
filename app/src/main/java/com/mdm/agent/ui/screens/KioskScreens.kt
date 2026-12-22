@@ -106,6 +106,9 @@ import com.mdm.agent.ui.components.BrandLauncherAppTile
 import com.mdm.agent.ui.components.BrandLauncherDock
 import com.mdm.agent.ui.components.BrandLauncherEntry
 import com.mdm.agent.ui.components.EnrollmentCard
+import com.mdm.agent.ui.theme.EuGradientBlue
+import com.mdm.agent.ui.theme.EuGradientGreen
+import com.mdm.agent.ui.theme.EuGradientTeal
 import com.mdm.agent.ui.theme.JetBrainsMonoFamily
 import com.mdm.agent.ui.theme.LocalBrandStyle
 import com.mdm.agent.ui.theme.PgAccent
@@ -162,37 +165,33 @@ fun KioskTopHeader(
             .background(Brush.horizontalGradient(brandStyle.headerGradient))
             .windowInsetsPadding(WindowInsets.statusBars)
     ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                color = Color.White.copy(alpha = 0.14f),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.size(36.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_mymdm_logo),
-                        contentDescription = "Logo MDM-EU",
-                        tint = PgOnAccent,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(10.dp))
+            Image(
+                painter = painterResource(id = R.drawable.exclusive_unlock_logo),
+                contentDescription = "Exclusive Unlock",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .height(32.dp)
+                    .width(96.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
+                val orgLabel = organizationName.ifBlank { "Exclusive Unlock" }
                 Text(
-                    text = "MDM-EU",
-                    style = MaterialTheme.typography.titleMedium,
+                    text = orgLabel,
+                    style = MaterialTheme.typography.labelLarge,
                     color = PgOnAccent,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                val orgLabel = organizationName.ifBlank { "Sin organización" }
                 Text(
-                    text = "${BuildConfig.VERSION_NAME} · $orgLabel",
+                    text = BuildConfig.VERSION_NAME,
                     style = MaterialTheme.typography.labelSmall,
                     color = PgOnAccentMuted,
                     maxLines = 1,
@@ -334,6 +333,13 @@ fun KioskTopHeader(
                     }
                 }
             }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.dp)
+                .background(Brush.horizontalGradient(listOf(EuGradientGreen, EuGradientTeal, EuGradientBlue)))
+        )
         }
     }
 }

@@ -23,7 +23,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -34,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -42,19 +42,18 @@ import com.mdm.agent.console.AdbConsoleRunner
 import com.mdm.agent.enrollment.EnrollmentManager
 import com.mdm.agent.kiosk.KioskActivity
 import com.mdm.agent.storage.SecureStorage
+import com.mdm.agent.ui.components.BrandEnrollmentLoadingScreen
 import com.mdm.agent.ui.theme.MdmeuTheme
-import com.mdm.agent.ui.theme.PgAccent
-import com.mdm.agent.ui.theme.PgBg
 import com.mdm.agent.ui.theme.PgDanger
 import com.mdm.agent.ui.theme.PgLine
 import com.mdm.agent.ui.theme.PgOk
 import com.mdm.agent.ui.theme.PgOnAccent
-import com.mdm.agent.ui.theme.PgSurface
 import kotlin.concurrent.thread
 
 class ProvisioningActivity : ComponentActivity() {
     private var errorText by mutableStateOf<String?>(null)
     private var isBusy by mutableStateOf(true)
+    private var enrollmentComplete by mutableStateOf(false)
     private var adbEnabled by mutableStateOf(false)
     private var adbMessage by mutableStateOf<String?>(null)
 
@@ -73,52 +72,45 @@ class ProvisioningActivity : ComponentActivity() {
                         finish()
                     }
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(PgBg)
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Card(
-                        shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = PgSurface),
-                        border = BorderStroke(1.dp, PgLine),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 460.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Shield,
-                                contentDescription = null,
-                                tint = if (errorText != null) PgDanger else PgAccent,
-                                modifier = Modifier.size(36.dp)
-                            )
-                            Text(
-                                text = if (errorText != null) "Enrollment cancelado" else "Aprovisionamiento MDM-EU",
-                                style = MaterialTheme.typography.titleLarge
-                            )
-                            if (isBusy) {
-                                CircularProgressIndicator(modifier = Modifier.size(30.dp))
-                                Text(
-                                    text = "Validando inscripción en servidor…",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
+                if (errorText == null && (isBusy || enrollmentComplete)) {
+                    BrandEnrollmentLoadingScreen(
+                        isComplete = enrollmentComplete,
+                        statusText = if (enrollmentComplete) {
+                            "Inscripción completada"
+                        } else {
+                            "Validando inscripción en servidor…"
+                        },
+                        onReachedHundred = {
+                            if (!isFinishing && !isDestroyed) {
+                                setResult(RESULT_OK)
+                                startActivity(
+                                    Intent(this, KioskActivity::class.java)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                                 )
+                                finish()
+                            }
+                        },
+                        bottomContent = {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 360.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 OutlinedButton(
                                     onClick = {
                                         val (ok, msg) = PolicyManager(this@ProvisioningActivity).enableAdbDuringEnrollment()
                                         adbEnabled = ok || AdbConsoleRunner.verifyAdbStatus(this@ProvisioningActivity).isReadyForAdb
                                         adbMessage = msg
                                     },
-                                    enabled = !adbEnabled,
+                                    enabled = !adbEnabled && !enrollmentComplete,
                                     shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, Color(0xFF2D3A48)),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        contentColor = Color.White,
+                                        disabledContentColor = Color(0xFF00E676)
+                                    ),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .minimumInteractiveComponentSize()
@@ -134,9 +126,43 @@ class ProvisioningActivity : ComponentActivity() {
                                         textAlign = TextAlign.Center
                                     )
                                 }
-                            } else if (errorText != null) {
+                            }
+                        }
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black)
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Card(
+                            shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF12161C)),
+                            border = BorderStroke(1.dp, PgLine.copy(alpha = 0.25f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 460.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shield,
+                                    contentDescription = null,
+                                    tint = PgDanger,
+                                    modifier = Modifier.size(36.dp)
+                                )
                                 Text(
-                                    text = errorText!!,
+                                    text = "Enrollment cancelado",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = errorText.orEmpty(),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = PgDanger,
                                     textAlign = TextAlign.Center
@@ -173,12 +199,8 @@ class ProvisioningActivity : ComponentActivity() {
                 }
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
-                        setResult(RESULT_OK)
-                        startActivity(
-                            Intent(this, KioskActivity::class.java)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                        )
-                        finish()
+                        isBusy = false
+                        enrollmentComplete = true
                     }
                 }
             } catch (e: Exception) {
@@ -188,6 +210,7 @@ class ProvisioningActivity : ComponentActivity() {
                     if (!isFinishing && !isDestroyed) {
                         setResult(RESULT_CANCELED)
                         isBusy = false
+                        enrollmentComplete = false
                         errorText = "$clean\n\nNo se aplicó ninguna configuración ni restricción en el equipo."
                     }
                 }

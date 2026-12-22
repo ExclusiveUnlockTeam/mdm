@@ -3,7 +3,7 @@ package com.mdm.agent.ui.theme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -23,19 +23,19 @@ fun MdmeuTheme(
 ) {
     val brandStyle = remember(brandFamily) { BrandVisualStyle.forBrand(brandFamily) }
     val colorScheme = remember(brandStyle) {
-        lightColorScheme(
-            primary = brandStyle.accentColor,
+        darkColorScheme(
+            primary = PgAccent,
             onPrimary = PgOnAccent,
-            primaryContainer = brandStyle.accentSoftColor,
-            onPrimaryContainer = brandStyle.accentColor,
-            secondary = PgMuted,
-            onSecondary = PgOnAccent,
+            primaryContainer = PgAccentSoft,
+            onPrimaryContainer = PgAccentCyan,
+            secondary = EuGradientTeal,
+            onSecondary = PgBg,
             secondaryContainer = PgKeyBg,
             onSecondaryContainer = PgInk,
-            tertiary = PgWarn,
-            onTertiary = PgOnAccent,
-            tertiaryContainer = PgWarnSoft,
-            onTertiaryContainer = PgWarn,
+            tertiary = PgOk,
+            onTertiary = PgBg,
+            tertiaryContainer = PgOkSoft,
+            onTertiaryContainer = PgOk,
             background = PgBg,
             onBackground = PgInk,
             surface = PgSurface,
@@ -45,7 +45,7 @@ fun MdmeuTheme(
             outline = PgLine,
             outlineVariant = PgLine,
             error = PgDanger,
-            onError = PgOnAccent,
+            onError = PgBg,
             errorContainer = PgDangerSoft,
             onErrorContainer = PgDanger
         )

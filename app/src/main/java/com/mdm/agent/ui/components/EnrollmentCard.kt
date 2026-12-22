@@ -97,8 +97,27 @@ fun EnrollmentCard(
     }
     var showToken by remember { mutableStateOf(false) }
     var isEnrolling by remember { mutableStateOf(false) }
+    var enrollComplete by remember { mutableStateOf(false) }
+    var pendingSuccessMessage by remember { mutableStateOf<String?>(null) }
     var tokenError by remember { mutableStateOf<String?>(null) }
     var resultBanner by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    if (isEnrolling) {
+        BrandEnrollmentLoadingDialog(
+            isComplete = enrollComplete,
+            statusText = if (enrollComplete) "Enrolamiento completado" else "Enrolando dispositivo…",
+            onReachedHundred = {
+                isEnrolling = false
+                enrollComplete = false
+                resultBanner = true to pendingSuccessMessage.orEmpty()
+                pendingSuccessMessage = null
+                parsedQrServerUrl = null
+                tokenInput = ""
+                tokenError = null
+                onEnrollmentChanged()
+            }
+        )
+    }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = PgSurface),
@@ -224,6 +243,8 @@ fun EnrollmentCard(
                 Button(
                     onClick = {
                         isEnrolling = true
+                        enrollComplete = false
+                        pendingSuccessMessage = null
                         resultBanner = null
                         scope.launch {
                             val res = withContext(Dispatchers.IO) {
@@ -233,16 +254,14 @@ fun EnrollmentCard(
                                     fromProvisioning = true
                                 )
                             }
-                            isEnrolling = false
                             when (res) {
                                 is EnrollmentResult.Success -> {
-                                    resultBanner = true to res.message
-                                    parsedQrServerUrl = null
-                                    tokenInput = ""
-                                    tokenError = null
-                                    onEnrollmentChanged()
+                                    pendingSuccessMessage = res.message
+                                    enrollComplete = true
                                 }
                                 is EnrollmentResult.Failure -> {
+                                    isEnrolling = false
+                                    enrollComplete = false
                                     resultBanner = false to res.message
                                 }
                             }
@@ -344,6 +363,8 @@ fun EnrollmentCard(
                         }
                         tokenError = null
                         isEnrolling = true
+                        enrollComplete = false
+                        pendingSuccessMessage = null
                         resultBanner = null
                         scope.launch {
                             val res = withContext(Dispatchers.IO) {
@@ -353,16 +374,14 @@ fun EnrollmentCard(
                                     fromProvisioning = fromQr
                                 )
                             }
-                            isEnrolling = false
                             when (res) {
                                 is EnrollmentResult.Success -> {
-                                    resultBanner = true to res.message
-                                    parsedQrServerUrl = null
-                                    tokenInput = ""
-                                    tokenError = null
-                                    onEnrollmentChanged()
+                                    pendingSuccessMessage = res.message
+                                    enrollComplete = true
                                 }
                                 is EnrollmentResult.Failure -> {
+                                    isEnrolling = false
+                                    enrollComplete = false
                                     resultBanner = false to res.message
                                 }
                             }
