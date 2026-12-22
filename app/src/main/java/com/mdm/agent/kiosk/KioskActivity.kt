@@ -101,8 +101,8 @@ import com.mdm.agent.ui.components.EnrollmentCard
 import com.mdm.agent.ui.components.UnifiedPermissionsDialog
 import com.mdm.agent.ui.screens.AgentDashboardScreen
 import com.mdm.agent.ui.screens.AppsFirewallSubScreen
-import com.mdm.agent.ui.screens.ConsoleAdbSubScreen
 import com.mdm.agent.ui.screens.CuratedHomeLauncherScreen
+import com.mdm.agent.ui.screens.DnsSubScreen
 import com.mdm.agent.ui.screens.KioskAppEntry
 import com.mdm.agent.ui.screens.KioskAppsListScreen
 import com.mdm.agent.ui.screens.KioskLauncherItem
@@ -155,7 +155,7 @@ class KioskActivity : ComponentActivity() {
 
     private var showUnifiedPermissionsDialog by mutableStateOf(false)
     private var showAppsSectionState by mutableStateOf(false)
-    private var showConsoleAdbState by mutableStateOf(false)
+    private var showDnsSectionState by mutableStateOf(false)
     private var showEnrollmentDialogState by mutableStateOf(false)
     private var showDashboardInLauncherMode by mutableStateOf(false)
     private var permissionBatchQueue by mutableStateOf<List<PermissionStep>>(emptyList())
@@ -352,19 +352,19 @@ class KioskActivity : ComponentActivity() {
                                 .putExtra(AdminActivity.EXTRA_OPEN_APPS, true)
                         )
                     } else {
-                        showConsoleAdbState = false
+                        showDnsSectionState = false
                         showAppsSectionState = true
                     }
                 },
-                onOpenConsoleAdb = {
+                onOpenDns = {
                     if (activeKiosk) {
                         startActivity(
                             Intent(this@KioskActivity, AdminActivity::class.java)
-                                .putExtra(AdminActivity.EXTRA_OPEN_CONSOLE_ADB, true)
+                                .putExtra(AdminActivity.EXTRA_OPEN_DNS, true)
                         )
                     } else {
                         showAppsSectionState = false
-                        showConsoleAdbState = true
+                        showDnsSectionState = true
                     }
                 },
                 onOpenEnrollment = {
@@ -373,7 +373,7 @@ class KioskActivity : ComponentActivity() {
                 onOpenDashboard = if (curatedLauncherEnabled && !activeKiosk && !showDashboardInLauncherMode) {
                     {
                         showAppsSectionState = false
-                        showConsoleAdbState = false
+                        showDnsSectionState = false
                         showDashboardInLauncherMode = true
                     }
                 } else {
@@ -400,10 +400,11 @@ class KioskActivity : ComponentActivity() {
                         )
                     }
 
-                    showConsoleAdbState && !activeKiosk -> {
-                        ConsoleAdbSubScreen(
-                            isDeviceOwner = isDeviceOwner,
-                            onBack = { showConsoleAdbState = false }
+                    showDnsSectionState && !activeKiosk -> {
+                        val controller = remember(this@KioskActivity) { LocalPolicyController(this@KioskActivity) }
+                        DnsSubScreen(
+                            controller = controller,
+                            onBack = { showDnsSectionState = false }
                         )
                     }
 
@@ -913,7 +914,7 @@ class KioskActivity : ComponentActivity() {
         }
         if (homeRequested && prefs.curatedLauncherEnabled) {
             showAppsSectionState = false
-            showConsoleAdbState = false
+            showDnsSectionState = false
             showDashboardInLauncherMode = false
         }
         render()

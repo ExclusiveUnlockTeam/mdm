@@ -45,7 +45,7 @@ import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.MoreVert
@@ -98,7 +98,7 @@ import com.mdm.agent.sync.DeviceSyncManager
 import com.mdm.agent.ui.components.AntiBypassCard
 import com.mdm.agent.ui.components.EnrollmentCard
 import com.mdm.agent.ui.screens.AppNetworkFirewallTab
-import com.mdm.agent.ui.screens.ConsoleAdbTab
+import com.mdm.agent.ui.screens.DnsSectionTab
 import com.mdm.agent.ui.screens.RestrictionsTab
 import com.mdm.agent.ui.screens.CompactVpnDnsTopBar
 import com.mdm.agent.vpn.Prefs
@@ -175,8 +175,8 @@ class AdminActivity : ComponentActivity() {
         AntiBypassManager.enforce(this, storage.policy())
         if (intent.getBooleanExtra(EXTRA_OPEN_APPS, false)) {
             selectedAdminTab = TAB_HIDDEN_APPS
-        } else if (intent.getBooleanExtra(EXTRA_OPEN_CONSOLE_ADB, false)) {
-            selectedAdminTab = TAB_CONSOLE_ADB
+        } else if (intent.getBooleanExtra(EXTRA_OPEN_DNS, false)) {
+            selectedAdminTab = TAB_DNS
         }
         if (storage.policy()?.adminPinHash.isNullOrBlank()) {
             maintenanceUnlocked = true
@@ -309,15 +309,17 @@ class AdminActivity : ComponentActivity() {
                 val isDeviceOwner = policyManager.isDeviceOwner()
                 val effectiveTab = if (!isDeviceOwner && selectedAdminTab == TAB_RESTRICTIONS) TAB_GENERAL else selectedAdminTab
                 Column(modifier = Modifier.weight(1f)) {
-                    CompactVpnDnsTopBar(
-                        controller = localController,
-                        onScanBlockedPackages = { refreshTick++ }
-                    )
+                    if (effectiveTab != TAB_DNS) {
+                        CompactVpnDnsTopBar(
+                            controller = localController,
+                            onScanBlockedPackages = { refreshTick++ }
+                        )
+                    }
                     Box(modifier = Modifier.weight(1f)) {
                         when (effectiveTab) {
                             TAB_GENERAL -> MaintenanceDashboardScreen(tick)
                             TAB_RESTRICTIONS -> RestrictionsTab(controller = localController)
-                            else -> ConsoleAdbTab(isDeviceOwner = isDeviceOwner)
+                            else -> DnsSectionTab(controller = localController)
                         }
                     }
                     NavigationBar(
@@ -329,7 +331,7 @@ class AdminActivity : ComponentActivity() {
                             if (isDeviceOwner) {
                                 add(Triple(TAB_RESTRICTIONS, "Restricciones", Icons.Rounded.Security))
                             }
-                            add(Triple(TAB_CONSOLE_ADB, "Console ADB", Icons.Rounded.Terminal))
+                            add(Triple(TAB_DNS, "DNS", Icons.Rounded.Dns))
                         }
                         tabs.forEach { (tabId, label, icon) ->
                             NavigationBarItem(
@@ -1118,10 +1120,10 @@ class AdminActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_OPEN_APPS = "open_apps_section"
-        const val EXTRA_OPEN_CONSOLE_ADB = "open_console_adb_section"
+        const val EXTRA_OPEN_DNS = "open_dns_section"
         private const val TAB_GENERAL = 0
         private const val TAB_RESTRICTIONS = 2
-        private const val TAB_CONSOLE_ADB = 3
+        private const val TAB_DNS = 3
         private const val TAB_HIDDEN_APPS = 99
         private const val REQUEST_NONE = 0
         private const val REQUEST_APP_DETAILS = 3002

@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
@@ -154,7 +155,7 @@ fun KioskTopHeader(
     onSyncClick: () -> Unit,
     onOpenMaintenance: () -> Unit,
     onOpenAppsFirewall: () -> Unit,
-    onOpenConsoleAdb: () -> Unit = {},
+    onOpenDns: () -> Unit = {},
     onOpenEnrollment: (() -> Unit)? = null,
     onOpenDashboard: (() -> Unit)? = null,
     onRequestExit: () -> Unit
@@ -306,13 +307,13 @@ fun KioskTopHeader(
                         modifier = Modifier.testTag("menu_apps_section_item")
                     )
                     DropdownMenuItem(
-                        text = { Text("Console ADB") },
-                        leadingIcon = { Icon(Icons.Rounded.Terminal, contentDescription = null) },
+                        text = { Text("Sección DNS") },
+                        leadingIcon = { Icon(Icons.Rounded.Dns, contentDescription = null) },
                         onClick = {
                             menuExpanded = false
-                            onOpenConsoleAdb()
+                            onOpenDns()
                         },
-                        modifier = Modifier.testTag("menu_console_adb_item")
+                        modifier = Modifier.testTag("menu_dns_section_item")
                     )
                     if (onOpenEnrollment != null) {
                         DropdownMenuItem(
@@ -365,7 +366,7 @@ private enum class DashboardTab(
 ) {
     HOME("Inicio", Icons.Rounded.Home),
     RESTRICTIONS("Restricciones", Icons.Rounded.Security),
-    CONSOLE_ADB("Console ADB", Icons.Rounded.Terminal)
+    DNS("DNS", Icons.Rounded.Dns)
 }
 
 @Composable
@@ -384,7 +385,7 @@ fun AgentDashboardScreen(
     val controller = remember(context) { LocalPolicyController(context) }
     val brandStyle = LocalBrandStyle.current
     val visibleTabs = remember(isDeviceOwner) {
-        if (isDeviceOwner) DashboardTab.entries else listOf(DashboardTab.HOME, DashboardTab.CONSOLE_ADB)
+        if (isDeviceOwner) DashboardTab.entries else listOf(DashboardTab.HOME, DashboardTab.DNS)
     }
     var selectedTab by remember { mutableStateOf(DashboardTab.HOME) }
     val activeTab = if (selectedTab in visibleTabs) selectedTab else DashboardTab.HOME
@@ -466,7 +467,7 @@ fun AgentDashboardScreen(
                     }
                 }
                 DashboardTab.RESTRICTIONS -> RestrictionsTab(controller = controller, modifier = contentModifier)
-                DashboardTab.CONSOLE_ADB -> ConsoleAdbTab(isDeviceOwner = isDeviceOwner, modifier = contentModifier)
+                DashboardTab.DNS -> DnsSectionTab(controller = controller, modifier = contentModifier)
             }
         }
 
@@ -494,13 +495,17 @@ fun AgentDashboardScreen(
                     }
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    CompactVpnDnsTopBar(controller = controller)
+                    if (activeTab != DashboardTab.DNS) {
+                        CompactVpnDnsTopBar(controller = controller)
+                    }
                     TabContent(Modifier.weight(1f))
                 }
             }
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
-                CompactVpnDnsTopBar(controller = controller)
+                if (activeTab != DashboardTab.DNS) {
+                    CompactVpnDnsTopBar(controller = controller)
+                }
                 TabContent(Modifier.weight(1f))
                 NavigationBar(
                     containerColor = PgSurface,
@@ -824,8 +829,8 @@ fun AppsFirewallSubScreen(
 }
 
 @Composable
-fun ConsoleAdbSubScreen(
-    isDeviceOwner: Boolean,
+fun DnsSubScreen(
+    controller: LocalPolicyController,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -851,7 +856,7 @@ fun ConsoleAdbSubScreen(
                     onClick = onBack,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .testTag("console_adb_back_button")
+                        .testTag("dns_section_back_button")
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -859,15 +864,16 @@ fun ConsoleAdbSubScreen(
                     )
                 }
                 Text(
-                    text = "Console ADB",
+                    text = "Sección DNS",
                     style = MaterialTheme.typography.titleMedium
                 )
             }
         }
-        ConsoleAdbTab(
-            isDeviceOwner = isDeviceOwner,
+        DnsSectionTab(
+            controller = controller,
             modifier = Modifier.weight(1f)
         )
     }
 }
+
 
