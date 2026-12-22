@@ -47,11 +47,16 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -61,6 +66,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -129,6 +135,7 @@ class AdminActivity : ComponentActivity() {
     private var isSyncing by mutableStateOf(false)
     private var isCheckingUpdate by mutableStateOf(false)
     private var selectedAdminTab by mutableIntStateOf(0)
+    private var showEnrollmentDialog by mutableStateOf(false)
     private var permissionBatchQueue by mutableStateOf<List<PermissionStep>>(emptyList())
     private var isBatchPermissionFlow by mutableStateOf(false)
 
@@ -239,6 +246,37 @@ class AdminActivity : ComponentActivity() {
                                 color = PgOnAccentMuted
                             )
                         }
+                        if (maintenanceUnlocked) {
+                            var menuExpanded by remember { mutableStateOf(false) }
+                            Box {
+                                IconButton(
+                                    onClick = { menuExpanded = true },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("admin_header_options_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = "Opciones",
+                                        tint = PgOnAccent
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = menuExpanded,
+                                    onDismissRequest = { menuExpanded = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (storage.hasEnrollment()) "Enrollment (Vinculado)" else "Enrollment") },
+                                        leadingIcon = { Icon(Icons.Rounded.CloudQueue, contentDescription = null) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            showEnrollmentDialog = true
+                                        },
+                                        modifier = Modifier.testTag("admin_menu_enrollment_item")
+                                    )
+                                }
+                            }
+                        }
                     }
                     Box(
                         modifier = Modifier
@@ -312,6 +350,33 @@ class AdminActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+
+        if (showEnrollmentDialog) {
+            val record = enrollmentManager.currentRecord()
+            AlertDialog(
+                onDismissRequest = { showEnrollmentDialog = false },
+                containerColor = PgSurface,
+                title = { Text("Enrollment") },
+                text = {
+                    EnrollmentCard(
+                        record = record,
+                        onEnrollmentChanged = {
+                            refreshTick++
+                            KioskActivity.refreshCurrent()
+                            showEnrollmentDialog = false
+                        }
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = { showEnrollmentDialog = false },
+                        modifier = Modifier.testTag("admin_close_enrollment_dialog_button")
+                    ) {
+                        Text("Cerrar")
+                    }
+                }
+            )
         }
     }
 
@@ -524,17 +589,6 @@ class AdminActivity : ComponentActivity() {
                         )
                     }
                 }
-            }
-
-            item {
-                EnrollmentCard(
-                    record = record,
-                    onEnrollmentChanged = {
-                        refreshTick++
-                        KioskActivity.refreshCurrent()
-                    },
-                    modifier = Modifier.widthIn(max = 640.dp)
-                )
             }
 
             item {

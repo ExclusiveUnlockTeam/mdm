@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Home
@@ -100,11 +101,13 @@ import com.mdm.agent.R
 import com.mdm.agent.api.models.LibraryItem
 import com.mdm.agent.api.models.Policy
 import com.mdm.agent.enrollment.EnrollmentRecord
+import com.mdm.agent.admin.ProvisioningExtrasStore
 import com.mdm.agent.ui.components.AppIconImage
 import com.mdm.agent.ui.components.BrandClockHeroWidget
 import com.mdm.agent.ui.components.BrandLauncherAppTile
 import com.mdm.agent.ui.components.BrandLauncherDock
 import com.mdm.agent.ui.components.BrandLauncherEntry
+import com.mdm.agent.ui.components.DeviceTelemetryCard
 import com.mdm.agent.ui.components.EnrollmentCard
 import com.mdm.agent.ui.theme.EuGradientBlue
 import com.mdm.agent.ui.theme.EuGradientGreen
@@ -152,6 +155,7 @@ fun KioskTopHeader(
     onOpenMaintenance: () -> Unit,
     onOpenAppsFirewall: () -> Unit,
     onOpenConsoleAdb: () -> Unit = {},
+    onOpenEnrollment: (() -> Unit)? = null,
     onOpenDashboard: (() -> Unit)? = null,
     onRequestExit: () -> Unit
 ) {
@@ -310,6 +314,17 @@ fun KioskTopHeader(
                         },
                         modifier = Modifier.testTag("menu_console_adb_item")
                     )
+                    if (onOpenEnrollment != null) {
+                        DropdownMenuItem(
+                            text = { Text(if (hasEnrollment) "Enrollment (Vinculado)" else "Enrollment") },
+                            leadingIcon = { Icon(Icons.Rounded.CloudQueue, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenEnrollment()
+                            },
+                            modifier = Modifier.testTag("menu_enrollment_item")
+                        )
+                    }
                     if (!kioskActive && onOpenDashboard != null) {
                         DropdownMenuItem(
                             text = { Text("Panel MDM-EU") },
@@ -393,93 +408,14 @@ fun AgentDashboardScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         item {
-                            Card(
-                                shape = RoundedCornerShape(brandStyle.cardCorner),
-                                colors = CardDefaults.cardColors(containerColor = brandStyle.accentColor),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .widthIn(max = 640.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .background(Brush.linearGradient(brandStyle.headerGradient))
-                                        .padding(18.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = statusTitle,
-                                                style = MaterialTheme.typography.titleLarge,
-                                                color = PgOnAccent
-                                            )
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text(
-                                                text = statusSubtitle,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = PgOnAccentMuted
-                                            )
-                                        }
-                                        Icon(
-                                            imageVector = Icons.Rounded.Shield,
-                                            contentDescription = null,
-                                            tint = PgOnAccent,
-                                            modifier = Modifier.size(30.dp)
-                                        )
-                                    }
-
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Surface(
-                                            color = Color.White.copy(alpha = 0.18f),
-                                            shape = RoundedCornerShape(999.dp)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (isDeviceOwner) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
-                                                    contentDescription = null,
-                                                    tint = PgOnAccent,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text(
-                                                    text = if (isDeviceOwner) "Device Owner activo" else "Modo Sin Admin",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = PgOnAccent
-                                                )
-                                            }
-                                        }
-
-                                        Surface(
-                                            color = Color.White.copy(alpha = 0.14f),
-                                            shape = RoundedCornerShape(999.dp)
-                                        ) {
-                                            Text(
-                                                text = if (guardSnapshot.active) "VPN ${guardSnapshot.mode.label}" else "${brandStyle.uiName} · v${BuildConfig.VERSION_NAME}",
-                                                fontFamily = JetBrainsMonoFamily,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = PgOnAccent,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                            )
-                                        }
-                                    }
-                                }
+                            val hasPendingQr = remember(context, enrollmentRecord) {
+                                enrollmentRecord == null && ProvisioningExtrasStore.load(context) != null
                             }
-                        }
-
-                        item {
-                            EnrollmentCard(
-                                record = enrollmentRecord,
-                                onEnrollmentChanged = onEnrollmentChanged,
+                            DeviceTelemetryCard(
+                                enrollmentRecord = enrollmentRecord,
+                                isDeviceOwner = isDeviceOwner,
+                                hasPendingQr = hasPendingQr,
+                                vpnActive = guardSnapshot.active,
                                 modifier = Modifier.widthIn(max = 640.dp)
                             )
                         }

@@ -68,6 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -96,6 +97,7 @@ import com.mdm.agent.sync.DeviceSyncService
 import androidx.compose.runtime.LaunchedEffect
 import com.mdm.agent.ui.components.BrandEnrollmentLoadingScreen
 import com.mdm.agent.ui.components.BrandLaunchSplashScreen
+import com.mdm.agent.ui.components.EnrollmentCard
 import com.mdm.agent.ui.components.UnifiedPermissionsDialog
 import com.mdm.agent.ui.screens.AgentDashboardScreen
 import com.mdm.agent.ui.screens.AppsFirewallSubScreen
@@ -154,6 +156,7 @@ class KioskActivity : ComponentActivity() {
     private var showUnifiedPermissionsDialog by mutableStateOf(false)
     private var showAppsSectionState by mutableStateOf(false)
     private var showConsoleAdbState by mutableStateOf(false)
+    private var showEnrollmentDialogState by mutableStateOf(false)
     private var showDashboardInLauncherMode by mutableStateOf(false)
     private var permissionBatchQueue by mutableStateOf<List<PermissionStep>>(emptyList())
     private var isBatchPermissionFlow by mutableStateOf(false)
@@ -363,6 +366,9 @@ class KioskActivity : ComponentActivity() {
                         showAppsSectionState = false
                         showConsoleAdbState = true
                     }
+                },
+                onOpenEnrollment = {
+                    showEnrollmentDialogState = true
                 },
                 onOpenDashboard = if (curatedLauncherEnabled && !activeKiosk && !showDashboardInLauncherMode) {
                     {
@@ -679,6 +685,32 @@ class KioskActivity : ComponentActivity() {
                 text = { Text("Configura un PIN de mantenimiento desde el panel de MDM-EU para poder salir del kiosco.") },
                 confirmButton = {
                     TextButton(onClick = { showMissingPinDialog = false }) { Text("OK") }
+                }
+            )
+        }
+
+        if (showEnrollmentDialogState) {
+            ComposeAlertDialog(
+                onDismissRequest = { showEnrollmentDialogState = false },
+                containerColor = PgSurface,
+                title = { Text("Enrollment") },
+                text = {
+                    EnrollmentCard(
+                        record = record,
+                        onEnrollmentChanged = {
+                            renderedPolicy = null
+                            render()
+                            showEnrollmentDialogState = false
+                        }
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = { showEnrollmentDialogState = false },
+                        modifier = Modifier.testTag("close_enrollment_dialog_button")
+                    ) {
+                        Text("Cerrar")
+                    }
                 }
             )
         }
