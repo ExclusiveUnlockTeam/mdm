@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.EnhancedEncryption
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -26,6 +27,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -51,6 +54,7 @@ import com.mdm.agent.admin.ProvisioningExtrasStore
 import com.mdm.agent.enrollment.EnrollmentManager
 import com.mdm.agent.enrollment.EnrollmentRecord
 import com.mdm.agent.enrollment.EnrollmentResult
+import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.ui.theme.JetBrainsMonoFamily
 import com.mdm.agent.ui.theme.PgAccent
 import com.mdm.agent.ui.theme.PgAccentSoft
@@ -72,11 +76,13 @@ import java.util.Locale
 fun EnrollmentCard(
     record: EnrollmentRecord?,
     onEnrollmentChanged: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    manualGateMode: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val enrollmentManager = remember(context) { EnrollmentManager(context) }
+    val secureStorage = remember(context) { SecureStorage(context) }
 
     val initialExtras = remember(context, record) { ProvisioningExtrasStore.load(context) }
     val isDeviceOwner = remember(context, record) { PolicyManager(context).isDeviceOwner() }
@@ -97,6 +103,7 @@ fun EnrollmentCard(
     }
     var showToken by remember { mutableStateOf(false) }
     var isEnrolling by remember { mutableStateOf(false) }
+    var isVerifyingServer by remember { mutableStateOf(false) }
     var enrollComplete by remember { mutableStateOf(false) }
     var pendingSuccessMessage by remember { mutableStateOf<String?>(null) }
     var tokenError by remember { mutableStateOf<String?>(null) }
@@ -143,7 +150,11 @@ fun EnrollmentCard(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (hideTokenOption) "Enrolamiento por QR" else "Enrolamiento por Token",
+                        text = when {
+                            hideTokenOption -> "Enrolamiento por QR"
+                            manualGateMode -> "Activación inicial"
+                            else -> "Enrolamiento por Token"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -288,7 +299,11 @@ fun EnrollmentCard(
                 }
             } else {
                 Text(
-                    text = "Ingresa tu token numérico de 6 dígitos o pega el JSON del código QR.",
+                    text = if (manualGateMode) {
+                        "Ingresa tu código alfanumérico de 12 caracteres para acceder. Solo se solicitará esta primera vez."
+                    } else {
+                        "Ingresa tu código alfanumérico de 12 caracteres o pega el JSON del código QR."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -298,25 +313,31 @@ fun EnrollmentCard(
                     onValueChange = { raw ->
                         tokenError = null
                         resultBanner = null
-                        val (parsedServer, parsedToken) = EnrollmentManager.parseProvisioningPayload(raw)
-                        if (parsedToken != null) {
-                            parsedQrServerUrl = parsedServer
-                            isProvisioningInput = true
-                            tokenInput = parsedToken.trim()
-                            if (!EnrollmentManager.isValidProvisioningToken(parsedToken)) {
-                                tokenError = "El token del QR no es válido"
-                            }
-                        } else if (raw.trimStart().startsWith("{")) {
-                            isProvisioningInput = true
-                            tokenInput = raw
-                        } else {
+                        if (manualGateMode) {
                             parsedQrServerUrl = null
                             isProvisioningInput = false
-                            tokenInput = raw.filter { it.isDigit() }.take(EnrollmentManager.TOKEN_LENGTH)
+                            tokenInput = EnrollmentManager.normalizeLicenseCode(raw)
+                        } else {
+                            val (parsedServer, parsedToken) = EnrollmentManager.parseProvisioningPayload(raw)
+                            if (parsedToken != null) {
+                                parsedQrServerUrl = parsedServer
+                                isProvisioningInput = true
+                                tokenInput = parsedToken.trim()
+                                if (!EnrollmentManager.isValidProvisioningToken(parsedToken)) {
+                                    tokenError = "El token del QR no es válido"
+                                }
+                            } else if (raw.trimStart().startsWith("{")) {
+                                isProvisioningInput = true
+                                tokenInput = raw
+                            } else {
+                                parsedQrServerUrl = null
+                                isProvisioningInput = false
+                                tokenInput = EnrollmentManager.normalizeLicenseCode(raw)
+                            }
                         }
                     },
-                    label = { Text("Token de 6 dígitos") },
-                    placeholder = { Text("Ej. 123456") },
+                    label = { Text("Código de 12 caracteres") },
+                    placeholder = { Text("Ej. A1B2C3D4E5F6") },
                     leadingIcon = {
                         Icon(Icons.Rounded.Key, contentDescription = null)
                     },
@@ -326,17 +347,21 @@ fun EnrollmentCard(
                         val msg = tokenError ?: if (isProvisioningInput) {
                             "Token de aprovisionamiento QR (${tokenInput.length} caracteres)"
                         } else {
-                            "${tokenInput.length}/${EnrollmentManager.TOKEN_LENGTH} dígitos"
+                            "${tokenInput.length}/${EnrollmentManager.TOKEN_LENGTH} caracteres alfanuméricos"
                         }
                         Text(msg)
                     },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Characters,
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Ascii
+                    ),
                     visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { showToken = !showToken }) {
                             Icon(
                                 imageVector = if (showToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = "Mostrar u ocultar token"
+                                contentDescription = "Mostrar u ocultar código"
                             )
                         }
                     },
@@ -355,7 +380,7 @@ fun EnrollmentCard(
                             val msg = if (fromQr) {
                                 "El token del QR no es válido."
                             } else {
-                                "El token debe ser exactamente de 6 dígitos numéricos."
+                                "El código debe ser exactamente de 12 caracteres alfanuméricos."
                             }
                             tokenError = msg
                             resultBanner = false to msg
@@ -376,6 +401,7 @@ fun EnrollmentCard(
                             }
                             when (res) {
                                 is EnrollmentResult.Success -> {
+                                    secureStorage.markManualCodeUnlocked(candidate)
                                     pendingSuccessMessage = res.message
                                     enrollComplete = true
                                 }
@@ -387,7 +413,7 @@ fun EnrollmentCard(
                             }
                         }
                     },
-                    enabled = !isEnrolling,
+                    enabled = !isEnrolling && !isVerifyingServer,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -401,10 +427,66 @@ fun EnrollmentCard(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Validando token…")
+                        Text("Validando código…")
                     } else {
-                        Text("Enrolar Dispositivo")
+                        Text(if (manualGateMode) "Activar y acceder" else "Enrolar Dispositivo")
                     }
+                }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    val codeCandidate = if (!isProvisioningInput && tokenInput.isNotBlank()) {
+                        tokenInput.trim()
+                    } else {
+                        null
+                    }
+                    if (codeCandidate != null && !EnrollmentManager.isValidEnrollmentToken(codeCandidate)) {
+                        val msg = "El código debe ser exactamente de 12 caracteres alfanuméricos."
+                        tokenError = msg
+                        resultBanner = false to msg
+                        return@OutlinedButton
+                    }
+                    tokenError = null
+                    resultBanner = null
+                    isVerifyingServer = true
+                    scope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            enrollmentManager.verifyLicenseServer(rawCode = codeCandidate)
+                        }
+                        isVerifyingServer = false
+                        if (manualGateMode && res.ok && codeCandidate != null && !res.license.isNullOrBlank()) {
+                            secureStorage.markManualCodeUnlocked(res.license)
+                            resultBanner = true to res.message
+                            onEnrollmentChanged()
+                        } else {
+                            resultBanner = res.ok to res.message
+                        }
+                    }
+                },
+                enabled = !isEnrolling && !isVerifyingServer,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("verify_license_server_button")
+            ) {
+                if (isVerifyingServer) {
+                    CircularProgressIndicator(
+                        color = PgAccent,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Verificando servidor…")
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.VerifiedUser,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Verificar servidor")
                 }
             }
 

@@ -47,6 +47,17 @@ class SecureStorage(context: Context) {
     fun lastSync(): Long = prefs.getLong("last_sync", 0L)
     fun markSynced() = prefs.edit().putLong("last_sync", System.currentTimeMillis()).commit()
     fun hasEnrollment(): Boolean = serverUrl() != null && credential() != null
+    fun markManualCodeUnlocked(licenseRef: String? = null) {
+        val editor = prefs.edit()
+            .putBoolean("manual_code_unlocked", true)
+            .putLong("manual_unlocked_at", System.currentTimeMillis())
+        if (!licenseRef.isNullOrBlank()) {
+            editor.putString("manual_license_ref", licenseRef.trim().take(256))
+        }
+        check(editor.commit()) { "Unable to persist manual unlock" }
+    }
+    fun isManualCodeUnlocked(): Boolean = prefs.getBoolean("manual_code_unlocked", false)
+    fun manualLicenseRef(): String? = prefs.getString("manual_license_ref", null)
     fun savePendingUpdateCommand(id: String?) = prefs.edit().putString("pending_update_command", id).commit()
     fun pendingUpdateCommand(): String? = prefs.getString("pending_update_command", null)
 

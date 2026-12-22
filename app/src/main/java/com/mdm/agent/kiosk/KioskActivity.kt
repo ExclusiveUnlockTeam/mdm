@@ -27,6 +27,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,13 +38,22 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import com.mdm.agent.R
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Visibility
@@ -113,6 +123,7 @@ import kotlinx.coroutines.withContext
 import com.mdm.agent.ui.theme.MdmeuTheme
 import com.mdm.agent.ui.theme.PgBg
 import com.mdm.agent.ui.theme.PgDanger
+import com.mdm.agent.ui.theme.PgMuted
 import com.mdm.agent.ui.theme.PgSurface
 import com.mdm.agent.vpn.BlocklistRepository
 import com.mdm.agent.vpn.MdmVpnService
@@ -319,15 +330,38 @@ class KioskActivity : ComponentActivity() {
             }
         }
 
+        val hasQrProvisioningExtras = remember(tick) { ProvisioningExtrasStore.load(this@KioskActivity) != null }
+        val isManualCodeUnlocked = remember(tick) { storage.isManualCodeUnlocked() }
+        val requireManualCodeGate = !isProvisioningState && EnrollmentManager.shouldRequireManualCodeGate(
+            isDeviceOwner = isDeviceOwner,
+            hasEnrollment = hasEnrollment,
+            hasQrProvisioningExtras = hasQrProvisioningExtras,
+            isManualCodeUnlocked = isManualCodeUnlocked,
+            enrolledViaQr = record?.enrolledViaQr == true
+        )
+
         if (activeKiosk) {
             BackHandler(enabled = true) {
                 if (!policy!!.isAppMode) {
                     navigateWebViewBack()
                 }
             }
+        } else if (requireManualCodeGate) {
+            BackHandler(enabled = true) {
+                moveTaskToBack(true)
+            }
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
+        if (requireManualCodeGate) {
+            ManualActivationGateScreen(
+                onUnlocked = {
+                    renderedPolicy = null
+                    refreshTick++
+                    render()
+                }
+            )
+        } else {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -578,6 +612,7 @@ class KioskActivity : ComponentActivity() {
                 }
             }
         }
+        }
 
             if (isProvisioningState) {
                 BrandEnrollmentLoadingScreen(
@@ -735,6 +770,61 @@ class KioskActivity : ComponentActivity() {
                     isBatchPermissionFlow = false
                 }
             )
+        }
+    }
+
+    @Composable
+    private fun ManualActivationGateScreen(onUnlocked: () -> Unit) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(PgBg)
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .imePadding()
+                .testTag("manual_activation_gate_screen"),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.exclusive_unlock_logo),
+                    contentDescription = "Exclusive Unlock",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth(0.72f)
+                        .height(64.dp)
+                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Activación requerida",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "Instalación manual detectada. Ingresa tu código alfanumérico de 12 caracteres una sola vez para acceder a la app.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PgMuted,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                EnrollmentCard(
+                    record = null,
+                    manualGateMode = true,
+                    onEnrollmentChanged = onUnlocked
+                )
+            }
         }
     }
 
