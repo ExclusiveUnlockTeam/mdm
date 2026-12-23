@@ -19,7 +19,6 @@ import androidx.compose.material.icons.rounded.EnhancedEncryption
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -27,7 +26,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -99,7 +97,6 @@ fun EnrollmentCard(
     var tokenInput by remember { mutableStateOf("") }
     var showToken by remember { mutableStateOf(false) }
     var isEnrolling by remember { mutableStateOf(false) }
-    var isVerifyingServer by remember { mutableStateOf(false) }
     var enrollComplete by remember { mutableStateOf(false) }
     var pendingSuccessMessage by remember { mutableStateOf<String?>(null) }
     var tokenError by remember { mutableStateOf<String?>(null) }
@@ -377,7 +374,7 @@ fun EnrollmentCard(
                             }
                         }
                     },
-                    enabled = !isEnrolling && !isVerifyingServer,
+                    enabled = !isEnrolling,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -395,58 +392,6 @@ fun EnrollmentCard(
                     } else {
                         Text(if (manualGateMode) "Activar y acceder" else "Enrolar Dispositivo")
                     }
-                }
-            }
-
-            OutlinedButton(
-                onClick = {
-                    val codeCandidate = tokenInput.trim().takeIf { it.isNotEmpty() }
-                    if (codeCandidate != null && !EnrollmentManager.isValidEnrollmentToken(codeCandidate)) {
-                        val msg = "El código debe ser exactamente de 12 caracteres alfanuméricos."
-                        tokenError = msg
-                        resultBanner = false to msg
-                        return@OutlinedButton
-                    }
-                    tokenError = null
-                    resultBanner = null
-                    isVerifyingServer = true
-                    scope.launch {
-                        val res = withContext(Dispatchers.IO) {
-                            enrollmentManager.verifyLicenseServer(rawCode = codeCandidate)
-                        }
-                        isVerifyingServer = false
-                        if (manualGateMode && res.ok && codeCandidate != null && !res.license.isNullOrBlank()) {
-                            secureStorage.markManualCodeUnlocked(res.license)
-                            resultBanner = true to res.message
-                            onEnrollmentChanged()
-                        } else {
-                            resultBanner = res.ok to res.message
-                        }
-                    }
-                },
-                enabled = !isEnrolling && !isVerifyingServer,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("verify_license_server_button")
-            ) {
-                if (isVerifyingServer) {
-                    CircularProgressIndicator(
-                        color = PgAccent,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Verificando servidor…")
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.VerifiedUser,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Verificar servidor")
                 }
             }
 

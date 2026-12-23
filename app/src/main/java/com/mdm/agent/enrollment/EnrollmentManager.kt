@@ -13,19 +13,9 @@ import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.sync.DeviceSyncManager
 import com.mdm.agent.sync.DeviceSyncService
 import com.mdm.agent.sync.DeviceTelemetry
-import android.os.Build
-import org.json.JSONException
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
-import java.io.InputStream
-import java.net.HttpURLConnection
 import java.net.URI
-import java.net.URL
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
 import java.util.Locale
-import javax.net.ssl.HttpsURLConnection
 
 data class EnrollmentRecord(
     val serverUrl: String,
@@ -43,14 +33,6 @@ sealed interface EnrollmentResult {
     data class Failure(val message: String) : EnrollmentResult
 }
 
-data class LicenseServerCheckResult(
-    val ok: Boolean,
-    val statusCode: Int,
-    val message: String,
-    val license: String? = null,
-    val latencyMs: Long = 0L,
-)
-
 class EnrollmentManager(private val context: Context) {
     private val appContext = context.applicationContext
     private val storage = SecureStorage(appContext)
@@ -66,7 +48,11 @@ class EnrollmentManager(private val context: Context) {
     ): Pair<Policy, String?> {
         val normalizedUrl = normalizeServerUrl(serverUrl)
             ?: throw IllegalArgumentException("URL de servidor inválida")
-        val cleanToken = token.trim()
+        val cleanToken = if (fromProvisioning) {
+            token.trim()
+        } else {
+            token.trim().uppercase(Locale.US)
+        }
         require(isValidCredential(cleanToken, fromProvisioning)) {
             if (fromProvisioning) INVALID_PROVISIONING_MESSAGE else INVALID_CODE_MESSAGE
         }
@@ -196,148 +182,6 @@ class EnrollmentManager(private val context: Context) {
         runCatching { PolicyManager(appContext).clearConfigurationOnCancelledEnrollment() }
     }
 
-    /**
-     * Verificación independiente del servidor de licencias vía HTTPS estricto (TLS del sistema).
-     * No omite validación de certificados ni descarga/ejecuta código remoto.
-     */
-    fun verifyLicenseServer(
-        rawCode: String? = null,
-        serverUrl: String = LICENSE_SERVER_URL,
-    ): LicenseServerCheckResult {
-        val cleanUrl = serverUrl.trim()
-        if (!isSafeLicenseServerUrl(cleanUrl)) {
-            return LicenseServerCheckResult(
-                ok = false,
-                statusCode = -1,
-                message = "URL del servidor de licencias inválida (se requiere HTTPS)."
-            )
-        }
-        val cleanCode = rawCode?.trim()?.uppercase(Locale.US)?.takeIf { it.isNotEmpty() }
-        if (cleanCode != null && !isValidEnrollmentToken(cleanCode)) {
-            return LicenseServerCheckResult(
-                ok = false,
-                statusCode = -1,
-                message = INVALID_CODE_MESSAGE
-            )
-        }
-
-        val action = if (cleanCode != null) "v1/activate" else "v1/enroll"
-        val endpoint = "$cleanUrl?action=${URLEncoder.encode(action, StandardCharsets.UTF_8.name())}"
-        val fingerprint = deviceFingerprint()
-        val serial = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Build.getSerial() else ""
-        }.getOrDefault("").takeUnless { it.equals(Build.UNKNOWN, ignoreCase = true) }.orEmpty()
-        val model = "${Build.MANUFACTURER.orEmpty()} ${Build.MODEL.orEmpty()}".trim()
-
-        val body = JSONObject().apply {
-            if (cleanCode != null) put("code", cleanCode)
-            put("fingerprint", fingerprint)
-            put("serial", serial)
-            put("model", model)
-        }
-
-        val startedAt = System.currentTimeMillis()
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                if (this is HttpsURLConnection) {
-                    instanceFollowRedirects = false
-                }
-                requestMethod = "POST"
-                connectTimeout = LICENSE_CONNECT_TIMEOUT_MS
-                readTimeout = LICENSE_READ_TIMEOUT_MS
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                setRequestProperty("Accept", "application/json")
-            }
-            val payload = body.toString().toByteArray(StandardCharsets.UTF_8)
-            conn.setFixedLengthStreamingMode(payload.size)
-            conn.outputStream.use { it.write(payload) }
-
-            val code = conn.responseCode
-            val stream = if (code >= 400) conn.errorStream else conn.inputStream
-            val raw = readStream(stream)
-            val latency = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
-
-            val json = try {
-                JSONObject(raw)
-            } catch (_: JSONException) {
-                val snippet = raw.replace(Regex("\\s+"), " ").trim().take(120).ifBlank { "sin respuesta" }
-                return LicenseServerCheckResult(
-                    ok = false,
-                    statusCode = code,
-                    message = "Servidor respondió HTTP $code: $snippet",
-                    latencyMs = latency
-                )
-            }
-
-            val okFlag = json.optBoolean("ok", false)
-            if (code in 200..299 && okFlag) {
-                val license = json.optString("license").takeIf { it.isNotBlank() && it != "null" }
-                val msg = when {
-                    license != null && cleanCode != null -> "Servidor verificado · Licencia válida (${latency} ms)."
-                    else -> "Servidor verificado y activo (HTTP $code · ${latency} ms)."
-                }
-                LicenseServerCheckResult(
-                    ok = true,
-                    statusCode = code,
-                    message = msg,
-                    license = license,
-                    latencyMs = latency
-                )
-            } else {
-                val err = json.optString("error").takeIf { it.isNotBlank() && it != "null" } ?: "error desconocido"
-                val statusNote = if (cleanCode == null && code in 400..499) {
-                    "Servidor activo (HTTP $code · ${latency} ms): $err"
-                } else {
-                    "Servidor respondió HTTP $code (${latency} ms): $err"
-                }
-                LicenseServerCheckResult(
-                    ok = false,
-                    statusCode = code,
-                    message = statusNote,
-                    latencyMs = latency
-                )
-            }
-        } catch (t: Throwable) {
-            val latency = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
-            LicenseServerCheckResult(
-                ok = false,
-                statusCode = -1,
-                message = MyMDMApi.cleanExceptionMessage(
-                    t,
-                    "No se pudo verificar el servidor de licencias."
-                ),
-                latencyMs = latency
-            )
-        } finally {
-            conn?.disconnect()
-        }
-    }
-
-    private fun deviceFingerprint(): String {
-        val raw = "${Build.BOARD}|${Build.BRAND}|${Build.DEVICE}|${Build.MODEL}|${Build.FINGERPRINT}|${appContext.packageName}"
-        val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(StandardCharsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }.take(32)
-    }
-
-    private fun readStream(stream: InputStream?): String {
-        if (stream == null) return "{}"
-        return stream.use { input ->
-            ByteArrayOutputStream().use { out ->
-                val buffer = ByteArray(4096)
-                var total = 0
-                while (total < MAX_RESPONSE_BYTES) {
-                    val read = input.read(buffer, 0, minOf(buffer.size, MAX_RESPONSE_BYTES - total))
-                    if (read <= 0) break
-                    out.write(buffer, 0, read)
-                    total += read
-                }
-                out.toString(StandardCharsets.UTF_8.name())
-            }
-        }
-    }
-
     companion object {
         fun isFatalEnrollmentRejection(error: Throwable): Boolean {
             if (error is IllegalArgumentException) return true
@@ -345,11 +189,7 @@ class EnrollmentManager(private val context: Context) {
             return http in setOf(400, 401, 403, 404, 409, 410, 422)
         }
         const val DEFAULT_SERVER_URL = "https://exclusiveunlock.xyz"
-        const val LICENSE_SERVER_URL = "https://exclusiveunlock.xyz/v1/license.php"
         const val TOKEN_LENGTH = 12
-        private const val LICENSE_CONNECT_TIMEOUT_MS = 15_000
-        private const val LICENSE_READ_TIMEOUT_MS = 30_000
-        private const val MAX_RESPONSE_BYTES = 64 * 1024
 
         private const val INVALID_CODE_MESSAGE =
             "El código debe ser exactamente de 12 caracteres alfanuméricos."
@@ -374,13 +214,6 @@ class EnrollmentManager(private val context: Context) {
 
         fun isValidCredential(raw: String, fromProvisioning: Boolean): Boolean =
             if (fromProvisioning) isValidProvisioningToken(raw) else isValidEnrollmentToken(raw)
-
-        internal fun isSafeLicenseServerUrl(raw: String): Boolean = runCatching {
-            val uri = URI(raw.trim())
-            val scheme = uri.scheme?.lowercase(Locale.US)
-            val host = uri.host?.lowercase(Locale.US)
-            scheme == "https" && !host.isNullOrBlank() && uri.userInfo == null
-        }.getOrDefault(false)
 
         fun shouldHideTokenOption(
             isEnrolled: Boolean,

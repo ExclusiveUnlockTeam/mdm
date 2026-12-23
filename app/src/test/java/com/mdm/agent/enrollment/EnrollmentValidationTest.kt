@@ -46,9 +46,6 @@ class EnrollmentValidationTest {
             "https://exclusiveunlock.xyz",
             EnrollmentManager.normalizeServerUrl(EnrollmentManager.DEFAULT_SERVER_URL)
         )
-        assertTrue(EnrollmentManager.isSafeLicenseServerUrl(EnrollmentManager.LICENSE_SERVER_URL))
-        assertFalse(EnrollmentManager.isSafeLicenseServerUrl("http://exclusiveunlock.xyz/v1/license.php"))
-        assertFalse(EnrollmentManager.isSafeLicenseServerUrl("https://user:pass@exclusiveunlock.xyz/v1/license.php"))
         assertNull(EnrollmentManager.normalizeServerUrl("http://exclusiveunlock.xyz"))
         assertEquals("http://localhost:8080", EnrollmentManager.normalizeServerUrl("http://localhost:8080/"))
         assertEquals("http://127.0.0.1:8000", EnrollmentManager.normalizeServerUrl("http://127.0.0.1:8000"))
