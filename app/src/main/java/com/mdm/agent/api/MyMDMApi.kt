@@ -3,6 +3,7 @@ package com.mdm.agent.api
 import android.os.Build
 import com.mdm.agent.BuildConfig
 import com.mdm.agent.api.models.Policy
+import com.mdm.agent.core.RetryPolicy
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -139,47 +140,42 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         return request("GET", path, null, true)
     }
 
-    fun download(url: String): ByteArray {
-        val maxAttempts = 3
-        for (attempt in 1..maxAttempts) {
-            try {
-                val conn = openGetFollowingRedirects(
-                    initialUrl = url,
-                    accept = "application/vnd.android.package-archive",
-                    auth = false,
-                    readTimeoutMs = DOWNLOAD_READ_TIMEOUT_MS,
-                    forceClose = attempt > 1
-                )
-                try {
-                    val code = conn.responseCode
-                    if (code !in 200..299) {
-                        val errStream = conn.errorStream ?: runCatching { conn.inputStream }.getOrNull()
-                        val text = errStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                        throw ServerHttpException(code, formatServerResponseMessage(code, text), parseRetryAfterMs(conn.getHeaderField("Retry-After")))
-                    }
-                    val buffer = ByteArrayOutputStream()
-                    conn.inputStream.use { input -> input.copyTo(buffer) }
-                    return buffer.toByteArray()
-                } finally {
-                    conn.disconnect()
-                }
-            } catch (e: ServerHttpException) {
-                if (!isRetryableServerStatus(e.statusCode) || attempt >= maxAttempts) throw e
-                Thread.sleep(retryDelayMs(attempt, e.retryAfterMs))
-            } catch (e: IOException) {
-                if (!isRetryableTransportException(e, "GET") || attempt >= maxAttempts) throw e
-                Thread.sleep(retryDelayMs(attempt))
+    fun download(url: String): ByteArray = RetryPolicy.execute(
+        maxAttempts = 3,
+        shouldRetry = { e -> shouldRetryError(e, "GET") },
+        delayMsForAttempt = { attempt, e -> retryDelayMs(attempt, (e as? ServerHttpException)?.retryAfterMs) },
+    ) { attempt ->
+        val conn = openGetFollowingRedirects(
+            initialUrl = url,
+            accept = "application/vnd.android.package-archive",
+            auth = false,
+            readTimeoutMs = DOWNLOAD_READ_TIMEOUT_MS,
+            forceClose = attempt > 1
+        )
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val errStream = conn.errorStream ?: runCatching { conn.inputStream }.getOrNull()
+                val text = errStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                throw ServerHttpException(code, formatServerResponseMessage(code, text), parseRetryAfterMs(conn.getHeaderField("Retry-After")))
             }
+            val buffer = ByteArrayOutputStream()
+            conn.inputStream.use { input -> input.copyTo(buffer) }
+            buffer.toByteArray()
+        } finally {
+            conn.disconnect()
         }
-        throw ServerHttpException(500, defaultHttpMessage(500))
     }
 
     fun downloadLibrary(sha256: String, destination: File): String {
         val normalizedSha = sha256.trim().lowercase()
         require(normalizedSha.matches(Regex("^[a-f0-9]{64}$"))) { "Huella SHA-256 inválida" }
-        val maxAttempts = 3
         val initialUrl = buildUrl("/api/v1/device/library/$normalizedSha")
-        for (attempt in 1..maxAttempts) {
+        return RetryPolicy.execute(
+            maxAttempts = 3,
+            shouldRetry = { e -> shouldRetryError(e, "GET") },
+            delayMsForAttempt = { attempt, e -> retryDelayMs(attempt, (e as? ServerHttpException)?.retryAfterMs) },
+        ) { attempt ->
             destination.parentFile?.mkdirs()
             val temporary = File(destination.parentFile, destination.name + ".part")
             try {
@@ -211,24 +207,15 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
                         }
                     }
                     check(temporary.renameTo(destination)) { "No se pudo finalizar la descarga del archivo" }
-                    return digest.digest().joinToString("") { "%02x".format(it) }
+                    digest.digest().joinToString("") { "%02x".format(it) }
                 } finally {
                     conn.disconnect()
                 }
-            } catch (e: ServerHttpException) {
-                temporary.delete()
-                if (!isRetryableServerStatus(e.statusCode) || attempt >= maxAttempts) throw e
-                Thread.sleep(retryDelayMs(attempt, e.retryAfterMs))
-            } catch (e: IOException) {
-                temporary.delete()
-                if (!isRetryableTransportException(e, "GET") || attempt >= maxAttempts) throw e
-                Thread.sleep(retryDelayMs(attempt))
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 temporary.delete()
                 throw e
             }
         }
-        throw ServerHttpException(500, defaultHttpMessage(500))
     }
 
     private fun openGetFollowingRedirects(
@@ -269,24 +256,19 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         error("Demasiadas redirecciones HTTP en $initialUrl")
     }
 
-    private fun request(method: String, path: String, body: JSONObject?, auth: Boolean): JSONObject {
-        val maxAttempts = if (method == "GET") 3 else 2
-        for (attempt in 1..maxAttempts) {
-            try {
-                return executeSingleRequest(method, path, body, auth, forceClose = attempt > 1)
-            } catch (e: ServerHttpException) {
-                if (!isRetryableServerStatus(e.statusCode) || attempt >= maxAttempts) {
-                    throw e
-                }
-                Thread.sleep(retryDelayMs(attempt, e.retryAfterMs))
-            } catch (e: IOException) {
-                if (!isRetryableTransportException(e, method) || attempt >= maxAttempts) {
-                    throw e
-                }
-                Thread.sleep(retryDelayMs(attempt))
-            }
+    private fun request(method: String, path: String, body: JSONObject?, auth: Boolean): JSONObject =
+        RetryPolicy.execute(
+            maxAttempts = if (method == "GET") 3 else 2,
+            shouldRetry = { e -> shouldRetryError(e, method) },
+            delayMsForAttempt = { attempt, e -> retryDelayMs(attempt, (e as? ServerHttpException)?.retryAfterMs) },
+        ) { attempt ->
+            executeSingleRequest(method, path, body, auth, forceClose = attempt > 1)
         }
-        throw ServerHttpException(500, defaultHttpMessage(500))
+
+    private fun shouldRetryError(error: Throwable, method: String): Boolean = when (error) {
+        is ServerHttpException -> isRetryableServerStatus(error.statusCode)
+        is IOException -> isRetryableTransportException(error, method)
+        else -> false
     }
 
     private fun isRetryableTransportException(error: IOException, method: String): Boolean {
