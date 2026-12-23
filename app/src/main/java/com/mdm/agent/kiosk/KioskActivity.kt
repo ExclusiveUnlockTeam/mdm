@@ -461,7 +461,7 @@ class KioskActivity : ComponentActivity() {
                             if (hasQrProvisioning) {
                                 "Aprovisionamiento QR pendiente ($it). Reintenta vincular con el servidor."
                             } else {
-                                "Aprovisionamiento pendiente ($it). Puedes enrolar manualmente con URL y token."
+                                "Aprovisionamiento pendiente ($it). Puedes activar el dispositivo con tu código de 12 caracteres."
                             }
                         } ?: if (hasQrProvisioning) {
                             "Aprovisionamiento QR detectado. Completa la vinculación con el servidor MDM-EU."

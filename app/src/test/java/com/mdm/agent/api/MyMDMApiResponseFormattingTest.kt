@@ -94,4 +94,17 @@ class MyMDMApiResponseFormattingTest {
         val msg = MyMDMApi.cleanExceptionMessage(java.net.SocketException("Connection reset"))
         assertEquals("Se interrumpió la conexión con el servidor.", msg)
     }
+
+    @Test
+    fun cleanExceptionMessage_redactsServerDetails() {
+        val raw = IllegalStateException("Fallo en https://exclusiveunlock.xyz/api/v1/device/enroll al procesar")
+        val cleaned = MyMDMApi.cleanExceptionMessage(raw)
+        assertFalse(cleaned.contains("exclusiveunlock.xyz", ignoreCase = true))
+        assertFalse(cleaned.contains("/api/v1/", ignoreCase = true))
+        assertFalse(cleaned.contains("https://", ignoreCase = true))
+
+        val plain = MyMDMApi.formatServerResponseMessage(502, "Upstream error from https://exclusiveunlock.xyz")
+        assertFalse(plain.contains("exclusiveunlock.xyz", ignoreCase = true))
+        assertFalse(plain.contains("https://", ignoreCase = true))
+    }
 }

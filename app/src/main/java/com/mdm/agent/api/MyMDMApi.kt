@@ -46,15 +46,16 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         imei: String? = null,
         imei2: String? = null,
     ): EnrollApiResponse {
-        val cleanImei = imei?.trim()?.takeIf { it.length == 15 && it.all(Char::isDigit) }
-        val cleanImei2 = imei2?.trim()?.takeIf { it.length == 15 && it.all(Char::isDigit) && it != cleanImei }
+        val (cleanImei, cleanImei2) = com.mdm.agent.sync.DeviceTelemetry.compactDistinctImeis(
+            listOf(imei, imei2)
+        )
         val body = JSONObject()
-            .put("enrollment_token", token)
-            .put("manufacturer", Build.MANUFACTURER ?: "")
-            .put("model", Build.MODEL ?: "")
-            .put("android_version", Build.VERSION.RELEASE ?: "")
-            .put("sdk_version", Build.VERSION.SDK_INT)
-            .put("agent_version", BuildConfig.VERSION_NAME)
+            .put("enrollment_token", token.trim().take(255))
+            .put("manufacturer", Build.MANUFACTURER?.trim()?.take(255).orEmpty())
+            .put("model", Build.MODEL?.trim()?.take(255).orEmpty())
+            .put("android_version", Build.VERSION.RELEASE?.trim()?.take(255).orEmpty())
+            .put("sdk_version", Build.VERSION.SDK_INT.coerceAtLeast(0))
+            .put("agent_version", BuildConfig.VERSION_NAME.trim().take(255))
             .put("version_code", BuildConfig.VERSION_CODE.coerceAtLeast(0))
             .put("serial_number", serialNumber()?.take(255) ?: JSONObject.NULL)
             .put("imei", cleanImei ?: JSONObject.NULL)
@@ -352,12 +353,12 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
                 conn.disconnect()
             }
         }
-        error("Demasiadas redirecciones HTTP en $serverUrl")
+        error("Demasiadas redirecciones HTTP al conectar con el servidor.")
     }
 
     private fun buildUrl(path: String): String {
         val base = serverUrl.trim().trimEnd('/')
-        require(base.isNotEmpty()) { "Falta la URL del servidor" }
+        require(base.isNotEmpty()) { "Configuración de conexión incompleta." }
         val normalizedPath = if (path.startsWith('/')) path else "/$path"
         return "$base$normalizedPath"
     }
@@ -370,13 +371,8 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
             trimmed.contains("<html", ignoreCase = true) ||
             trimmed.contains("<!doctype", ignoreCase = true)
 
-    private fun serialNumber(): String? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        runCatching { Build.getSerial() }.getOrNull()?.trim()?.takeUnless {
-            it.isBlank() || it.equals(Build.UNKNOWN, ignoreCase = true)
-        }
-    } else {
-        null
-    }
+    private fun serialNumber(): String? =
+        com.mdm.agent.sync.DeviceTelemetry.collectSerial()
 
     companion object {
         private const val CONNECT_TIMEOUT_MS = 12_000
@@ -493,9 +489,17 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
                 return defaultHttpMessage(code)
             }
 
-            val normalized = trimmed.replace(Regex("\\s+"), " ").trim()
+            val normalized = redactServerDetails(trimmed.replace(Regex("\\s+"), " ").trim())
+            if (normalized.isBlank()) return defaultHttpMessage(code)
             return if (normalized.length > 220) normalized.take(217) + "…" else normalized
         }
+
+        internal fun redactServerDetails(text: String): String = text
+            .replace(Regex("https?://\\S+", RegexOption.IGNORE_CASE), "[servidor]")
+            .replace(Regex("/api/v\\d+/\\S*", RegexOption.IGNORE_CASE), "[endpoint]")
+            .replace(Regex("\\bexclusiveunlock\\.xyz\\b", RegexOption.IGNORE_CASE), "[servidor]")
+            .replace(Regex("\\s+"), " ")
+            .trim()
 
         fun cleanExceptionMessage(
             error: Throwable,
@@ -523,7 +527,7 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
                     if (raw.contains("JSONException", ignoreCase = true) || raw.contains("cannot be converted to JSONObject", ignoreCase = true)) {
                         return "El servidor devolvió una respuesta no válida."
                     }
-                    raw
+                    redactServerDetails(raw).ifBlank { fallback }
                 }
             }
         }

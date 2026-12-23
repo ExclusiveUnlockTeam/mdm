@@ -56,6 +56,10 @@ class EnrollmentManager(private val context: Context) {
         require(isValidCredential(cleanToken, fromProvisioning)) {
             if (fromProvisioning) INVALID_PROVISIONING_MESSAGE else INVALID_CODE_MESSAGE
         }
+        val policyManager = PolicyManager(appContext)
+        if (policyManager.isDeviceOwner()) {
+            policyManager.prepareAgentPermissions()
+        }
         val (imei1, imei2) = DeviceTelemetry.collectImeis(appContext)
         val response = MyMDMApi(normalizedUrl).enrollDetailed(
             token = cleanToken,

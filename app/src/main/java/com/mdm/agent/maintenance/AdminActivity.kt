@@ -771,7 +771,7 @@ class AdminActivity : ComponentActivity() {
                                         Toast.makeText(this@AdminActivity, "Buscando actualización…", Toast.LENGTH_SHORT).show()
                                         thread {
                                             val outcome = runCatching {
-                                                val server = storage.serverUrl() ?: error("Sin URL de servidor")
+                                                val server = storage.serverUrl() ?: error("Servicio no vinculado")
                                                 val cred = storage.credential() ?: error("Sin credencial")
                                                 val api = com.mdm.agent.api.MyMDMApi(server, cred)
                                                 com.mdm.agent.update.AgentUpdateManager(this@AdminActivity)

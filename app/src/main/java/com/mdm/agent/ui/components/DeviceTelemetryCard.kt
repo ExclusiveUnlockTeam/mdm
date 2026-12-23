@@ -137,7 +137,7 @@ data class DeviceTelemetryInfo(
         appendLine("Parche: $securityPatch")
         appendLine("Kernel: $kernelRelease")
         appendLine("ABI: $abi")
-        appendLine("Enrollment: $enrollmentLabel${if (!deviceId.isNullOrBlank()) " ($deviceId)" else ""}")
+        appendLine("Enrollment: $enrollmentLabel")
         appendLine("Device Owner: ${if (isDeviceOwner) "Sí" else "No"}")
         if (ramTotalBytes > 0L) {
             appendLine("RAM: ${formatGb(ramUsedBytes)} / ${formatGb(ramTotalBytes)}")
@@ -520,11 +520,7 @@ fun DeviceTelemetryCard(
                             )
                             TelemetryInfoRow(
                                 label = "Enrollment",
-                                value = if (enrollmentRecord != null) {
-                                    "$dotText (${enrollmentRecord.deviceId})"
-                                } else {
-                                    dotText
-                                },
+                                value = dotText,
                                 valueColor = dotColor,
                                 modifier = Modifier.weight(1f)
                             )

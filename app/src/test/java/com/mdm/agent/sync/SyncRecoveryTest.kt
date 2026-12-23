@@ -92,6 +92,22 @@ class SyncRecoveryTest {
     }
 
     @Test
+    fun compactDistinctImeis_promotesFirstValidAndRemovesDuplicates() {
+        assertEquals(
+            "356938035643809" to null,
+            DeviceTelemetry.compactDistinctImeis(listOf(null, "invalid", "356938035643809", "356938-035643-809"))
+        )
+        assertEquals(
+            "356938035643809" to "356938035643817",
+            DeviceTelemetry.compactDistinctImeis(listOf("356938035643809", "356938035643817", "356938035643825"))
+        )
+        assertEquals(
+            null to null,
+            DeviceTelemetry.compactDistinctImeis(listOf(null, "", "12345"))
+        )
+    }
+
+    @Test
     fun heartbeatResolvers_matchLaravelDeviceApiControllerAndLegacyShapes() {
         assertEquals("42", DeviceSyncManager.resolveResetId("42", null))
         assertEquals("rst-9", DeviceSyncManager.resolveResetId(null, "rst-9"))

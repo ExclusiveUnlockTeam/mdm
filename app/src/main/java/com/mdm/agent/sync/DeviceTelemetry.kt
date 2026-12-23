@@ -13,6 +13,7 @@ import android.os.StatFs
 import android.os.SystemClock
 import android.provider.Settings
 import android.net.wifi.WifiManager
+import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import org.json.JSONObject
 import kotlin.math.roundToInt
@@ -45,13 +46,7 @@ object DeviceTelemetry {
         val storage = StatFs(Environment.getDataDirectory().path)
         val display = context.resources.displayMetrics
         val wifi = runCatching { context.applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo }.getOrNull()
-        val serial = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            runCatching { Build.getSerial() }.getOrNull()?.trim()?.takeUnless {
-                it.isBlank() || it.equals(Build.UNKNOWN, ignoreCase = true)
-            }
-        } else {
-            null
-        }
+        val serial = collectSerial()
         val isDeviceOwner = runCatching {
             context.getSystemService(DevicePolicyManager::class.java)?.isDeviceOwnerApp(context.packageName) == true
         }.getOrDefault(false)
@@ -79,27 +74,54 @@ object DeviceTelemetry {
         return Snapshot(batteryLevel, charging, volume, (brightness * 100f / 255).roundToInt().coerceIn(0, 100), metrics)
     }
 
+    fun collectSerial(): String? {
+        val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { Build.getSerial() }.getOrNull()
+        } else {
+            @Suppress("DEPRECATION")
+            runCatching { Build.SERIAL }.getOrNull()
+        }
+        return raw?.trim()?.takeUnless {
+            it.isBlank() || it.equals(Build.UNKNOWN, ignoreCase = true)
+        }?.take(255)
+    }
+
     fun collectImeis(context: Context): Pair<String?, String?> {
         val tm = runCatching { context.getSystemService(TelephonyManager::class.java) }.getOrNull()
             ?: return null to null
-        val slot0 = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            runCatching { tm.getImei(0) }.getOrNull()
-        } else {
-            null
-        } ?: runCatching {
-            @Suppress("DEPRECATION")
-            tm.deviceId
-        }.getOrNull()
 
-        val slot1 = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            runCatching { tm.getImei(1) }.getOrNull()
-        } else {
-            null
+        val candidates = mutableListOf<String?>()
+        val slots = linkedSetOf(0, 1)
+
+        // Include active SIM slot indices for dual-SIM/eSIM devices with non-default slot numbering.
+        runCatching {
+            val sm = context.getSystemService(SubscriptionManager::class.java)
+            sm?.activeSubscriptionInfoList?.forEach { info ->
+                if (info.simSlotIndex >= 0) slots.add(info.simSlotIndex)
+            }
         }
 
-        val imei1 = normalizeImei(slot0)
-        val imei2 = normalizeImei(slot1)?.takeUnless { it == imei1 }
-        return imei1 to imei2
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            slots.forEach { slot ->
+                candidates.add(runCatching { tm.getImei(slot) }.getOrNull())
+            }
+            candidates.add(runCatching { tm.imei }.getOrNull())
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            slots.forEach { slot ->
+                @Suppress("DEPRECATION")
+                candidates.add(runCatching { tm.getDeviceId(slot) }.getOrNull())
+            }
+        }
+        @Suppress("DEPRECATION")
+        candidates.add(runCatching { tm.deviceId }.getOrNull())
+
+        return compactDistinctImeis(candidates)
+    }
+
+    internal fun compactDistinctImeis(candidates: List<String?>): Pair<String?, String?> {
+        val valid = candidates.mapNotNull { normalizeImei(it) }.distinct()
+        return valid.getOrNull(0) to valid.getOrNull(1)
     }
 
     internal fun normalizeImei(raw: String?): String? {

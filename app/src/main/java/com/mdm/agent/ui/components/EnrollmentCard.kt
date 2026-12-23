@@ -1,5 +1,8 @@
 package com.mdm.agent.ui.components
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -47,6 +50,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mdm.agent.admin.AntiResetGuard
+import com.mdm.agent.admin.PermissionHelper
 import com.mdm.agent.admin.PolicyManager
 import com.mdm.agent.admin.ProvisioningExtrasStore
 import com.mdm.agent.enrollment.EnrollmentManager
@@ -101,6 +105,46 @@ fun EnrollmentCard(
     var pendingSuccessMessage by remember { mutableStateOf<String?>(null) }
     var tokenError by remember { mutableStateOf<String?>(null) }
     var resultBanner by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var pendingManualCode by remember { mutableStateOf<String?>(null) }
+
+    fun launchManualEnrollment(candidate: String) {
+        tokenError = null
+        isEnrolling = true
+        enrollComplete = false
+        pendingSuccessMessage = null
+        resultBanner = null
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                enrollmentManager.enrollWithToken(
+                    rawServerUrl = EnrollmentManager.DEFAULT_SERVER_URL,
+                    rawTokenOrPayload = candidate,
+                    fromProvisioning = false
+                )
+            }
+            when (res) {
+                is EnrollmentResult.Success -> {
+                    secureStorage.markManualCodeUnlocked(candidate)
+                    pendingSuccessMessage = res.message
+                    enrollComplete = true
+                }
+                is EnrollmentResult.Failure -> {
+                    isEnrolling = false
+                    enrollComplete = false
+                    resultBanner = false to res.message
+                }
+            }
+        }
+    }
+
+    val phoneStateLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        val candidate = pendingManualCode
+        pendingManualCode = null
+        if (candidate != null) {
+            launchManualEnrollment(candidate)
+        }
+    }
 
     if (isEnrolling) {
         BrandEnrollmentLoadingDialog(
@@ -189,19 +233,10 @@ fun EnrollmentCard(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "Device ID: ${record.deviceId}",
-                            fontFamily = JetBrainsMonoFamily,
+                            text = "Dispositivo vinculado",
                             style = MaterialTheme.typography.bodySmall,
                             color = PgAccent,
                             fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "Servidor: ${record.serverUrl}",
-                            fontFamily = JetBrainsMonoFamily,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
                         )
                         val syncText = if (record.lastSyncMs > 0L) {
                             SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(record.lastSyncMs))
@@ -228,17 +263,9 @@ fun EnrollmentCard(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "Aprovisionamiento QR detectado. La opción de token está oculta para este dispositivo.",
+                            text = "Aprovisionamiento QR detectado. La opción de código manual está oculta para este dispositivo.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "Servidor: ${initialExtras.serverUrl}",
-                            fontFamily = JetBrainsMonoFamily,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = PgAccent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -347,31 +374,11 @@ fun EnrollmentCard(
                             resultBanner = false to msg
                             return@Button
                         }
-                        tokenError = null
-                        isEnrolling = true
-                        enrollComplete = false
-                        pendingSuccessMessage = null
-                        resultBanner = null
-                        scope.launch {
-                            val res = withContext(Dispatchers.IO) {
-                                enrollmentManager.enrollWithToken(
-                                    rawServerUrl = EnrollmentManager.DEFAULT_SERVER_URL,
-                                    rawTokenOrPayload = candidate,
-                                    fromProvisioning = false
-                                )
-                            }
-                            when (res) {
-                                is EnrollmentResult.Success -> {
-                                    secureStorage.markManualCodeUnlocked(candidate)
-                                    pendingSuccessMessage = res.message
-                                    enrollComplete = true
-                                }
-                                is EnrollmentResult.Failure -> {
-                                    isEnrolling = false
-                                    enrollComplete = false
-                                    resultBanner = false to res.message
-                                }
-                            }
+                        if (!isDeviceOwner && !PermissionHelper.isGranted(context, Manifest.permission.READ_PHONE_STATE)) {
+                            pendingManualCode = candidate
+                            phoneStateLauncher.launch(Manifest.permission.READ_PHONE_STATE)
+                        } else {
+                            launchManualEnrollment(candidate)
                         }
                     },
                     enabled = !isEnrolling,
