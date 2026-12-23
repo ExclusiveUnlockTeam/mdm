@@ -96,11 +96,7 @@ fun EnrollmentCard(
             antiResetLockActive = antiResetActive,
         )
     }
-    var parsedQrServerUrl by remember { mutableStateOf(initialExtras?.serverUrl) }
-    var isProvisioningInput by remember { mutableStateOf(initialExtras != null) }
-    var tokenInput by remember {
-        mutableStateOf(initialExtras?.enrollmentToken.orEmpty())
-    }
+    var tokenInput by remember { mutableStateOf("") }
     var showToken by remember { mutableStateOf(false) }
     var isEnrolling by remember { mutableStateOf(false) }
     var isVerifyingServer by remember { mutableStateOf(false) }
@@ -118,7 +114,6 @@ fun EnrollmentCard(
                 enrollComplete = false
                 resultBanner = true to pendingSuccessMessage.orEmpty()
                 pendingSuccessMessage = null
-                parsedQrServerUrl = null
                 tokenInput = ""
                 tokenError = null
                 onEnrollmentChanged()
@@ -302,7 +297,7 @@ fun EnrollmentCard(
                     text = if (manualGateMode) {
                         "Ingresa tu código alfanumérico de 12 caracteres para acceder. Solo se solicitará esta primera vez."
                     } else {
-                        "Ingresa tu código alfanumérico de 12 caracteres o pega el JSON del código QR."
+                        "Ingresa tu código alfanumérico de 12 caracteres."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -313,28 +308,7 @@ fun EnrollmentCard(
                     onValueChange = { raw ->
                         tokenError = null
                         resultBanner = null
-                        if (manualGateMode) {
-                            parsedQrServerUrl = null
-                            isProvisioningInput = false
-                            tokenInput = EnrollmentManager.normalizeLicenseCode(raw)
-                        } else {
-                            val (parsedServer, parsedToken) = EnrollmentManager.parseProvisioningPayload(raw)
-                            if (parsedToken != null) {
-                                parsedQrServerUrl = parsedServer
-                                isProvisioningInput = true
-                                tokenInput = parsedToken.trim()
-                                if (!EnrollmentManager.isValidProvisioningToken(parsedToken)) {
-                                    tokenError = "El token del QR no es válido"
-                                }
-                            } else if (raw.trimStart().startsWith("{")) {
-                                isProvisioningInput = true
-                                tokenInput = raw
-                            } else {
-                                parsedQrServerUrl = null
-                                isProvisioningInput = false
-                                tokenInput = EnrollmentManager.normalizeLicenseCode(raw)
-                            }
-                        }
+                        tokenInput = EnrollmentManager.normalizeLicenseCode(raw)
                     },
                     label = { Text("Código de 12 caracteres") },
                     placeholder = { Text("Ej. A1B2C3D4E5F6") },
@@ -344,11 +318,7 @@ fun EnrollmentCard(
                     singleLine = true,
                     isError = tokenError != null,
                     supportingText = {
-                        val msg = tokenError ?: if (isProvisioningInput) {
-                            "Token de aprovisionamiento QR (${tokenInput.length} caracteres)"
-                        } else {
-                            "${tokenInput.length}/${EnrollmentManager.TOKEN_LENGTH} caracteres alfanuméricos"
-                        }
+                        val msg = tokenError ?: "${tokenInput.length}/${EnrollmentManager.TOKEN_LENGTH} caracteres alfanuméricos"
                         Text(msg)
                     },
                     keyboardOptions = KeyboardOptions(
@@ -373,15 +343,9 @@ fun EnrollmentCard(
 
                 Button(
                     onClick = {
-                        val (_, parsedToken) = EnrollmentManager.parseProvisioningPayload(tokenInput)
-                        val fromQr = isProvisioningInput || parsedToken != null
-                        val candidate = (parsedToken ?: tokenInput).trim()
-                        if (!EnrollmentManager.isValidCredential(candidate, fromProvisioning = fromQr)) {
-                            val msg = if (fromQr) {
-                                "El token del QR no es válido."
-                            } else {
-                                "El código debe ser exactamente de 12 caracteres alfanuméricos."
-                            }
+                        val candidate = tokenInput.trim()
+                        if (!EnrollmentManager.isValidEnrollmentToken(candidate)) {
+                            val msg = "El código debe ser exactamente de 12 caracteres alfanuméricos."
                             tokenError = msg
                             resultBanner = false to msg
                             return@Button
@@ -394,9 +358,9 @@ fun EnrollmentCard(
                         scope.launch {
                             val res = withContext(Dispatchers.IO) {
                                 enrollmentManager.enrollWithToken(
-                                    rawServerUrl = parsedQrServerUrl ?: EnrollmentManager.DEFAULT_SERVER_URL,
+                                    rawServerUrl = EnrollmentManager.DEFAULT_SERVER_URL,
                                     rawTokenOrPayload = candidate,
-                                    fromProvisioning = fromQr
+                                    fromProvisioning = false
                                 )
                             }
                             when (res) {
@@ -436,11 +400,7 @@ fun EnrollmentCard(
 
             OutlinedButton(
                 onClick = {
-                    val codeCandidate = if (!isProvisioningInput && tokenInput.isNotBlank()) {
-                        tokenInput.trim()
-                    } else {
-                        null
-                    }
+                    val codeCandidate = tokenInput.trim().takeIf { it.isNotEmpty() }
                     if (codeCandidate != null && !EnrollmentManager.isValidEnrollmentToken(codeCandidate)) {
                         val msg = "El código debe ser exactamente de 12 caracteres alfanuméricos."
                         tokenError = msg
