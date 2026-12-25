@@ -137,10 +137,6 @@ class AgentUpdateManager(private val context: Context) {
         return File(directory, "mdm-eu-agent-${sha256.take(16)}.apk")
     }
 
-    private fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
-        .digest(bytes)
-        .joinToString("") { "%02x".format(it) }
-
     private fun sha256Hex(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         FileInputStream(file).use { input ->

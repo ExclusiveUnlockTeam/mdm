@@ -7,7 +7,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.UserManager
-import com.mdm.agent.core.Outcome
 import com.mdm.agent.vpn.BlocklistRepository
 import com.mdm.agent.vpn.Prefs
 
@@ -171,8 +170,6 @@ class LocalPolicyController(private val context: Context) {
 
     // --- Restrictions ---
     fun loadRestrictions(): List<RestrictionState> = restrictions.loadRestrictions()
-    fun setRestrictionOutcome(restriction: Restriction, enabled: Boolean): Outcome<String> =
-        restrictions.setRestriction(restriction, enabled)
     fun setRestriction(restriction: Restriction, enabled: Boolean): Pair<Boolean, String> =
         restrictions.setRestriction(restriction, enabled).toStatusPair()
     fun applyAllSavedRestrictions(): Pair<Boolean, String> =
@@ -184,8 +181,6 @@ class LocalPolicyController(private val context: Context) {
     fun isPackageCritical(packageName: String): Boolean = apps.isPackageCritical(packageName)
     fun loadInstalledApps(): List<ManagedAppRule> = apps.loadInstalledApps()
     fun inspectApkUri(uri: Uri): Result<ApkInspectionResult> = apps.inspectApkUri(uri)
-    fun setAppBlacklistActionOutcome(packageName: String, action: BlacklistAction): Outcome<String> =
-        apps.setAppBlacklistAction(packageName, action)
     fun setAppBlacklistAction(packageName: String, action: BlacklistAction): Pair<Boolean, String> =
         apps.setAppBlacklistAction(packageName, action).toStatusPair()
     fun forceStopApp(packageName: String): Pair<Boolean, String> =

@@ -20,6 +20,8 @@ import com.mdm.agent.admin.PolicyManager
 import com.mdm.agent.api.MyMDMApi
 import com.mdm.agent.api.ServerHttpException
 import com.mdm.agent.api.models.Policy
+import com.mdm.agent.api.models.optNonNullString
+import com.mdm.agent.api.models.optNonNullStringOf
 import com.mdm.agent.library.DeviceLibraryManager
 import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.vpn.BlocklistRepository
@@ -32,28 +34,28 @@ import java.util.concurrent.TimeUnit
 class DeviceSyncManager(private val context: Context) {
     data class Result(val attempted: Boolean, val changed: Boolean, val policy: Policy?, val error: String?)
 
-    fun start() {
+    fun start(forceImmediate: Boolean = false) {
         val appContext = context.applicationContext
         val storage = SecureStorage(appContext)
         if (!storage.hasEnrollment()) {
             cancelScheduled(appContext)
             return
         }
-        synchronized(lock) {
-            schedulerContext = appContext
-            if (started) {
-                ensureScheduledLocked(storage.policy())
-                return
-            }
+        val currentPolicy = storage.policy()
+        val shouldSyncNow = synchronized(lock) {
+            val wasStarted = started
             started = true
-            val currentPolicy = storage.policy()
-            ensureScheduledLocked(currentPolicy)
-            com.mdm.agent.admin.AntiBypassManager.scheduleWatchdogIfEnabled(appContext, currentPolicy)
-            if (isNetworkAvailable(appContext)) {
-                executor.execute {
-                    DeviceSyncManager(appContext).syncInBackground(fromJob = false)
-                }
+            schedulerContext = appContext
+            if (forceImmediate) {
+                scheduleLocked(computeDelayMinutes(appContext, currentPolicy))
+            } else {
+                ensureScheduledLocked(currentPolicy)
             }
+            com.mdm.agent.admin.AntiBypassManager.scheduleWatchdogIfEnabled(appContext, currentPolicy)
+            (forceImmediate || !wasStarted) && isNetworkAvailable(appContext)
+        }
+        if (shouldSyncNow) {
+            enqueueBackgroundSync(appContext, fromJob = false)
         }
     }
 
@@ -70,27 +72,12 @@ class DeviceSyncManager(private val context: Context) {
         val shouldSyncNow = triggerSyncIfDue &&
             isNetworkAvailable(appContext) &&
             (storage.lastSync() == 0L || elapsedSinceSync >= dueMs)
-        synchronized(lock) {
-            started = true
-            schedulerContext = appContext
-            ensureScheduledLocked(currentPolicy)
-        }
-        if (shouldSyncNow) {
-            executor.execute {
-                DeviceSyncManager(appContext).syncInBackground(fromJob = false)
-            }
-        }
+        registerAndRunIfRequested(appContext, currentPolicy, shouldSyncNow = shouldSyncNow, fromJob = false)
     }
 
     fun runScheduled() {
         val appContext = context.applicationContext
-        synchronized(lock) {
-            started = true
-            schedulerContext = appContext
-            executor.execute {
-                DeviceSyncManager(appContext).syncInBackground(fromJob = false)
-            }
-        }
+        registerAndRunIfRequested(appContext, policy = null, shouldSyncNow = true, fromJob = false)
     }
 
     fun syncOnce(): Result = syncOnceInternal(manual = true, fromJob = false)
@@ -166,15 +153,11 @@ class DeviceSyncManager(private val context: Context) {
                 val policy = api.policy()
                 val changed = current == null || policy != current
                 storage.savePolicy(policy)
-                syncPrefs.edit()
-                    .putInt(KEY_CONSECUTIVE_FAILURES, 0)
-                    .remove(KEY_LAST_SYNC_ERROR)
-                    .remove(KEY_LAST_HTTP_STATUS)
-                    .apply()
+                clearSyncFailureState(syncPrefs)
                 DeviceLibraryManager(appContext).reconcile(api, policy)
                 PolicyManager(appContext).apply(policy)
                 if (changed) {
-                    acknowledgePolicyApplied(api, syncPrefs, policy.revision)
+                    reportPolicyApplied(api, syncPrefs, policy.revision, queueOnFailure = true)
                 } else {
                     flushPendingPolicyAck(api, syncPrefs)
                 }
@@ -183,11 +166,7 @@ class DeviceSyncManager(private val context: Context) {
             }
 
             storage.markSynced()
-            syncPrefs.edit()
-                .putInt(KEY_CONSECUTIVE_FAILURES, 0)
-                .remove(KEY_LAST_SYNC_ERROR)
-                .remove(KEY_LAST_HTTP_STATUS)
-                .apply()
+            clearSyncFailureState(syncPrefs)
             flushPendingPolicyAck(api, syncPrefs)
 
             val resetId = extractResetId(heartbeat)
@@ -238,7 +217,7 @@ class DeviceSyncManager(private val context: Context) {
                 storage.savePolicy(policy)
                 DeviceLibraryManager(appContext).reconcile(api, policy)
                 PolicyManager(appContext).apply(policy)
-                acknowledgePolicyApplied(api, syncPrefs, policy.revision)
+                reportPolicyApplied(api, syncPrefs, policy.revision, queueOnFailure = true)
                 Log.i("MDM-EU", "policy applied revision=${policy.revision} kiosk=${policy.kioskEnabled}")
                 Result(attempted = true, changed = true, policy = policy, error = null)
             } else {
@@ -269,18 +248,12 @@ class DeviceSyncManager(private val context: Context) {
         }
     }
 
-    private fun acknowledgePolicyApplied(
-        api: MyMDMApi,
-        syncPrefs: android.content.SharedPreferences,
-        revision: Int,
-    ) {
-        runCatching {
-            api.postPolicyStatus(revision, "applied", null)
-            syncPrefs.edit().remove(KEY_PENDING_POLICY_ACK_REV).apply()
-        }.onFailure {
-            syncPrefs.edit().putInt(KEY_PENDING_POLICY_ACK_REV, revision).apply()
-            Log.w("MDM-EU", "policy status report queued for retry (rev=$revision): ${it.message}")
-        }
+    private fun clearSyncFailureState(syncPrefs: android.content.SharedPreferences) {
+        syncPrefs.edit()
+            .putInt(KEY_CONSECUTIVE_FAILURES, 0)
+            .remove(KEY_LAST_SYNC_ERROR)
+            .remove(KEY_LAST_HTTP_STATUS)
+            .apply()
     }
 
     private fun flushPendingPolicyAck(
@@ -288,13 +261,30 @@ class DeviceSyncManager(private val context: Context) {
         syncPrefs: android.content.SharedPreferences,
     ) {
         val pendingRev = syncPrefs.getInt(KEY_PENDING_POLICY_ACK_REV, 0)
-        if (pendingRev <= 0) return
+        if (pendingRev > 0) {
+            reportPolicyApplied(api, syncPrefs, pendingRev, queueOnFailure = false)
+        }
+    }
+
+    private fun reportPolicyApplied(
+        api: MyMDMApi,
+        syncPrefs: android.content.SharedPreferences,
+        revision: Int,
+        queueOnFailure: Boolean,
+    ) {
         runCatching {
-            api.postPolicyStatus(pendingRev, "applied", null)
+            api.postPolicyStatus(revision, "applied", null)
             syncPrefs.edit().remove(KEY_PENDING_POLICY_ACK_REV).apply()
-            Log.i("MDM-EU", "flushed pending policy acknowledgement revision=$pendingRev")
+            if (!queueOnFailure) {
+                Log.i("MDM-EU", "flushed pending policy acknowledgement revision=$revision")
+            }
         }.onFailure {
-            Log.w("MDM-EU", "pending policy ack retry failed (rev=$pendingRev): ${it.message}")
+            if (queueOnFailure) {
+                syncPrefs.edit().putInt(KEY_PENDING_POLICY_ACK_REV, revision).apply()
+                Log.w("MDM-EU", "policy status report queued for retry (rev=$revision): ${it.message}")
+            } else {
+                Log.w("MDM-EU", "pending policy ack retry failed (rev=$revision): ${it.message}")
+            }
         }
     }
 
@@ -315,8 +305,8 @@ class DeviceSyncManager(private val context: Context) {
     }
 
     companion object {
-        internal const val DEFAULT_SYNC_INTERVAL_MINUTES = 15L
-        internal const val BACKGROUND_MIN_SYNC_INTERVAL_MINUTES = 15L
+        internal const val DEFAULT_SYNC_INTERVAL_MINUTES = 2L
+        internal const val BACKGROUND_MIN_SYNC_INTERVAL_MINUTES = 2L
         internal const val LOW_BATTERY_SYNC_INTERVAL_MINUTES = 30L
         internal const val POWER_SAVE_SYNC_INTERVAL_MINUTES = 45L
         internal const val LOW_BATTERY_THRESHOLD_PERCENT = 20
@@ -335,19 +325,50 @@ class DeviceSyncManager(private val context: Context) {
         private val executor = Executors.newSingleThreadExecutor()
         private var schedulerContext: Context? = null
 
-        internal fun runFromJob(context: Context, onFinished: () -> Unit) {
+        private fun registerAndRunIfRequested(
+            context: Context,
+            policy: Policy?,
+            shouldSyncNow: Boolean,
+            fromJob: Boolean,
+            onFinished: (() -> Unit)? = null,
+        ) {
             val appContext = context.applicationContext
             synchronized(lock) {
                 started = true
                 schedulerContext = appContext
-            }
-            executor.execute {
-                try {
-                    DeviceSyncManager(appContext).syncInBackground(fromJob = true)
-                } finally {
-                    onFinished()
+                if (policy != null) {
+                    ensureScheduledLocked(policy)
                 }
             }
+            if (shouldSyncNow) {
+                enqueueBackgroundSync(appContext, fromJob = fromJob, onFinished = onFinished)
+            } else {
+                onFinished?.invoke()
+            }
+        }
+
+        private fun enqueueBackgroundSync(
+            appContext: Context,
+            fromJob: Boolean,
+            onFinished: (() -> Unit)? = null,
+        ) {
+            executor.execute {
+                try {
+                    DeviceSyncManager(appContext).syncInBackground(fromJob = fromJob)
+                } finally {
+                    onFinished?.invoke()
+                }
+            }
+        }
+
+        internal fun runFromJob(context: Context, onFinished: () -> Unit) {
+            registerAndRunIfRequested(
+                context = context,
+                policy = null,
+                shouldSyncNow = true,
+                fromJob = true,
+                onFinished = onFinished,
+            )
         }
 
         internal fun cancelScheduled(context: Context) {
@@ -380,14 +401,8 @@ class DeviceSyncManager(private val context: Context) {
             }
         }
 
-        internal fun hasOrganizationChanged(heartbeat: JSONObject, currentOrganization: String): Boolean {
-            val rawOrg = if (heartbeat.has("organization_name") && !heartbeat.isNull("organization_name")) {
-                heartbeat.optString("organization_name", "")
-            } else {
-                null
-            }
-            return hasOrganizationChanged(rawOrg, currentOrganization)
-        }
+        internal fun hasOrganizationChanged(heartbeat: JSONObject, currentOrganization: String): Boolean =
+            hasOrganizationChanged(heartbeat.optNonNullString("organization_name"), currentOrganization)
 
         internal fun hasOrganizationChanged(serverOrganization: String?, currentOrganization: String): Boolean {
             val serverOrg = serverOrganization?.trim().orEmpty()
@@ -403,23 +418,8 @@ class DeviceSyncManager(private val context: Context) {
         }
 
         internal fun extractResetId(heartbeat: JSONObject): String? {
-            val resetObj = heartbeat.optJSONObject("reset")
-            val fromResetObj = if (resetObj != null) {
-                listOf("id", "reset_id").firstNotNullOfOrNull { key ->
-                    if (resetObj.has(key) && !resetObj.isNull(key)) {
-                        resetObj.opt(key)?.toString()
-                    } else {
-                        null
-                    }
-                }
-            } else {
-                null
-            }
-            val legacy = if (heartbeat.has("factory_reset") && !heartbeat.isNull("factory_reset")) {
-                heartbeat.opt("factory_reset")?.toString()
-            } else {
-                null
-            }
+            val fromResetObj = heartbeat.optJSONObject("reset")?.optNonNullStringOf("id", "reset_id")
+            val legacy = heartbeat.optNonNullString("factory_reset")
             return resolveResetId(fromResetObj, legacy)
         }
 
@@ -452,11 +452,7 @@ class DeviceSyncManager(private val context: Context) {
             val seenIds = HashSet<String>()
             fun addIfValid(obj: JSONObject?) {
                 if (obj == null) return
-                val id = if (obj.has("id") && !obj.isNull("id")) {
-                    obj.opt("id")?.toString()?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
-                } else {
-                    null
-                }
+                val id = obj.optNonNullString("id")
                 if (id != null && !seenIds.add(id)) return
                 list.add(obj)
             }
@@ -541,7 +537,7 @@ class DeviceSyncManager(private val context: Context) {
             val scheduler = appContext.getSystemService(JobScheduler::class.java) ?: return
             val delayMs = TimeUnit.MINUTES.toMillis(delayMinutes.coerceAtLeast(1L))
             val flexMs = (delayMs / 3L).coerceIn(
-                TimeUnit.MINUTES.toMillis(2L),
+                TimeUnit.SECONDS.toMillis(30L),
                 TimeUnit.MINUTES.toMillis(15L),
             )
             val job = JobInfo.Builder(

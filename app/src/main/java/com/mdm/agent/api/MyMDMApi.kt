@@ -4,9 +4,7 @@ import android.os.Build
 import com.mdm.agent.BuildConfig
 import com.mdm.agent.api.models.Policy
 import com.mdm.agent.core.RetryPolicy
-import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
@@ -35,11 +33,6 @@ data class EnrollApiResponse(
 )
 
 class MyMDMApi(private val serverUrl: String, private val credential: String? = null) {
-
-    fun enroll(token: String): Pair<String, Pair<String, Policy>> {
-        val details = enrollDetailed(token)
-        return details.deviceId to (details.deviceToken to details.policy)
-    }
 
     fun enrollDetailed(
         token: String,
@@ -145,7 +138,36 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
      * Streams an APK directly to [destination] without buffering the full payload in memory,
      * returning the lowercase hex SHA-256 digest computed during transfer.
      */
-    fun downloadToFile(url: String, destination: File): String = RetryPolicy.execute(
+    fun downloadToFile(url: String, destination: File): String = streamToFileWithSha256(
+        initialUrl = url,
+        destination = destination,
+        accept = "application/vnd.android.package-archive",
+        auth = false,
+        readTimeoutMs = DOWNLOAD_READ_TIMEOUT_MS,
+        copyFallbackOnRenameFailure = true,
+    )
+
+    fun downloadLibrary(sha256: String, destination: File): String {
+        val normalizedSha = sha256.trim().lowercase()
+        require(normalizedSha.matches(Regex("^[a-f0-9]{64}$"))) { "Huella SHA-256 inválida" }
+        return streamToFileWithSha256(
+            initialUrl = buildUrl("/api/v1/device/library/$normalizedSha"),
+            destination = destination,
+            accept = "application/octet-stream",
+            auth = true,
+            readTimeoutMs = LIBRARY_READ_TIMEOUT_MS,
+            copyFallbackOnRenameFailure = false,
+        )
+    }
+
+    private fun streamToFileWithSha256(
+        initialUrl: String,
+        destination: File,
+        accept: String,
+        auth: Boolean,
+        readTimeoutMs: Int,
+        copyFallbackOnRenameFailure: Boolean,
+    ): String = RetryPolicy.execute(
         maxAttempts = 3,
         shouldRetry = { e -> shouldRetryError(e, "GET") },
         delayMsForAttempt = { attempt, e -> retryDelayMs(attempt, (e as? ServerHttpException)?.retryAfterMs) },
@@ -154,10 +176,10 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         val temporary = File(destination.parentFile, "${destination.name}.part")
         try {
             val conn = openGetFollowingRedirects(
-                initialUrl = url,
-                accept = "application/vnd.android.package-archive",
-                auth = false,
-                readTimeoutMs = DOWNLOAD_READ_TIMEOUT_MS,
+                initialUrl = initialUrl,
+                accept = accept,
+                auth = auth,
+                readTimeoutMs = readTimeoutMs,
                 forceClose = attempt > 1
             )
             try {
@@ -184,11 +206,14 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
                         output.fd.sync()
                     }
                 }
-                check(temporary.renameTo(destination) || runCatching {
-                    temporary.copyTo(destination, overwrite = true)
-                    temporary.delete()
-                    true
-                }.getOrDefault(false)) { "No se pudo finalizar la descarga del archivo" }
+                val renamed = temporary.renameTo(destination) || (
+                    copyFallbackOnRenameFailure && runCatching {
+                        temporary.copyTo(destination, overwrite = true)
+                        temporary.delete()
+                        true
+                    }.getOrDefault(false)
+                )
+                check(renamed) { "No se pudo finalizar la descarga del archivo" }
                 digest.digest().joinToString("") { "%02x".format(it) }
             } finally {
                 conn.disconnect()
@@ -196,84 +221,6 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         } catch (e: Throwable) {
             temporary.delete()
             throw e
-        }
-    }
-
-    fun download(url: String): ByteArray = RetryPolicy.execute(
-        maxAttempts = 3,
-        shouldRetry = { e -> shouldRetryError(e, "GET") },
-        delayMsForAttempt = { attempt, e -> retryDelayMs(attempt, (e as? ServerHttpException)?.retryAfterMs) },
-    ) { attempt ->
-        val conn = openGetFollowingRedirects(
-            initialUrl = url,
-            accept = "application/vnd.android.package-archive",
-            auth = false,
-            readTimeoutMs = DOWNLOAD_READ_TIMEOUT_MS,
-            forceClose = attempt > 1
-        )
-        try {
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                val errStream = conn.errorStream ?: runCatching { conn.inputStream }.getOrNull()
-                val text = errStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                throw ServerHttpException(code, formatServerResponseMessage(code, text), parseRetryAfterMs(conn.getHeaderField("Retry-After")))
-            }
-            val buffer = ByteArrayOutputStream()
-            conn.inputStream.use { input -> input.copyTo(buffer) }
-            buffer.toByteArray()
-        } finally {
-            conn.disconnect()
-        }
-    }
-
-    fun downloadLibrary(sha256: String, destination: File): String {
-        val normalizedSha = sha256.trim().lowercase()
-        require(normalizedSha.matches(Regex("^[a-f0-9]{64}$"))) { "Huella SHA-256 inválida" }
-        val initialUrl = buildUrl("/api/v1/device/library/$normalizedSha")
-        return RetryPolicy.execute(
-            maxAttempts = 3,
-            shouldRetry = { e -> shouldRetryError(e, "GET") },
-            delayMsForAttempt = { attempt, e -> retryDelayMs(attempt, (e as? ServerHttpException)?.retryAfterMs) },
-        ) { attempt ->
-            destination.parentFile?.mkdirs()
-            val temporary = File(destination.parentFile, destination.name + ".part")
-            try {
-                val conn = openGetFollowingRedirects(
-                    initialUrl = initialUrl,
-                    accept = "application/octet-stream",
-                    auth = true,
-                    readTimeoutMs = LIBRARY_READ_TIMEOUT_MS,
-                    forceClose = attempt > 1
-                )
-                try {
-                    val code = conn.responseCode
-                    if (code !in 200..299) {
-                        val errStream = conn.errorStream ?: runCatching { conn.inputStream }.getOrNull()
-                        val text = errStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                        throw ServerHttpException(code, formatServerResponseMessage(code, text), parseRetryAfterMs(conn.getHeaderField("Retry-After")))
-                    }
-                    val digest = MessageDigest.getInstance("SHA-256")
-                    conn.inputStream.use { input ->
-                        FileOutputStream(temporary).use { output ->
-                            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                            while (true) {
-                                val read = input.read(buffer)
-                                if (read < 0) break
-                                output.write(buffer, 0, read)
-                                digest.update(buffer, 0, read)
-                            }
-                            output.fd.sync()
-                        }
-                    }
-                    check(temporary.renameTo(destination)) { "No se pudo finalizar la descarga del archivo" }
-                    digest.digest().joinToString("") { "%02x".format(it) }
-                } finally {
-                    conn.disconnect()
-                }
-            } catch (e: Throwable) {
-                temporary.delete()
-                throw e
-            }
         }
     }
 
@@ -591,27 +538,9 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         }
 
         private fun extractPrimaryText(json: JSONObject): String? {
-            for (key in MESSAGE_KEYS) {
-                if (!json.has(key) || json.isNull(key)) continue
-                val value = json.opt(key)
-                when (value) {
-                    is JSONObject -> {
-                        val nested = extractPrimaryText(value)
-                        if (!nested.isNullOrBlank()) return nested
-                    }
-                    is JSONArray -> {
-                        val list = extractErrorsList(value)
-                        if (list.isNotEmpty()) return list.joinToString(" · ")
-                    }
-                    else -> {
-                        val text = value?.toString()?.trim().orEmpty()
-                        if (text.isNotBlank() && !text.equals("null", ignoreCase = true)) {
-                            return text
-                        }
-                    }
-                }
-            }
-            return null
+            val parsed = com.mdm.agent.vpn.RemoteDnsJson.parseRawValue(json.toString()) as? Map<*, *>
+                ?: return null
+            return extractPrimaryTextFromMap(parsed)
         }
 
         private fun extractPrimaryTextFromMap(map: Map<*, *>): String? {
@@ -653,35 +582,6 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
                 is Map<*, *> -> {
                     for ((_, value) in node) {
                         out.addAll(extractErrorsListFromAny(value))
-                    }
-                }
-                is String -> {
-                    val s = node.trim()
-                    if (s.isNotBlank() && !s.equals("null", ignoreCase = true)) out.add(s)
-                }
-            }
-            return out.distinct()
-        }
-
-        private fun extractErrorsList(node: Any?): List<String> {
-            val out = mutableListOf<String>()
-            when (node) {
-                is JSONArray -> {
-                    for (i in 0 until node.length()) {
-                        val item = node.opt(i) ?: continue
-                        if (item is JSONObject) {
-                            extractPrimaryText(item)?.let(out::add)
-                        } else {
-                            val s = item.toString().trim()
-                            if (s.isNotBlank() && !s.equals("null", ignoreCase = true)) out.add(s)
-                        }
-                    }
-                }
-                is JSONObject -> {
-                    val keys = node.keys()
-                    while (keys.hasNext()) {
-                        val key = keys.next()
-                        out.addAll(extractErrorsList(node.opt(key)))
                     }
                 }
                 is String -> {

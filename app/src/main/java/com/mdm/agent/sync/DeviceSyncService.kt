@@ -31,14 +31,14 @@ class DeviceSyncService : Service() {
         private const val LEGACY_CHANNEL_ID = "mymdm_management"
         private const val LEGACY_NOTIFICATION_ID = 1001
 
-        fun start(context: Context) {
+        fun start(context: Context, forceImmediate: Boolean = false) {
             val appContext = context.applicationContext
             clearLegacyNotifications(appContext)
             if (!SecureStorage(appContext).hasEnrollment()) {
                 DeviceSyncManager.cancelScheduled(appContext)
                 return
             }
-            DeviceSyncManager(appContext).start()
+            DeviceSyncManager(appContext).start(forceImmediate = forceImmediate)
         }
 
         internal fun clearLegacyNotifications(context: Context) {

@@ -97,52 +97,31 @@ object ProvisioningExtrasStore {
         context.deviceProtected().getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
     }
 
-    internal fun fromBundle(bundle: Bundle): ProvisioningExtras? {
-        val serverUrl = SERVER_URL_KEYS.firstNotNullOfOrNull { key ->
-            readBundleValueAsString(bundle, key)
-        } ?: com.mdm.agent.enrollment.EnrollmentManager.DEFAULT_SERVER_URL
-        val token = TOKEN_KEYS.firstNotNullOfOrNull { key ->
-            readBundleValueAsString(bundle, key)
-        }
-        val enableAdb = ENABLE_ADB_KEYS.firstNotNullOfOrNull { key ->
-            readBundleValueAsString(bundle, key)?.toBooleanFlag()
-        } ?: false
+    @Suppress("DEPRECATION")
+    internal fun fromBundle(bundle: Bundle): ProvisioningExtras? =
+        fromValueReader { key -> if (bundle.containsKey(key)) normalizeExtraValue(bundle.get(key)) else null }
+
+    @Suppress("DEPRECATION")
+    internal fun fromPersistableBundle(bundle: PersistableBundle): ProvisioningExtras? =
+        fromValueReader { key -> if (bundle.containsKey(key)) normalizeExtraValue(bundle.get(key)) else null }
+
+    private fun fromValueReader(read: (String) -> String?): ProvisioningExtras? {
+        val serverUrl = SERVER_URL_KEYS.firstNotNullOfOrNull(read)
+            ?: com.mdm.agent.enrollment.EnrollmentManager.DEFAULT_SERVER_URL
+        val token = TOKEN_KEYS.firstNotNullOfOrNull(read)
+        val enableAdb = ENABLE_ADB_KEYS.firstNotNullOfOrNull { key -> read(key)?.toBooleanFlag() } ?: false
         return if (!token.isNullOrBlank()) ProvisioningExtras(serverUrl, token, enableAdb) else null
     }
 
-    internal fun fromPersistableBundle(bundle: PersistableBundle): ProvisioningExtras? {
-        val serverUrl = SERVER_URL_KEYS.firstNotNullOfOrNull { key ->
-            readPersistableValueAsString(bundle, key)
-        } ?: com.mdm.agent.enrollment.EnrollmentManager.DEFAULT_SERVER_URL
-        val token = TOKEN_KEYS.firstNotNullOfOrNull { key ->
-            readPersistableValueAsString(bundle, key)
-        }
-        val enableAdb = ENABLE_ADB_KEYS.firstNotNullOfOrNull { key ->
-            readPersistableValueAsString(bundle, key)?.toBooleanFlag()
-        } ?: false
-        return if (!token.isNullOrBlank()) ProvisioningExtras(serverUrl, token, enableAdb) else null
+    private fun normalizeExtraValue(value: Any?): String? {
+        val str = value?.toString()?.trim() ?: return null
+        return str.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
     }
 
     private fun String.toBooleanFlag(): Boolean? = when (trim().lowercase()) {
         "1", "true", "yes", "si", "on" -> true
         "0", "false", "no", "off" -> false
         else -> null
-    }
-
-    @Suppress("DEPRECATION")
-    private fun readBundleValueAsString(bundle: Bundle, key: String): String? {
-        if (!bundle.containsKey(key)) return null
-        val value = bundle.get(key) ?: return null
-        val str = value.toString().trim()
-        return str.takeIf { it.isNotBlank() && it != "null" }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun readPersistableValueAsString(bundle: PersistableBundle, key: String): String? {
-        if (!bundle.containsKey(key)) return null
-        val value = bundle.get(key) ?: return null
-        val str = value.toString().trim()
-        return str.takeIf { it.isNotBlank() && it != "null" }
     }
 
     @Suppress("DEPRECATION")

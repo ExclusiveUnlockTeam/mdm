@@ -10,6 +10,7 @@ import com.mdm.agent.admin.ProvisioningExtrasStore
 import com.mdm.agent.api.MyMDMApi
 import com.mdm.agent.api.ServerHttpException
 import com.mdm.agent.api.models.Policy
+import com.mdm.agent.api.models.optNonNullStringOf
 import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.sync.DeviceSyncManager
 import com.mdm.agent.sync.DeviceSyncService
@@ -111,16 +112,15 @@ class EnrollmentManager(private val context: Context) {
         val hadEnrollmentBefore = storage.hasEnrollment()
         return runCatching {
             val (policy, serverMessage) = enrollDetailedInternal(normalizedUrl, effectiveToken, provisioning)
-            val policyManager = PolicyManager(appContext)
-            if (policyManager.isDeviceOwner()) {
-                policyManager.resumeKiosk()
-                policyManager.apply(policy, launchKiosk = false)
-                com.mdm.agent.vpn.MdmPackageDnsMonitor.scanAllPackagesAndSessionsAsync(appContext)
-            } else {
-                DeviceAdminHelper.ensure(appContext, policy)
-            }
             ProvisioningExtrasStore.clear(appContext)
-            DeviceSyncService.start(appContext)
+            applyEnrolledPolicyAndStartSync(
+                policy = policy,
+                launchKiosk = false,
+                resumeKiosk = true,
+                applyAntiResetAndWatchdog = false,
+                scanPackagesAsync = true,
+                forceImmediateSync = true,
+            )
             val org = policy.organizationName.takeIf { it.isNotBlank() } ?: "MDM-EU"
             val msg = serverMessage?.takeIf { it.isNotBlank() }
                 ?: "Dispositivo enrolado en $org (Política Rev. ${policy.revision})."
@@ -158,16 +158,36 @@ class EnrollmentManager(private val context: Context) {
         )
     }
 
-    fun applyStoredPolicyIfPresent(): Boolean {
-        val policy = storage.policy() ?: return false
+    fun applyEnrolledPolicyAndStartSync(
+        policy: Policy,
+        launchKiosk: Boolean = false,
+        resumeKiosk: Boolean = false,
+        applyAntiResetAndWatchdog: Boolean = false,
+        scanPackagesAsync: Boolean = true,
+        forceImmediateSync: Boolean = true,
+    ) {
         val policyManager = PolicyManager(appContext)
-        if (!policyManager.isDeviceOwner()) {
+        if (policyManager.isDeviceOwner()) {
+            if (resumeKiosk) policyManager.resumeKiosk()
+            if (applyAntiResetAndWatchdog) {
+                AntiResetGuard.activateBasicRestrictionsOnly(appContext)
+            }
+            policyManager.apply(policy, launchKiosk = launchKiosk)
+            if (applyAntiResetAndWatchdog) {
+                AntiResetGuard.activateQrAntiResetLock(appContext)
+            }
+            if (scanPackagesAsync) {
+                com.mdm.agent.vpn.MdmPackageDnsMonitor.scanAllPackagesAndSessionsAsync(appContext)
+            } else {
+                com.mdm.agent.vpn.MdmPackageDnsMonitor.scanAllPackagesAndSessions(appContext)
+            }
+            if (applyAntiResetAndWatchdog) {
+                com.mdm.agent.admin.AntiBypassManager.enforce(appContext, policy)
+            }
+        } else {
             DeviceAdminHelper.ensure(appContext, policy)
-            return false
         }
-        policyManager.resumeKiosk()
-        policyManager.apply(policy, launchKiosk = false)
-        return true
+        DeviceSyncService.start(appContext, forceImmediate = forceImmediateSync)
     }
 
     fun clearEnrollment() {
@@ -286,28 +306,12 @@ class EnrollmentManager(private val context: Context) {
             return runCatching {
                 val json = JSONObject(trimmed)
                 val extras = json.optJSONObject(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE) ?: json
-                val server = listOf(
-                    "com.mdm.agent.SERVER_URL",
-                    "server_url",
-                    "serverUrl",
-                    "base_url",
-                    "server"
-                ).firstNotNullOfOrNull { key ->
-                    if (extras.has(key) && !extras.isNull(key)) {
-                        extras.opt(key)?.toString()?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
-                    } else null
-                }
-                val token = listOf(
-                    "com.mdm.agent.ENROLL_TOKEN",
-                    "enrollment_token",
-                    "enroll_token",
-                    "enrollmentToken",
-                    "token"
-                ).firstNotNullOfOrNull { key ->
-                    if (extras.has(key) && !extras.isNull(key)) {
-                        extras.opt(key)?.toString()?.trim()?.takeIf { it.isNotBlank() && it != "null" }
-                    } else null
-                }
+                val server = extras.optNonNullStringOf(
+                    "com.mdm.agent.SERVER_URL", "server_url", "serverUrl", "base_url", "server"
+                )
+                val token = extras.optNonNullStringOf(
+                    "com.mdm.agent.ENROLL_TOKEN", "enrollment_token", "enroll_token", "enrollmentToken", "token"
+                )
                 server to token
             }.getOrDefault(null to null)
         }

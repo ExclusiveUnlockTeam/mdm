@@ -86,16 +86,7 @@ class ProvisioningActivity : ComponentActivity() {
                         } else {
                             "Validando inscripción en servidor…"
                         },
-                        onReachedHundred = {
-                            if (!isFinishing && !isDestroyed) {
-                                setResult(RESULT_OK)
-                                startActivity(
-                                    Intent(this, KioskActivity::class.java)
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                                )
-                                finish()
-                            }
-                        },
+                        onReachedHundred = { openKioskAndFinish() },
                         bottomContent = {
                             Column(
                                 modifier = Modifier
@@ -171,16 +162,7 @@ class ProvisioningActivity : ComponentActivity() {
                                     }
                                 }
                                 Button(
-                                    onClick = {
-                                        if (enrollmentComplete && !isFinishing && !isDestroyed) {
-                                            setResult(RESULT_OK)
-                                            startActivity(
-                                                Intent(this@ProvisioningActivity, KioskActivity::class.java)
-                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                                            )
-                                            finish()
-                                        }
-                                    },
+                                    onClick = { if (enrollmentComplete) openKioskAndFinish() },
                                     enabled = enrollmentComplete,
                                     shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.buttonColors(
@@ -292,6 +274,17 @@ class ProvisioningActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    private fun openKioskAndFinish() {
+        if (!isFinishing && !isDestroyed) {
+            setResult(RESULT_OK)
+            startActivity(
+                Intent(this, KioskActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            )
+            finish()
         }
     }
 }

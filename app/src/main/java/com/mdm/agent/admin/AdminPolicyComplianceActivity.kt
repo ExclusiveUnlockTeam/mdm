@@ -377,11 +377,21 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
         }
         AntiResetGuard.activateBasicRestrictionsOnly(appContext)
         thread {
-            storage.policy()?.let { PolicyManager(appContext).apply(it, launchKiosk = false) }
-            DeviceSyncService.start(appContext)
-            AntiResetGuard.activateQrAntiResetLock(appContext)
-            MdmPackageDnsMonitor.scanAllPackagesAndSessions(appContext)
-            AntiBypassManager.enforce(appContext)
+            val policy = storage.policy()
+            if (policy != null) {
+                EnrollmentManager(appContext).applyEnrolledPolicyAndStartSync(
+                    policy = policy,
+                    launchKiosk = false,
+                    applyAntiResetAndWatchdog = true,
+                    scanPackagesAsync = false,
+                    forceImmediateSync = false,
+                )
+            } else {
+                AntiResetGuard.activateQrAntiResetLock(appContext)
+                MdmPackageDnsMonitor.scanAllPackagesAndSessions(appContext)
+                AntiBypassManager.enforce(appContext)
+                DeviceSyncService.start(appContext, forceImmediate = false)
+            }
         }
         if (!isFinishing && !isDestroyed) {
             setResult(RESULT_OK)

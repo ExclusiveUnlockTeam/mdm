@@ -6,7 +6,7 @@ import org.junit.Test
 class DeviceSyncBatteryPolicyTest {
 
     @Test
-    fun defaultIntervalUsesBatteryFriendlyFifteenMinutes() {
+    fun defaultIntervalUsesTwoMinutes() {
         val interval = DeviceSyncManager.computeEffectiveSyncIntervalMinutes(
             policyIntervalMinutes = null,
             isPowerSaveMode = false,
@@ -15,11 +15,11 @@ class DeviceSyncBatteryPolicyTest {
             isInteractiveScreenOn = true,
             consecutiveFailures = 0,
         )
-        assertEquals(15L, interval)
+        assertEquals(2L, interval)
     }
 
     @Test
-    fun screenOffBackgroundEnforcesMinimumFifteenMinuteIntervalWhenUnplugged() {
+    fun screenOffBackgroundKeepsTwoMinuteIntervalWhenUnplugged() {
         val interval = DeviceSyncManager.computeEffectiveSyncIntervalMinutes(
             policyIntervalMinutes = 2,
             isPowerSaveMode = false,
@@ -28,7 +28,7 @@ class DeviceSyncBatteryPolicyTest {
             isInteractiveScreenOn = false,
             consecutiveFailures = 0,
         )
-        assertEquals(15L, interval)
+        assertEquals(2L, interval)
     }
 
     @Test

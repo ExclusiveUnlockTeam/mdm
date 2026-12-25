@@ -4,11 +4,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
-private fun JSONObject.optNonNullString(key: String): String? {
+internal fun JSONObject.optNonNullString(key: String): String? {
     if (!has(key) || isNull(key)) return null
     val value = opt(key)?.toString()?.trim() ?: return null
     return value.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
 }
+
+internal fun JSONObject.optNonNullStringOf(vararg keys: String): String? =
+    keys.firstNotNullOfOrNull { optNonNullString(it) }
 
 private fun JSONArray.optNonNullStringAt(index: Int): String? {
     if (isNull(index)) return null
@@ -72,7 +75,7 @@ data class Policy(
     val adminPinHash: String?,
     val allowedApps: List<String> = emptyList(),
     val libraryItems: List<LibraryItem> = emptyList(),
-    val syncIntervalMinutes: Int = 5,
+    val syncIntervalMinutes: Int = DEFAULT_SYNC_INTERVAL_MINUTES,
     val launcherBackgroundColor: String = "#7E7F7B",
     val launcherBackground: LibraryItem? = null,
     val launcherAutoGrantPermissions: Boolean = true,
@@ -134,7 +137,13 @@ data class Policy(
                         ?.let { runCatching { LibraryItem.fromJson(it) }.getOrNull() }
                         ?.takeIf { it.sha256.isNotBlank() }
                 }.distinctBy { it.sha256 },
-                syncIntervalMinutes = normalizeSyncInterval(source.optInt("sync_interval_minutes", 5)),
+                syncIntervalMinutes = normalizeSyncInterval(
+                    if (source.has("sync_interval_minutes") && !source.isNull("sync_interval_minutes")) {
+                        source.optInt("sync_interval_minutes", DEFAULT_SYNC_INTERVAL_MINUTES)
+                    } else {
+                        DEFAULT_SYNC_INTERVAL_MINUTES
+                    }
+                ),
                 launcherBackgroundColor = normalizedBackgroundColor(source.optNonNullString("launcher_background_color") ?: "#7E7F7B"),
                 launcherBackground = source.optJSONObject("launcher_background")
                     ?.let { runCatching { LibraryItem.fromJson(it) }.getOrNull() }
@@ -156,6 +165,8 @@ data class Policy(
             }
             return value?.coerceIn(0, 100)
         }
+
+        const val DEFAULT_SYNC_INTERVAL_MINUTES = 2
 
         fun normalizeSyncInterval(value: Int): Int = value.coerceIn(1, 1440)
 

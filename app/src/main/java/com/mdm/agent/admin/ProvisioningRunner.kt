@@ -5,7 +5,6 @@ import com.mdm.agent.api.models.Policy
 import com.mdm.agent.enrollment.EnrollmentManager
 import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.sync.DeviceSyncService
-import com.mdm.agent.vpn.MdmPackageDnsMonitor
 
 object ProvisioningRunner {
     @Synchronized
@@ -17,6 +16,7 @@ object ProvisioningRunner {
 
         val enrollmentManager = EnrollmentManager(appContext)
         var enableAdbRequested = false
+        var newlyEnrolled = false
         val policy = if (storage.hasEnrollment()) {
             storage.policy() ?: error("Device enrolled but local policy is missing")
         } else {
@@ -30,7 +30,7 @@ object ProvisioningRunner {
                     serverUrl = extras.serverUrl,
                     token = extras.enrollmentToken,
                     fromProvisioning = true
-                )
+                ).also { newlyEnrolled = true }
             } catch (e: Exception) {
                 enrollmentManager.cancelFailedEnrollment()
                 throw e
@@ -42,11 +42,15 @@ object ProvisioningRunner {
         }
         AntiResetGuard.activateBasicRestrictionsOnly(appContext)
         if (activateKiosk) {
-            policyManager.apply(policy, launchKiosk = true)
-            AntiResetGuard.activateQrAntiResetLock(appContext)
-            MdmPackageDnsMonitor.scanAllPackagesAndSessions(appContext)
-            AntiBypassManager.enforce(appContext, policy)
-            DeviceSyncService.start(appContext)
+            enrollmentManager.applyEnrolledPolicyAndStartSync(
+                policy = policy,
+                launchKiosk = true,
+                applyAntiResetAndWatchdog = true,
+                scanPackagesAsync = false,
+                forceImmediateSync = newlyEnrolled,
+            )
+        } else if (newlyEnrolled) {
+            DeviceSyncService.start(appContext, forceImmediate = true)
         }
         ProvisioningExtrasStore.clear(appContext)
         return policy
