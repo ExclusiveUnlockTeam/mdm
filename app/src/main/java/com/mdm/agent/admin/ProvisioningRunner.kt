@@ -23,7 +23,7 @@ object ProvisioningRunner {
             val extras = ProvisioningExtrasStore.load(appContext)
                 ?: return null
             enableAdbRequested = extras.enableAdb
-            // Grant READ_PHONE_STATE so serial/IMEI can be reported in POST /api/v1/device/enroll.
+            // Grant READ_PHONE_STATE so serial/IMEI can be reported in POST /api/device/enroll.
             policyManager.prepareAgentPermissions()
             try {
                 enrollmentManager.enroll(

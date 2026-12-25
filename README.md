@@ -54,5 +54,5 @@ adb shell dpm set-device-owner com.mdm.agent/.admin.AdminReceiver
 
 - Tráfico HTTPS obligatorio para servidores remotos (`usesCleartextTraffic="false"`, `allowBackup="false"` y `network_security_config.xml` con HTTP permitido únicamente para `localhost`, `127.0.0.1` y `10.0.2.2`).
 - Bloqueo temporal tras 5 intentos fallidos de PIN (5 minutos) en salida de kiosco y consola de mantenimiento.
-- Comunicación y activación unificadas mediante `MyMDMApi` (`/api/v1/device/enroll`) con validación TLS estándar del sistema.
+- Comunicación y activación unificadas mediante `MyMDMApi` (`/api/device/enroll`) con validación TLS estándar del sistema.
 

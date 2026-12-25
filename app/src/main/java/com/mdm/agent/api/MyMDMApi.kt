@@ -60,7 +60,7 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
             .put("serial_number", serialNumber()?.take(255) ?: JSONObject.NULL)
             .put("imei", cleanImei ?: JSONObject.NULL)
             .put("imei2", cleanImei2 ?: JSONObject.NULL)
-        val json = request("POST", "/api/v1/device/enroll", body, false)
+        val json = request("POST", "/api/device/enroll", body, false)
         val deviceId = json.optString("device_id").takeIf { it.isNotBlank() && it != "null" }
             ?: json.optString("id").takeIf { it.isNotBlank() && it != "null" }
             ?: error("Respuesta de enrolamiento sin identificador de dispositivo")
@@ -115,7 +115,7 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         if (metrics != null) {
             body.put("metrics", metrics)
         }
-        return request("POST", "/api/v1/device/heartbeat", body, true)
+        return request("POST", "/api/device/heartbeat", body, true)
     }
 
     fun commandStatus(id: String, status: String, error: String? = null, metrics: Map<String, Any?>? = null) {
@@ -124,13 +124,13 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
     }
 
     fun resetStatus(id: String, status: String, error: String? = null) {
-        request("POST", "/api/v1/device/reset/status", buildResetStatusPayload(id, status, error), true)
+        request("POST", "/api/device/reset/status", buildResetStatusPayload(id, status, error), true)
     }
 
-    fun policy(): Policy = Policy.fromJson(request("GET", "/api/v1/device/policy", null, true))
+    fun policy(): Policy = Policy.fromJson(request("GET", "/api/device/policy", null, true))
 
     fun postPolicyStatus(revision: Int, status: String, error: String?) {
-        request("POST", "/api/v1/device/policy/status", buildPolicyStatusPayload(revision, status, error), true)
+        request("POST", "/api/device/policy/status", buildPolicyStatusPayload(revision, status, error), true)
     }
 
     fun agentUpdate(force: Boolean = false, commandId: String? = null): JSONObject {
@@ -496,7 +496,7 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
 
         internal fun redactServerDetails(text: String): String = text
             .replace(Regex("https?://\\S+", RegexOption.IGNORE_CASE), "[servidor]")
-            .replace(Regex("/api/v\\d+/\\S*", RegexOption.IGNORE_CASE), "[endpoint]")
+            .replace(Regex("/api/(?:v\\d+/)?\\S*", RegexOption.IGNORE_CASE), "[endpoint]")
             .replace(Regex("\\bexclusiveunlock\\.xyz\\b", RegexOption.IGNORE_CASE), "[servidor]")
             .replace(Regex("\\s+"), " ")
             .trim()

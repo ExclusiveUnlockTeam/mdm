@@ -103,6 +103,10 @@ class MyMDMApiResponseFormattingTest {
         assertFalse(cleaned.contains("/api/v1/", ignoreCase = true))
         assertFalse(cleaned.contains("https://", ignoreCase = true))
 
+        val rawNoV1 = IllegalStateException("Error en /api/device/enroll al procesar")
+        val cleanedNoV1 = MyMDMApi.cleanExceptionMessage(rawNoV1)
+        assertFalse(cleanedNoV1.contains("/api/device/", ignoreCase = true))
+
         val plain = MyMDMApi.formatServerResponseMessage(502, "Upstream error from https://exclusiveunlock.xyz")
         assertFalse(plain.contains("exclusiveunlock.xyz", ignoreCase = true))
         assertFalse(plain.contains("https://", ignoreCase = true))
