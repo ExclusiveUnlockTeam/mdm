@@ -11,6 +11,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.WorkOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -36,9 +39,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mdm.agent.api.MyMDMApi
 import com.mdm.agent.console.AdbConsoleRunner
+import com.mdm.agent.core.Outcome
 import com.mdm.agent.enrollment.EnrollmentManager
 import com.mdm.agent.kiosk.KioskActivity
 import com.mdm.agent.storage.SecureStorage
@@ -56,6 +61,7 @@ class ProvisioningActivity : ComponentActivity() {
     private var enrollmentComplete by mutableStateOf(false)
     private var adbEnabled by mutableStateOf(false)
     private var adbMessage by mutableStateOf<String?>(null)
+    private var workProfileOk by mutableStateOf<Boolean?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -94,35 +100,106 @@ class ProvisioningActivity : ComponentActivity() {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .widthIn(max = 360.dp),
+                                    .widthIn(max = 420.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                OutlinedButton(
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val (ok, msg) = PolicyManager(this@ProvisioningActivity).enableAdbDuringEnrollment()
+                                            adbEnabled = ok || AdbConsoleRunner.verifyAdbStatus(this@ProvisioningActivity).isReadyForAdb
+                                            workProfileOk = null
+                                            adbMessage = msg
+                                        },
+                                        enabled = !adbEnabled && !enrollmentComplete,
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, Color(0xFF2D3A48)),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            contentColor = Color.White,
+                                            disabledContentColor = Color(0xFF00E676)
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("provisioning_enable_adb_button")
+                                    ) {
+                                        Text(
+                                            text = if (adbEnabled) "ADB activo" else "Activar ADB",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            when (val result = WorkProfileHelper.tryLaunchWorkProfileSetup(this@ProvisioningActivity)) {
+                                                is Outcome.Success -> {
+                                                    workProfileOk = true
+                                                    adbMessage = result.value
+                                                }
+                                                is Outcome.Failure -> {
+                                                    workProfileOk = false
+                                                    adbMessage = result.reason
+                                                }
+                                            }
+                                        },
+                                        enabled = !enrollmentComplete,
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, Color(0xFF2D3A48)),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            contentColor = Color.White
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("provisioning_work_profile_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.WorkOutline,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.size(6.dp))
+                                        Text(
+                                            text = "Perfil de trabajo",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Button(
                                     onClick = {
-                                        val (ok, msg) = PolicyManager(this@ProvisioningActivity).enableAdbDuringEnrollment()
-                                        adbEnabled = ok || AdbConsoleRunner.verifyAdbStatus(this@ProvisioningActivity).isReadyForAdb
-                                        adbMessage = msg
+                                        if (enrollmentComplete && !isFinishing && !isDestroyed) {
+                                            setResult(RESULT_OK)
+                                            startActivity(
+                                                Intent(this@ProvisioningActivity, KioskActivity::class.java)
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                            )
+                                            finish()
+                                        }
                                     },
-                                    enabled = !adbEnabled && !enrollmentComplete,
+                                    enabled = enrollmentComplete,
                                     shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, Color(0xFF2D3A48)),
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        contentColor = Color.White,
-                                        disabledContentColor = Color(0xFF00E676)
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF1F2A36),
+                                        contentColor = Color.White
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .minimumInteractiveComponentSize()
-                                        .testTag("provisioning_enable_adb_button")
+                                        .testTag("provisioning_continue_button")
                                 ) {
-                                    Text(if (adbEnabled) "ADB activo" else "ENABLE ADB")
+                                    Text(if (enrollmentComplete) "Continuar" else "Completando inscripción…")
                                 }
                                 if (adbMessage != null) {
+                                    val msgOk = workProfileOk ?: adbEnabled
                                     Text(
                                         text = adbMessage!!,
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = if (adbEnabled) PgOk else PgDanger,
+                                        color = if (msgOk) PgOk else PgDanger,
                                         textAlign = TextAlign.Center
                                     )
                                 }

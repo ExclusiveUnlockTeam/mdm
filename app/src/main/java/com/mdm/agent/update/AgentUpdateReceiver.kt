@@ -36,12 +36,12 @@ class AgentUpdateReceiver : BroadcastReceiver() {
                 } catch (error: Exception) {
                     AgentUpdateManager(context).clearPending(deleteFile = true)
                     PolicyManager(context).restoreKioskPolicy(storage.policy())
-                    report(context, storage, commandId, "failed", "Impossible d’ouvrir la confirmation Android : ${error.message}")
+                    report(context, storage, commandId, "failed", "No se pudo abrir la confirmación de Android: ${error.message}")
                 }
             } else {
                 AgentUpdateManager(context).clearPending(deleteFile = true)
                 PolicyManager(context).restoreKioskPolicy(storage.policy())
-                report(context, storage, commandId, "failed", "Android n’a pas fourni l’écran de confirmation")
+                report(context, storage, commandId, "failed", "Android no proporcionó la pantalla de confirmación")
             }
             return
         }

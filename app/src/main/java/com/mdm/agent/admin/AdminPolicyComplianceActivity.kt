@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.WorkOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mdm.agent.api.MyMDMApi
 import com.mdm.agent.console.AdbConsoleRunner
+import com.mdm.agent.core.Outcome
 import com.mdm.agent.enrollment.EnrollmentManager
 import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.sync.DeviceSyncService
@@ -120,13 +122,13 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Text(
-                                            text = "Opción de depuración ADB",
+                                            text = "Opciones de configuración",
                                             style = MaterialTheme.typography.titleSmall,
                                             color = Color.White
                                         )
                                     }
                                     Text(
-                                        text = "Puedes activar ADB durante el enrollment o presionar SKIP para continuar.",
+                                        text = "Activa ADB, configura un perfil de trabajo o presiona Continuar para configurar normal.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = Color(0xFFB0BEC5)
                                     )
@@ -178,13 +180,13 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
                                                 .testTag("compliance_enable_adb_button")
                                         ) {
                                             Text(
-                                                text = "ENABLE ADB",
+                                                text = if (adbEnabled) "ADB activo" else "Activar ADB",
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                         OutlinedButton(
-                                            onClick = { skipAdbAndContinue() },
+                                            onClick = { openWorkProfileSetup() },
                                             shape = RoundedCornerShape(12.dp),
                                             border = BorderStroke(1.dp, Color(0xFF34414F)),
                                             colors = ButtonDefaults.outlinedButtonColors(
@@ -193,14 +195,38 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .minimumInteractiveComponentSize()
-                                                .testTag("compliance_skip_adb_button")
+                                                .testTag("compliance_work_profile_button")
                                         ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.WorkOutline,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.size(6.dp))
                                             Text(
-                                                text = "SKIP",
+                                                text = "Perfil de trabajo",
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
+                                    }
+                                    Button(
+                                        onClick = { skipAdbAndContinue() },
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFF1F2A36),
+                                            contentColor = Color.White
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("compliance_skip_adb_button")
+                                    ) {
+                                        Text(
+                                            text = "Continuar",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }
@@ -305,15 +331,27 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
         }
     }
 
+    private fun openWorkProfileSetup() {
+        when (val result = WorkProfileHelper.tryLaunchWorkProfileSetup(this)) {
+            is Outcome.Success -> {
+                adbErrorMessage = null
+                adbStatusMessage = result.value
+            }
+            is Outcome.Failure -> {
+                adbErrorMessage = result.reason
+            }
+        }
+    }
+
     private fun skipAdbAndContinue() {
         adbChoiceConfirmed = true
         if (!adbEnabled && adbStatusMessage == null) {
-            adbStatusMessage = "Opción ADB omitida."
+            adbStatusMessage = "Continuando con configuración normal."
         }
         if (enrollmentReady) {
             completeCompliance()
         } else if (errorText == null) {
-            statusText = "Continuando inscripción en MDM-EU…"
+            statusText = "Continuando configuración normal en MDM-EU…"
         }
     }
 
@@ -388,9 +426,9 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
                             completeCompliance()
                         } else {
                             statusText = if (enrolledPolicy != null) {
-                                "Dispositivo inscrito. Presiona ENABLE ADB o SKIP para continuar."
+                                "Dispositivo inscrito. Elige una opción o presiona Continuar."
                             } else {
-                                "Listo para finalizar. Presiona ENABLE ADB o SKIP para continuar."
+                                "Listo para finalizar. Elige una opción o presiona Continuar."
                             }
                         }
                     }

@@ -141,6 +141,64 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
         return request("GET", path, null, true)
     }
 
+    /**
+     * Streams an APK directly to [destination] without buffering the full payload in memory,
+     * returning the lowercase hex SHA-256 digest computed during transfer.
+     */
+    fun downloadToFile(url: String, destination: File): String = RetryPolicy.execute(
+        maxAttempts = 3,
+        shouldRetry = { e -> shouldRetryError(e, "GET") },
+        delayMsForAttempt = { attempt, e -> retryDelayMs(attempt, (e as? ServerHttpException)?.retryAfterMs) },
+    ) { attempt ->
+        destination.parentFile?.mkdirs()
+        val temporary = File(destination.parentFile, "${destination.name}.part")
+        try {
+            val conn = openGetFollowingRedirects(
+                initialUrl = url,
+                accept = "application/vnd.android.package-archive",
+                auth = false,
+                readTimeoutMs = DOWNLOAD_READ_TIMEOUT_MS,
+                forceClose = attempt > 1
+            )
+            try {
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    val errStream = conn.errorStream ?: runCatching { conn.inputStream }.getOrNull()
+                    val text = errStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                    throw ServerHttpException(
+                        code,
+                        formatServerResponseMessage(code, text),
+                        parseRetryAfterMs(conn.getHeaderField("Retry-After"))
+                    )
+                }
+                val digest = MessageDigest.getInstance("SHA-256")
+                conn.inputStream.use { input ->
+                    FileOutputStream(temporary).use { output ->
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
+                        }
+                        output.fd.sync()
+                    }
+                }
+                check(temporary.renameTo(destination) || runCatching {
+                    temporary.copyTo(destination, overwrite = true)
+                    temporary.delete()
+                    true
+                }.getOrDefault(false)) { "No se pudo finalizar la descarga del archivo" }
+                digest.digest().joinToString("") { "%02x".format(it) }
+            } finally {
+                conn.disconnect()
+            }
+        } catch (e: Throwable) {
+            temporary.delete()
+            throw e
+        }
+    }
+
     fun download(url: String): ByteArray = RetryPolicy.execute(
         maxAttempts = 3,
         shouldRetry = { e -> shouldRetryError(e, "GET") },
@@ -254,7 +312,7 @@ class MyMDMApi(private val serverUrl: String, private val credential: String? = 
             }
             return conn
         }
-        error("Demasiadas redirecciones HTTP en $initialUrl")
+        error("Demasiadas redirecciones HTTP al descargar el recurso.")
     }
 
     private fun request(method: String, path: String, body: JSONObject?, auth: Boolean): JSONObject =

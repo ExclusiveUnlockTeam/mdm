@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WorkOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -387,10 +388,11 @@ class AdminActivity : ComponentActivity() {
         var pinInput by remember { mutableStateOf("") }
         var showPin by remember { mutableStateOf(false) }
         var errorText by remember {
-            val state = maintenancePinAttempts.currentState()
+            val now = android.os.SystemClock.elapsedRealtime()
+            val state = maintenancePinAttempts.currentState(now)
             mutableStateOf(
-                if (state.isLocked(System.currentTimeMillis())) {
-                    val wait = PinAttemptPolicy.formatRemainingTime(state.remainingLockMs(System.currentTimeMillis()))
+                if (state.isLocked(now)) {
+                    val wait = PinAttemptPolicy.formatRemainingTime(state.remainingLockMs(now))
                     "Demasiados intentos incorrectos. Intenta de nuevo en $wait."
                 } else null
             )
@@ -470,7 +472,7 @@ class AdminActivity : ComponentActivity() {
                     }
                     Button(
                         onClick = {
-                            val now = System.currentTimeMillis()
+                            val now = android.os.SystemClock.elapsedRealtime()
                             val attemptState = maintenancePinAttempts.currentState(now)
                             if (attemptState.isLocked(now)) {
                                 val wait = PinAttemptPolicy.formatRemainingTime(attemptState.remainingLockMs(now))
@@ -490,7 +492,7 @@ class AdminActivity : ComponentActivity() {
                                             maintenancePinAttempts.reset()
                                             maintenanceUnlocked = true
                                         } else {
-                                            val failNow = System.currentTimeMillis()
+                                            val failNow = android.os.SystemClock.elapsedRealtime()
                                             val nextState = maintenancePinAttempts.recordFailure(failNow)
                                             errorText = if (nextState.isLocked(failNow)) {
                                                 val wait = PinAttemptPolicy.formatRemainingTime(nextState.remainingLockMs(failNow))
@@ -807,6 +809,32 @@ class AdminActivity : ComponentActivity() {
                             ) {
                                 Text(if (isCheckingUpdate) "Buscando actualización…" else "Buscar actualización de la app")
                             }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val message = when (
+                                    val result = com.mdm.agent.admin.WorkProfileHelper.tryLaunchWorkProfileSetup(this@AdminActivity)
+                                ) {
+                                    is com.mdm.agent.core.Outcome.Success -> result.value
+                                    is com.mdm.agent.core.Outcome.Failure -> result.reason
+                                }
+                                Toast.makeText(this@AdminActivity, message, Toast.LENGTH_LONG).show()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("maintenance_work_profile_button")
+                        ) {
+                            Icon(Icons.Rounded.WorkOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                if (com.mdm.agent.admin.WorkProfileHelper.isWorkProfileActive(this@AdminActivity)) {
+                                    "Perfil de trabajo activo"
+                                } else {
+                                    "Configurar perfil de trabajo"
+                                }
+                            )
                         }
                         Button(
                             onClick = {

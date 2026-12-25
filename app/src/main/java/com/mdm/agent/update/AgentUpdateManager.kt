@@ -39,19 +39,12 @@ class AgentUpdateManager(private val context: Context) {
             return false
         }
 
-        val contents = api.download(url)
-        val actualSha256 = sha256Hex(contents)
+        val apk = updateFile(expectedSha256)
+        val actualSha256 = api.downloadToFile(url, apk)
         if (!actualSha256.equals(expectedSha256, ignoreCase = true)) {
+            apk.delete()
             error("APK checksum mismatch expected=$expectedSha256 actual=$actualSha256")
         }
-        val apk = updateFile(expectedSha256)
-        val temporary = File(apk.parentFile, "${apk.name}.tmp")
-        temporary.writeBytes(contents)
-        check(temporary.renameTo(apk) || runCatching {
-            temporary.copyTo(apk, overwrite = true)
-            temporary.delete()
-            true
-        }.getOrDefault(false)) { "No se pudo preparar el archivo de actualización" }
 
         if (commandId != null) check(SecureStorage(context).savePendingUpdateCommand(commandId))
         return try {

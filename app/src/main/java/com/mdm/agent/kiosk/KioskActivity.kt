@@ -379,6 +379,16 @@ class KioskActivity : ComponentActivity() {
                 onOpenMaintenance = {
                     startActivity(Intent(this@KioskActivity, AdminActivity::class.java))
                 },
+                isWorkProfileActive = com.mdm.agent.admin.WorkProfileHelper.isWorkProfileActive(this@KioskActivity),
+                onOpenWorkProfile = {
+                    val message = when (
+                        val result = com.mdm.agent.admin.WorkProfileHelper.tryLaunchWorkProfileSetup(this@KioskActivity)
+                    ) {
+                        is com.mdm.agent.core.Outcome.Success -> result.value
+                        is com.mdm.agent.core.Outcome.Failure -> result.reason
+                    }
+                    Toast.makeText(this@KioskActivity, message, Toast.LENGTH_LONG).show()
+                },
                 onOpenAppsFirewall = {
                     if (activeKiosk) {
                         startActivity(
@@ -1064,10 +1074,11 @@ class KioskActivity : ComponentActivity() {
             showMissingPinDialog = true
             return
         }
-        val state = exitPinAttempts.currentState()
+        val now = android.os.SystemClock.elapsedRealtime()
+        val state = exitPinAttempts.currentState(now)
         exitPinInput = ""
-        exitPinError = if (state.isLocked(System.currentTimeMillis())) {
-            val wait = PinAttemptPolicy.formatRemainingTime(state.remainingLockMs(System.currentTimeMillis()))
+        exitPinError = if (state.isLocked(now)) {
+            val wait = PinAttemptPolicy.formatRemainingTime(state.remainingLockMs(now))
             "Demasiados intentos incorrectos. Intenta de nuevo en $wait."
         } else {
             null
@@ -1078,7 +1089,7 @@ class KioskActivity : ComponentActivity() {
     }
 
     private fun verifyAndExitKiosk() {
-        val now = System.currentTimeMillis()
+        val now = android.os.SystemClock.elapsedRealtime()
         val currentAttempts = exitPinAttempts.currentState(now)
         if (currentAttempts.isLocked(now)) {
             val wait = PinAttemptPolicy.formatRemainingTime(currentAttempts.remainingLockMs(now))
@@ -1095,7 +1106,7 @@ class KioskActivity : ComponentActivity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 exitVerifying = false
                 if (!valid || storage.policy()?.adminPinHash != stored) {
-                    val failNow = System.currentTimeMillis()
+                    val failNow = android.os.SystemClock.elapsedRealtime()
                     val nextState = exitPinAttempts.recordFailure(failNow)
                     exitPinError = if (nextState.isLocked(failNow)) {
                         val wait = PinAttemptPolicy.formatRemainingTime(nextState.remainingLockMs(failNow))

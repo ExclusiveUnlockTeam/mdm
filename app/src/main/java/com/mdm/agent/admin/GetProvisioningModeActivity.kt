@@ -19,13 +19,10 @@ class GetProvisioningModeActivity : Activity() {
             } else {
                 null
             }
-            val selectedMode = when {
-                allowedModes.isNullOrEmpty() -> DevicePolicyManager.PROVISIONING_MODE_FULLY_MANAGED_DEVICE
-                DevicePolicyManager.PROVISIONING_MODE_FULLY_MANAGED_DEVICE in allowedModes ->
-                    DevicePolicyManager.PROVISIONING_MODE_FULLY_MANAGED_DEVICE
-                DevicePolicyManager.PROVISIONING_MODE_MANAGED_PROFILE in allowedModes ->
-                    DevicePolicyManager.PROVISIONING_MODE_MANAGED_PROFILE
-                else -> allowedModes.first()
+            val preferWorkProfile = WorkProfileHelper.isWorkProfilePreferred(this)
+            val selectedMode = WorkProfileHelper.selectProvisioningMode(allowedModes, preferWorkProfile)
+            if (preferWorkProfile && selectedMode == DevicePolicyManager.PROVISIONING_MODE_MANAGED_PROFILE) {
+                WorkProfileHelper.setWorkProfilePreferred(this, false)
             }
 
             result.putExtra(DevicePolicyManager.EXTRA_PROVISIONING_MODE, selectedMode)

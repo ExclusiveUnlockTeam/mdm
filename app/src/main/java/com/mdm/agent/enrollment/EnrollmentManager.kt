@@ -2,6 +2,7 @@ package com.mdm.agent.enrollment
 
 import android.app.admin.DevicePolicyManager
 import android.content.Context
+import com.mdm.agent.BuildConfig
 import com.mdm.agent.admin.AntiResetGuard
 import com.mdm.agent.admin.DeviceAdminHelper
 import com.mdm.agent.admin.PolicyManager
@@ -243,7 +244,17 @@ class EnrollmentManager(private val context: Context) {
             enrolledViaQr: Boolean = false,
         ): Boolean = !(isDeviceOwner || hasEnrollment || hasQrProvisioningExtras || enrolledViaQr || isManualCodeUnlocked)
 
-        fun normalizeServerUrl(raw: String): String? {
+        private const val OFFICIAL_HOST = "exclusiveunlock.xyz"
+
+        fun isAllowedOfficialHost(host: String): Boolean {
+            val normalized = host.lowercase(Locale.US)
+            return normalized == OFFICIAL_HOST || normalized.endsWith(".$OFFICIAL_HOST")
+        }
+
+        fun normalizeServerUrl(
+            raw: String,
+            allowCustomHost: Boolean = BuildConfig.DEBUG
+        ): String? {
             val trimmed = raw.trim().trimEnd('/')
             if (trimmed.isBlank()) return null
             val candidate = if (trimmed.startsWith("http://", ignoreCase = true) ||
@@ -255,11 +266,13 @@ class EnrollmentManager(private val context: Context) {
             }
             return runCatching {
                 val uri = URI(candidate)
-                val scheme = uri.scheme?.lowercase()
-                val host = uri.host?.lowercase()
-                if (host.isNullOrBlank()) return@runCatching null
+                val scheme = uri.scheme?.lowercase(Locale.US)
+                val host = uri.host?.lowercase(Locale.US)
+                if (host.isNullOrBlank() || uri.userInfo != null) return@runCatching null
                 val isLoopback = host == "localhost" || host == "127.0.0.1" || host == "10.0.2.2"
-                if (scheme == "https" || (scheme == "http" && isLoopback)) {
+                val schemeAllowed = scheme == "https" || (allowCustomHost && scheme == "http" && isLoopback)
+                val hostAllowed = allowCustomHost || isAllowedOfficialHost(host)
+                if (schemeAllowed && hostAllowed) {
                     candidate.trimEnd('/')
                 } else {
                     null

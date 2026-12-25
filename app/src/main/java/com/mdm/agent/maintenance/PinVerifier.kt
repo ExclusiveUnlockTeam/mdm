@@ -1,6 +1,7 @@
 package com.mdm.agent.maintenance
 
 import android.content.Context
+import android.os.SystemClock
 import java.security.MessageDigest
 import java.util.Base64
 import javax.crypto.SecretKeyFactory
@@ -9,11 +10,6 @@ import kotlin.math.ceil
 
 object PinVerifier {
     fun verify(pin: String, encoded: String): Boolean = runCatching {
-        if (encoded.startsWith("sha256:")) {
-            val digest = MessageDigest.getInstance("SHA-256").digest(pin.toByteArray())
-                .joinToString("") { "%02x".format(it) }
-            return@runCatching MessageDigest.isEqual(digest.toByteArray(), encoded.removePrefix("sha256:").toByteArray())
-        }
         val parts = encoded.split(':')
         if (parts.size != 4 || parts[0] != "pbkdf2-sha256") return@runCatching false
         val iterations = parts[1].toIntOrNull() ?: return@runCatching false
@@ -74,9 +70,14 @@ class PinAttemptStore(context: Context, private val scope: String) {
     private val prefs = context.applicationContext
         .getSharedPreferences("mdm_pin_attempts", Context.MODE_PRIVATE)
 
-    fun currentState(nowMs: Long = System.currentTimeMillis()): PinAttemptState {
+    fun currentState(nowMs: Long = SystemClock.elapsedRealtime()): PinAttemptState {
         val failed = prefs.getInt("${scope}_failed", 0)
         val lockedUntil = prefs.getLong("${scope}_locked_until", 0L)
+        // Reset stale lockout if elapsedRealtime() restarted after a device reboot.
+        if (lockedUntil > nowMs + PinAttemptPolicy.LOCKOUT_DURATION_MS) {
+            reset()
+            return PinAttemptState()
+        }
         val state = PinAttemptState(failed, lockedUntil)
         if (lockedUntil > 0L && !state.isLocked(nowMs)) {
             reset()
@@ -85,7 +86,7 @@ class PinAttemptStore(context: Context, private val scope: String) {
         return state
     }
 
-    fun recordFailure(nowMs: Long = System.currentTimeMillis()): PinAttemptState {
+    fun recordFailure(nowMs: Long = SystemClock.elapsedRealtime()): PinAttemptState {
         val next = PinAttemptPolicy.recordFailure(currentState(nowMs), nowMs)
         prefs.edit()
             .putInt("${scope}_failed", next.failedAttempts)

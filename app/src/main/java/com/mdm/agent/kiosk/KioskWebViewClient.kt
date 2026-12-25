@@ -20,7 +20,7 @@ class KioskWebViewClient(private val policy: Policy) : WebViewClient() {
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         if (request.isForMainFrame && !allowed(request.url.toString())) {
-            return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream("Navigation non autorisée".toByteArray()))
+            return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream("Navegación no autorizada".toByteArray()))
         }
         return null
     }
@@ -28,14 +28,14 @@ class KioskWebViewClient(private val policy: Policy) : WebViewClient() {
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         if (url != "about:blank" && !allowed(url)) {
             view.stopLoading()
-            view.loadDataWithBaseURL(null, "<html><body>Navigation non autorisée par la configuration.</body></html>", "text/html", "UTF-8", null)
+            view.loadDataWithBaseURL(null, "<html><body>Navegación no autorizada por la configuración.</body></html>", "text/html", "UTF-8", null)
         }
     }
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
         if (url != "about:blank" && !allowed(url)) {
             view.stopLoading()
-            view.loadDataWithBaseURL(null, "<html><body>Navigation non autorisée par la configuration.</body></html>", "text/html", "UTF-8", null)
+            view.loadDataWithBaseURL(null, "<html><body>Navegación no autorizada por la configuración.</body></html>", "text/html", "UTF-8", null)
         }
     }
 

@@ -49,6 +49,20 @@ class EnrollmentValidationTest {
         assertNull(EnrollmentManager.normalizeServerUrl("http://exclusiveunlock.xyz"))
         assertEquals("http://localhost:8080", EnrollmentManager.normalizeServerUrl("http://localhost:8080/"))
         assertEquals("http://127.0.0.1:8000", EnrollmentManager.normalizeServerUrl("http://127.0.0.1:8000"))
+
+        // Release enforcement (allowCustomHost = false)
+        assertEquals(
+            "https://exclusiveunlock.xyz",
+            EnrollmentManager.normalizeServerUrl("https://exclusiveunlock.xyz/", allowCustomHost = false)
+        )
+        assertEquals(
+            "https://api.exclusiveunlock.xyz",
+            EnrollmentManager.normalizeServerUrl("https://api.exclusiveunlock.xyz", allowCustomHost = false)
+        )
+        assertNull(EnrollmentManager.normalizeServerUrl("https://evil.example.com", allowCustomHost = false))
+        assertNull(EnrollmentManager.normalizeServerUrl("https://notexclusiveunlock.xyz", allowCustomHost = false))
+        assertNull(EnrollmentManager.normalizeServerUrl("http://localhost:8080", allowCustomHost = false))
+        assertNull(EnrollmentManager.normalizeServerUrl("https://user:pass@exclusiveunlock.xyz", allowCustomHost = false))
     }
 
     @Test

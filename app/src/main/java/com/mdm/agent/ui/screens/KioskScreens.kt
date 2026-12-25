@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.WorkOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -154,6 +155,8 @@ fun KioskTopHeader(
     onWifiClick: () -> Unit,
     onSyncClick: () -> Unit,
     onOpenMaintenance: () -> Unit,
+    onOpenWorkProfile: (() -> Unit)? = null,
+    isWorkProfileActive: Boolean = false,
     onOpenAppsFirewall: () -> Unit,
     onOpenDns: () -> Unit = {},
     onOpenEnrollment: (() -> Unit)? = null,
@@ -297,6 +300,17 @@ fun KioskTopHeader(
                             onOpenMaintenance()
                         }
                     )
+                    if (onOpenWorkProfile != null) {
+                        DropdownMenuItem(
+                            text = { Text(if (isWorkProfileActive) "Perfil de trabajo (Activo)" else "Perfil de trabajo") },
+                            leadingIcon = { Icon(Icons.Rounded.WorkOutline, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenWorkProfile()
+                            },
+                            modifier = Modifier.testTag("menu_work_profile_item")
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text("Sección Apps") },
                         leadingIcon = { Icon(Icons.Rounded.Apps, contentDescription = null) },
