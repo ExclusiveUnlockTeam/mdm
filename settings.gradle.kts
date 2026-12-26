@@ -13,5 +13,13 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "MDM-EU"
-include(":app")
-
+include(
+    ":proto",
+    ":devicepolicy",
+    ":policy",
+    ":kiosk",
+    ":remote",
+    ":oem",
+    ":core",
+    ":app",
+)

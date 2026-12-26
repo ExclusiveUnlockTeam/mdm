@@ -56,6 +56,14 @@ android {
 }
 
 dependencies {
+    implementation(project(":proto"))
+    implementation(project(":devicepolicy"))
+    implementation(project(":policy"))
+    implementation(project(":kiosk"))
+    implementation(project(":remote"))
+    implementation(project(":oem"))
+    implementation(project(":core"))
+
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.9.3")
     // implementation("androidx.fragment:fragment-ktx:1.8.5") // unused
