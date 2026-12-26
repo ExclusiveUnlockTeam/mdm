@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -13,16 +14,20 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.WorkOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -73,11 +78,17 @@ class GetProvisioningModeActivity : ComponentActivity() {
         }
 
         val preferWorkProfile = WorkProfileHelper.isWorkProfilePreferred(this)
-        if (!WorkProfileHelper.shouldShowModeChooser(allowedModes, preferWorkProfile)) {
+        val showChooser = WorkProfileHelper.shouldShowModeChooser(allowedModes, preferWorkProfile)
+        Log.i(
+            "MDM-EU",
+            "GetProvisioningModeActivity allowedModes=$allowedModes preferWorkProfile=$preferWorkProfile showChooser=$showChooser"
+        )
+        if (!showChooser) {
             val selectedMode = WorkProfileHelper.selectProvisioningMode(allowedModes, preferWorkProfile)
             if (preferWorkProfile && selectedMode == DevicePolicyManager.PROVISIONING_MODE_MANAGED_PROFILE) {
                 WorkProfileHelper.setWorkProfilePreferred(this, false)
             }
+            Log.i("MDM-EU", "GetProvisioningModeActivity auto-selected mode=$selectedMode")
             finishWithMode(selectedMode)
             return
         }
@@ -88,6 +99,7 @@ class GetProvisioningModeActivity : ComponentActivity() {
                     modifier = Modifier
                         .fillMaxSize()
                         .background(Color.Black)
+                        .systemBarsPadding()
                         .padding(24.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -98,6 +110,7 @@ class GetProvisioningModeActivity : ComponentActivity() {
                         modifier = Modifier
                             .fillMaxWidth()
                             .widthIn(max = 460.dp)
+                            .verticalScroll(rememberScrollState())
                     ) {
                         Column(
                             modifier = Modifier.padding(24.dp),
@@ -117,60 +130,63 @@ class GetProvisioningModeActivity : ComponentActivity() {
                                 textAlign = TextAlign.Center
                             )
                             Text(
-                                text = "Elige si deseas crear un perfil de trabajo, activar ADB para la configuración o continuar con el enrollment normal.",
+                                text = "Elige si deseas activar ADB, crear un perfil de trabajo o continuar con el enrollment normal.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            OutlinedButton(
+                                onClick = { enableAdbSelected = !enableAdbSelected },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, if (enableAdbSelected) PgOk else PgLine.copy(alpha = 0.4f)),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = if (enableAdbSelected) PgOk else MaterialTheme.colorScheme.onSurface
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("mode_enable_adb_button")
                             ) {
-                                OutlinedButton(
-                                    onClick = { enableAdbSelected = !enableAdbSelected },
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, if (enableAdbSelected) PgOk else PgLine.copy(alpha = 0.4f)),
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        contentColor = if (enableAdbSelected) PgOk else MaterialTheme.colorScheme.onSurface
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("mode_enable_adb_button")
-                                ) {
-                                    Text(
-                                        text = if (enableAdbSelected) "ADB activo" else "Activar ADB",
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Button(
-                                    onClick = {
-                                        WorkProfileHelper.setWorkProfilePreferred(this@GetProvisioningModeActivity, false)
-                                        finishWithMode(DevicePolicyManager.PROVISIONING_MODE_MANAGED_PROFILE)
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = PgAccent,
-                                        contentColor = PgOnAccent
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("mode_work_profile_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.WorkOutline,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.size(6.dp))
-                                    Text(
-                                        text = "Perfil de trabajo",
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.Terminal,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.size(8.dp))
+                                Text(
+                                    text = if (enableAdbSelected) "ADB activo" else "Activar ADB",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    WorkProfileHelper.setWorkProfilePreferred(this@GetProvisioningModeActivity, false)
+                                    finishWithMode(DevicePolicyManager.PROVISIONING_MODE_MANAGED_PROFILE)
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PgAccent,
+                                    contentColor = PgOnAccent
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("mode_work_profile_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WorkOutline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.size(8.dp))
+                                Text(
+                                    text = "Perfil de trabajo",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             OutlinedButton(
                                 onClick = {
@@ -179,6 +195,7 @@ class GetProvisioningModeActivity : ComponentActivity() {
                                 },
                                 shape = RoundedCornerShape(12.dp),
                                 border = BorderStroke(1.dp, PgLine.copy(alpha = 0.4f)),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(
                                     contentColor = MaterialTheme.colorScheme.onSurface
                                 ),

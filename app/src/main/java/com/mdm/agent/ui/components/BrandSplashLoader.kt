@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -246,22 +249,28 @@ fun BrandEnrollmentLoadingScreen(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
+            .systemBarsPadding()
             .testTag("brand_enrollment_loading"),
         contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 32.dp),
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(
+                    horizontal = 24.dp,
+                    vertical = if (bottomContent != null) 20.dp else 32.dp
+                ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
             BrandLogoProgressRing(
                 progressPercent = progress.value.toInt().coerceIn(1, 100),
+                ringSize = if (bottomContent != null) 196.dp else 264.dp,
                 statusText = statusText
             )
             if (bottomContent != null) {
-                Spacer(modifier = Modifier.height(28.dp))
+                Spacer(modifier = Modifier.height(18.dp))
                 bottomContent()
             }
         }

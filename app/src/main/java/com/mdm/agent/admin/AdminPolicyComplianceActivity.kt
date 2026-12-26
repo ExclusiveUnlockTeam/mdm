@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -128,7 +129,7 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
                                         )
                                     }
                                     Text(
-                                        text = "Activa ADB, configura un perfil de trabajo o presiona Continuar para configurar normal.",
+                                        text = "Activa ADB, configura un perfil de trabajo o elige Omitir (normal).",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = Color(0xFFB0BEC5)
                                     )
@@ -162,57 +163,62 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
                                         }
                                     }
 
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    Button(
+                                        onClick = { enableAdbAndContinue() },
+                                        enabled = !adbEnabled,
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = PgAccent,
+                                            contentColor = PgOnAccent
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("compliance_enable_adb_button")
                                     ) {
-                                        Button(
-                                            onClick = { enableAdbAndContinue() },
-                                            enabled = !adbEnabled,
-                                            shape = RoundedCornerShape(12.dp),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = PgAccent,
-                                                contentColor = PgOnAccent
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("compliance_enable_adb_button")
-                                        ) {
-                                            Text(
-                                                text = if (adbEnabled) "ADB activo" else "Activar ADB",
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        OutlinedButton(
-                                            onClick = { openWorkProfileSetup() },
-                                            shape = RoundedCornerShape(12.dp),
-                                            border = BorderStroke(1.dp, Color(0xFF34414F)),
-                                            colors = ButtonDefaults.outlinedButtonColors(
-                                                contentColor = Color.White
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("compliance_work_profile_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.WorkOutline,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.size(6.dp))
-                                            Text(
-                                                text = "Perfil de trabajo",
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.Terminal,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.size(8.dp))
+                                        Text(
+                                            text = if (adbEnabled) "ADB activo" else "Activar ADB",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = { openWorkProfileSetup() },
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, PgAccent.copy(alpha = 0.75f)),
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            contentColor = Color.White
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("compliance_work_profile_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.WorkOutline,
+                                            contentDescription = null,
+                                            tint = PgAccent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.size(8.dp))
+                                        Text(
+                                            text = "Perfil de trabajo",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                     Button(
                                         onClick = { skipAdbAndContinue() },
                                         shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = Color(0xFF1F2A36),
                                             contentColor = Color.White
@@ -436,9 +442,9 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
                             completeCompliance()
                         } else {
                             statusText = if (enrolledPolicy != null) {
-                                "Dispositivo inscrito. Elige una opción o presiona Continuar."
+                                "Dispositivo inscrito. Elige una opción o presiona Omitir (normal)."
                             } else {
-                                "Listo para finalizar. Elige una opción o presiona Continuar."
+                                "Listo para finalizar. Elige una opción o presiona Omitir (normal)."
                             }
                         }
                     }

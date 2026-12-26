@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.WorkOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -29,6 +31,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.getValue
@@ -49,6 +52,7 @@ import com.mdm.agent.kiosk.KioskActivity
 import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.ui.components.BrandEnrollmentLoadingScreen
 import com.mdm.agent.ui.theme.MdmeuTheme
+import com.mdm.agent.ui.theme.PgAccent
 import com.mdm.agent.ui.theme.PgDanger
 import com.mdm.agent.ui.theme.PgLine
 import com.mdm.agent.ui.theme.PgOk
@@ -88,17 +92,36 @@ class ProvisioningActivity : ComponentActivity() {
                         },
                         onReachedHundred = { openKioskAndFinish() },
                         bottomContent = {
-                            Column(
+                            Surface(
+                                color = Color(0xFF12161C),
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.dp, Color(0xFF232C36)),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .widthIn(max = 420.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    .widthIn(max = 440.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Terminal,
+                                            contentDescription = null,
+                                            tint = PgAccent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "Opciones de configuración",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = Color.White
+                                        )
+                                    }
                                     OutlinedButton(
                                         onClick = {
                                             val (ok, msg) = PolicyManager(this@ProvisioningActivity).enableAdbDuringEnrollment()
@@ -109,15 +132,22 @@ class ProvisioningActivity : ComponentActivity() {
                                         enabled = !adbEnabled && !enrollmentComplete,
                                         shape = RoundedCornerShape(12.dp),
                                         border = BorderStroke(1.dp, Color(0xFF2D3A48)),
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                                         colors = ButtonDefaults.outlinedButtonColors(
                                             contentColor = Color.White,
                                             disabledContentColor = Color(0xFF00E676)
                                         ),
                                         modifier = Modifier
-                                            .weight(1f)
+                                            .fillMaxWidth()
                                             .minimumInteractiveComponentSize()
                                             .testTag("provisioning_enable_adb_button")
                                     ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Terminal,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.size(8.dp))
                                         Text(
                                             text = if (adbEnabled) "ADB activo" else "Activar ADB",
                                             maxLines = 1,
@@ -139,51 +169,58 @@ class ProvisioningActivity : ComponentActivity() {
                                         },
                                         enabled = !enrollmentComplete,
                                         shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(1.dp, Color(0xFF2D3A48)),
+                                        border = BorderStroke(1.dp, PgAccent.copy(alpha = 0.75f)),
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                                         colors = ButtonDefaults.outlinedButtonColors(
                                             contentColor = Color.White
                                         ),
                                         modifier = Modifier
-                                            .weight(1f)
+                                            .fillMaxWidth()
                                             .minimumInteractiveComponentSize()
                                             .testTag("provisioning_work_profile_button")
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.WorkOutline,
                                             contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
+                                            tint = PgAccent,
+                                            modifier = Modifier.size(18.dp)
                                         )
-                                        Spacer(modifier = Modifier.size(6.dp))
+                                        Spacer(modifier = Modifier.size(8.dp))
                                         Text(
                                             text = "Perfil de trabajo",
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                }
-                                Button(
-                                    onClick = { if (enrollmentComplete) openKioskAndFinish() },
-                                    enabled = enrollmentComplete,
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = Color(0xFF1F2A36),
-                                        contentColor = Color.White
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("provisioning_continue_button")
-                                ) {
-                                    Text(if (enrollmentComplete) "Omitir (normal)" else "Completando inscripción…")
-                                }
-                                if (adbMessage != null) {
-                                    val msgOk = workProfileOk ?: adbEnabled
-                                    Text(
-                                        text = adbMessage!!,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (msgOk) PgOk else PgDanger,
-                                        textAlign = TextAlign.Center
-                                    )
+                                    Button(
+                                        onClick = { if (enrollmentComplete) openKioskAndFinish() },
+                                        enabled = enrollmentComplete,
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFF1F2A36),
+                                            contentColor = Color.White
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("provisioning_continue_button")
+                                    ) {
+                                        Text(
+                                            text = if (enrollmentComplete) "Omitir (normal)" else "Completando inscripción…",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (adbMessage != null) {
+                                        val msgOk = workProfileOk ?: adbEnabled
+                                        Text(
+                                            text = adbMessage!!,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (msgOk) PgOk else PgDanger,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
                                 }
                             }
                         }
