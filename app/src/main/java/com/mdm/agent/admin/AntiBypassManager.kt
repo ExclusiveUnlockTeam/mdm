@@ -349,14 +349,16 @@ object AntiBypassManager {
         }.getOrDefault(false)
     }
 
-    fun enforce(context: Context, policy: Policy? = null): AntiBypassStatus {
+    fun enforceOnly(context: Context, policy: Policy? = null) {
         val appContext = context.applicationContext
         val prefs = Prefs(appContext)
-        val resolvedPolicy = policy ?: SecureStorage(appContext).policy()
+        val storage = SecureStorage(appContext)
+        val resolvedPolicy = policy ?: storage.policy()
+        val hasEnrollment = storage.hasEnrollment()
         val isPaused = PolicyManager(appContext).isPaused()
 
         enforceDeviceOwnerProtections(appContext, resolvedPolicy, isPaused)
-        if (SecureStorage(appContext).hasEnrollment() || AntiResetGuard.isAntiResetLockActive(appContext)) {
+        if (hasEnrollment || AntiResetGuard.isAntiResetLockActive(appContext)) {
             com.mdm.agent.vpn.MdmPackageDnsMonitor.scanAllPackagesAndSessionsAsync(appContext)
         }
         if (prefs.antiBypassEnabled && prefs.antiBypassWatchdogEnabled) {
@@ -364,14 +366,18 @@ object AntiBypassManager {
         } else {
             cancelWatchdog(appContext)
         }
-        if (prefs.antiBypassEnabled && SecureStorage(appContext).hasEnrollment()) {
+        if (prefs.antiBypassEnabled && hasEnrollment) {
             DeviceSyncManager(appContext).ensureAliveFromWatchdog(triggerSyncIfDue = false)
         }
         if (prefs.antiBypassEnabled && prefs.vpnEnabled && !GuardState.active.get() && VpnService.prepare(appContext) == null) {
             runCatching { MdmVpnService.startOrRebuild(appContext) }
                 .onFailure { Log.w("MDM-EU", "anti-bypass vpn restart skipped: ${it.message}") }
         }
-        return currentStatus(appContext)
+    }
+
+    fun enforce(context: Context, policy: Policy? = null): AntiBypassStatus {
+        enforceOnly(context, policy)
+        return currentStatus(context.applicationContext)
     }
 
     fun scheduleWatchdogIfEnabled(context: Context, policy: Policy? = null) {

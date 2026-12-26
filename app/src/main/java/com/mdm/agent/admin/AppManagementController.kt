@@ -363,7 +363,7 @@ class AppManagementController(
         }
     }
 
-    fun uninstallApp(packageName: String): Outcome<String> {
+    fun uninstallApp(packageName: String, commandId: String? = null): Outcome<String> {
         val cleanPkg = PackageSearchPolicy.normalizePackageInput(packageName)
             ?: return Outcome.Failure("Package ID inválido.")
         if (cleanPkg == appContext.packageName) {
@@ -384,12 +384,15 @@ class AppManagementController(
                 runCatching { dpm.setUninstallBlocked(admin, cleanPkg, false) }
                 val callbackIntent = Intent(appContext, UninstallResultReceiver::class.java).apply {
                     putExtra(UninstallResultReceiver.EXTRA_PACKAGE_NAME, cleanPkg)
+                    if (!commandId.isNullOrBlank()) {
+                        putExtra(UninstallResultReceiver.EXTRA_COMMAND_ID, commandId)
+                    }
                 }
                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
                 val pending = PendingIntent.getBroadcast(
                     appContext,
-                    cleanPkg.hashCode(),
+                    (commandId ?: cleanPkg).hashCode(),
                     callbackIntent,
                     flags
                 )
@@ -425,23 +428,29 @@ class AppManagementController(
         action: BlacklistAction = BlacklistAction.HIDE,
         extraDomains: Collection<String> = emptyList(),
         addToManualBlacklist: Boolean = true,
-        rebuildVpn: Boolean = true
+        rebuildVpn: Boolean = true,
+        blockWifi: Boolean = true,
+        blockMobile: Boolean = true,
+        respectProtectedCore: Boolean = false,
     ): Outcome<String> {
         val normalized = PackageSearchPolicy.normalizePackageInput(packageName)
             ?: return Outcome.Failure("Package ID inválido.")
         if (normalized == appContext.packageName) {
             return Outcome.Failure("No puedes bloquear el propio agente.")
         }
+        if (respectProtectedCore && isPackageCritical(normalized)) {
+            return Outcome.Failure("$normalized es un paquete crítico del sistema y no puede bloquearse.")
+        }
 
         if (addToManualBlacklist) {
             prefs.addManualBlacklistPackage(normalized)
         }
-        prefs.setWifiBlocked(normalized, true)
-        prefs.setMobileBlocked(normalized, true)
+        prefs.setWifiBlocked(normalized, blockWifi)
+        prefs.setMobileBlocked(normalized, blockMobile)
         AppListCache.updatePackageRule(appContext, normalized) {
             it.copy(
-                blockWifi = true,
-                blockMobile = true,
+                blockWifi = blockWifi,
+                blockMobile = blockMobile,
                 isManualBlacklist = addToManualBlacklist || it.isManualBlacklist
             )
         }
@@ -462,22 +471,26 @@ class AppManagementController(
             blocklistRepository.blockMdmDomains(domainsToBlock)
         } else 0
 
-        val osMsg = if (action == BlacklistAction.NONE) {
-            "Red bloqueada para $normalized."
+        val osOutcome = if (action == BlacklistAction.NONE) {
+            Outcome.Success(normalized, "Red bloqueada para $normalized.")
         } else {
-            setAppBlacklistAction(normalized, action).messageOrReason()
-        }
-        if (action == BlacklistAction.HIDE && isDeviceOwnerProvider()) {
-            val hidden = runCatching { dpm.isApplicationHidden(admin, normalized) }.getOrDefault(false)
-            if (!hidden) {
-                setAppBlacklistAction(normalized, BlacklistAction.SUSPEND)
+            val firstAttempt = setAppBlacklistAction(normalized, action)
+            if (action == BlacklistAction.HIDE && isDeviceOwnerProvider()) {
+                val hidden = runCatching { dpm.isApplicationHidden(admin, normalized) }.getOrDefault(false)
+                if (!hidden) {
+                    setAppBlacklistAction(normalized, BlacklistAction.SUSPEND)
+                } else {
+                    firstAttempt
+                }
+            } else {
+                firstAttempt
             }
         }
         if (rebuildVpn) {
             MdmVpnService.rebuildIfActive(appContext)
         }
         val dnsNote = if (addedDns > 0) " + $addedDns DNS bloqueados." else ""
-        return Outcome.Success(normalized, "$osMsg$dnsNote")
+        return Outcome.Success(normalized, "${osOutcome.messageOrReason()}$dnsNote")
     }
 
     fun unblockManualPackage(packageName: String, rebuildVpn: Boolean = true): Outcome<String> {

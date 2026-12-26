@@ -13,10 +13,46 @@ internal fun JSONObject.optNonNullString(key: String): String? {
 internal fun JSONObject.optNonNullStringOf(vararg keys: String): String? =
     keys.firstNotNullOfOrNull { optNonNullString(it) }
 
-private fun JSONArray.optNonNullStringAt(index: Int): String? {
+internal fun JSONArray.optNonNullStringAt(index: Int): String? {
     if (isNull(index)) return null
     val value = opt(index)?.toString()?.trim() ?: return null
     return value.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+}
+
+data class PolicyDnsConfig(
+    val mode: String? = null,
+    val server: String? = null,
+    val secondary: String? = null,
+    val remoteDnsUrl: String? = null,
+    val blockedDomains: List<String> = emptyList(),
+    val allowedDomains: List<String> = emptyList(),
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("mode", mode ?: JSONObject.NULL)
+        .put("server", server ?: JSONObject.NULL)
+        .put("secondary", secondary ?: JSONObject.NULL)
+        .put("remote_dns_url", remoteDnsUrl ?: JSONObject.NULL)
+        .put("blocked_domains", JSONArray(blockedDomains))
+        .put("allowed_domains", JSONArray(allowedDomains))
+
+    companion object {
+        fun fromJson(json: JSONObject): PolicyDnsConfig {
+            val blocked = json.optJSONArray("blocked_domains")
+            val allowed = json.optJSONArray("allowed_domains")
+            return PolicyDnsConfig(
+                mode = json.optNonNullString("mode")?.lowercase(),
+                server = json.optNonNullStringOf("server", "primary", "private_dns_host", "dns_server"),
+                secondary = json.optNonNullString("secondary"),
+                remoteDnsUrl = json.optNonNullStringOf("remote_dns_url", "url"),
+                blockedDomains = if (blocked != null) {
+                    (0 until blocked.length()).mapNotNull { blocked.optNonNullStringAt(it) }.distinct()
+                } else emptyList(),
+                allowedDomains = if (allowed != null) {
+                    (0 until allowed.length()).mapNotNull { allowed.optNonNullStringAt(it) }.distinct()
+                } else emptyList(),
+            )
+        }
+    }
 }
 
 data class LibraryItem(
@@ -81,7 +117,9 @@ data class Policy(
     val launcherAutoGrantPermissions: Boolean = true,
     val defaultVolume: Int? = null,
     val defaultBrightness: Int? = null,
-    val organizationName: String = ""
+    val organizationName: String = "",
+    val blockedPackages: List<String> = emptyList(),
+    val dnsConfig: PolicyDnsConfig? = null,
 ) {
     val isAppMode: Boolean get() = kioskType == "app" || kioskType == "launcher"
     val hasTarget: Boolean get() = when (kioskType) {
@@ -110,6 +148,10 @@ data class Policy(
         .put("default_brightness", defaultBrightness)
         .put("admin_pin_enabled", adminPinEnabled)
         .put("admin_pin_hash", adminPinHash)
+        .put("blocked_packages", JSONArray(blockedPackages))
+        .apply {
+            if (dnsConfig != null) put("dns_config", dnsConfig.toJson())
+        }
 
     companion object {
         fun fromJson(json: JSONObject): Policy {
@@ -151,7 +193,17 @@ data class Policy(
                 launcherAutoGrantPermissions = source.optBoolean("launcher_auto_grant_permissions", true),
                 defaultVolume = source.optNullablePercentage("default_volume"),
                 defaultBrightness = source.optNullablePercentage("default_brightness"),
-                organizationName = source.optNonNullString("organization_name").orEmpty()
+                organizationName = source.optNonNullString("organization_name").orEmpty(),
+                blockedPackages = source.optJSONArray("blocked_packages")?.let { arr ->
+                    (0 until arr.length()).mapNotNull { arr.optNonNullStringAt(it) }.distinct()
+                }.orEmpty(),
+                dnsConfig = source.optJSONObject("dns_config")?.let { PolicyDnsConfig.fromJson(it) }
+                    ?: source.optNonNullStringOf("remote_dns_url", "dns_server")?.let {
+                        PolicyDnsConfig(
+                            server = source.optNonNullString("dns_server"),
+                            remoteDnsUrl = source.optNonNullString("remote_dns_url"),
+                        )
+                    }
             )
         }
 

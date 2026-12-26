@@ -174,7 +174,7 @@ class ProvisioningActivity : ComponentActivity() {
                                         .minimumInteractiveComponentSize()
                                         .testTag("provisioning_continue_button")
                                 ) {
-                                    Text(if (enrollmentComplete) "Continuar" else "Completando inscripción…")
+                                    Text(if (enrollmentComplete) "Omitir (normal)" else "Completando inscripción…")
                                 }
                                 if (adbMessage != null) {
                                     val msgOk = workProfileOk ?: adbEnabled

@@ -96,35 +96,112 @@ class DeviceLibraryManager(private val context: Context) {
         }
     }
 
-    private fun install(apk: File, item: LibraryItem) {
+    fun installFromRemote(
+        api: MyMDMApi,
+        url: String? = null,
+        expectedSha256: String? = null,
+        expectedPackageName: String? = null,
+        commandId: String? = null,
+    ): String {
+        val cleanUrl = url?.trim()?.takeIf { it.isNotBlank() }
+        val cleanSha = expectedSha256?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+        require(cleanUrl != null || cleanSha != null) { "Falta url o sha256 para instalar la aplicación" }
+
+        directory.mkdirs()
+        val tempKey = cleanSha?.take(16) ?: System.currentTimeMillis().toString()
+        val target = File(directory, "remote-$tempKey.apk")
+        val actualSha = try {
+            if (cleanUrl != null) {
+                if (!cleanUrl.startsWith("https://", ignoreCase = true) &&
+                    !cleanUrl.startsWith("http://", ignoreCase = true)
+                ) {
+                    error("URL de descarga inválida")
+                }
+                api.downloadToFile(cleanUrl, target)
+            } else {
+                api.downloadLibrary(cleanSha!!, target)
+            }
+        } catch (e: Exception) {
+            target.delete()
+            throw e
+        }
+
+        if (cleanSha != null && !actualSha.equals(cleanSha, ignoreCase = true)) {
+            target.delete()
+            error("Huella SHA-256 incorrecta para la aplicación remota")
+        }
+
+        val archive = context.packageManager.getPackageArchiveInfo(target.absolutePath, 0)
+            ?: run {
+                target.delete()
+                error("APK Android ilegible")
+            }
+        val pkg = archive.packageName?.takeIf { it.isNotBlank() }
+            ?: run {
+                target.delete()
+                error("El APK no contiene un package_name válido")
+            }
+        if (!expectedPackageName.isNullOrBlank() && pkg != expectedPackageName.trim()) {
+            target.delete()
+            error("El paquete $pkg no coincide con $expectedPackageName")
+        }
+
+        installApkFile(
+            apk = target,
+            packageName = pkg,
+            sha256 = actualSha,
+            fileName = target.name,
+            commandId = commandId,
+        )
+        return pkg
+    }
+
+    private fun install(apk: File, item: LibraryItem) = installApkFile(
+        apk = apk,
+        packageName = item.packageName,
+        sha256 = item.sha256,
+        fileName = item.fileName,
+        commandId = null,
+    )
+
+    private fun installApkFile(
+        apk: File,
+        packageName: String?,
+        sha256: String,
+        fileName: String,
+        commandId: String?,
+    ) {
         val dpm = context.getSystemService(DevicePolicyManager::class.java)
         check(dpm.isDeviceOwnerApp(context.packageName)) { "MDM-EU debe ser Device Owner" }
         check(PolicyManager(context).beginAgentUpdate()) { "Instalación bloqueada por la política de Android" }
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-            setAppPackageName(item.packageName)
+            if (!packageName.isNullOrBlank()) setAppPackageName(packageName)
             setInstallReason(PackageManager.INSTALL_REASON_POLICY)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setPackageSource(PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE)
         }
         val sessionId = installer.createSession(params)
-        setPending(item.sha256, true)
+        setPending(sha256, true)
         try {
             installer.openSession(sessionId).use { session ->
-                session.openWrite(item.fileName, 0, apk.length()).use { output ->
+                session.openWrite(fileName, 0, apk.length()).use { output ->
                     FileInputStream(apk).use { it.copyTo(output) }
                     session.fsync(output)
                 }
                 val callback = Intent(context, LibraryInstallReceiver::class.java)
-                    .putExtra("sha256", item.sha256)
-                    .putExtra("package_name", item.packageName)
+                    .putExtra("sha256", sha256)
+                    .putExtra("package_name", packageName)
                     .putExtra("file_path", apk.absolutePath)
+                    .apply {
+                        if (!commandId.isNullOrBlank()) putExtra("command_id", commandId)
+                    }
                     .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
                 val pendingIntent = PendingIntent.getBroadcast(context, sessionId, callback, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
                 session.commit(pendingIntent.intentSender)
             }
         } catch (error: Exception) {
-            setPending(item.sha256, false)
+            setPending(sha256, false)
             runCatching { installer.abandonSession(sessionId) }
             throw error
         }

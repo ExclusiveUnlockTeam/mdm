@@ -1,35 +1,217 @@
 package com.mdm.agent.admin
 
-import android.app.Activity
 import android.app.admin.DevicePolicyManager
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.WorkOutline
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.mdm.agent.ui.theme.MdmeuTheme
+import com.mdm.agent.ui.theme.PgAccent
+import com.mdm.agent.ui.theme.PgLine
+import com.mdm.agent.ui.theme.PgOk
+import com.mdm.agent.ui.theme.PgOnAccent
 
-class GetProvisioningModeActivity : Activity() {
+class GetProvisioningModeActivity : ComponentActivity() {
+    private var enableAdbSelected by mutableStateOf(false)
+    private var allowedModes: List<Int>? = null
+    private var rawPersistableExtras: PersistableBundle? = null
+    private var parsedExtras: ProvisioningExtras? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val extras = ProvisioningExtrasStore.persistableFromIntent(intent)
-        ProvisioningExtrasStore.fromIntent(intent)?.let { ProvisioningExtrasStore.save(this, it) }
+        enableEdgeToEdge()
+        setFinishOnTouchOutside(false)
 
-        val result = Intent()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val allowedModes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                intent.getIntegerArrayListExtra(DevicePolicyManager.EXTRA_PROVISIONING_ALLOWED_PROVISIONING_MODES)
-            } else {
-                null
-            }
-            val preferWorkProfile = WorkProfileHelper.isWorkProfilePreferred(this)
+        rawPersistableExtras = ProvisioningExtrasStore.persistableFromIntent(intent)
+        parsedExtras = ProvisioningExtrasStore.fromIntent(intent)?.also {
+            ProvisioningExtrasStore.save(this, it)
+            enableAdbSelected = it.enableAdb
+        }
+
+        allowedModes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            intent.getIntegerArrayListExtra(DevicePolicyManager.EXTRA_PROVISIONING_ALLOWED_PROVISIONING_MODES)
+        } else {
+            null
+        }
+
+        val preferWorkProfile = WorkProfileHelper.isWorkProfilePreferred(this)
+        if (!WorkProfileHelper.shouldShowModeChooser(allowedModes, preferWorkProfile)) {
             val selectedMode = WorkProfileHelper.selectProvisioningMode(allowedModes, preferWorkProfile)
             if (preferWorkProfile && selectedMode == DevicePolicyManager.PROVISIONING_MODE_MANAGED_PROFILE) {
                 WorkProfileHelper.setWorkProfilePreferred(this, false)
             }
+            finishWithMode(selectedMode)
+            return
+        }
 
+        setContent {
+            MdmeuTheme {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black)
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, PgLine.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 460.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Shield,
+                                contentDescription = null,
+                                tint = PgAccent,
+                                modifier = Modifier.size(36.dp)
+                            )
+                            Text(
+                                text = "Modo de configuración",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = "Elige si deseas crear un perfil de trabajo, activar ADB para la configuración o continuar con el enrollment normal.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { enableAdbSelected = !enableAdbSelected },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, if (enableAdbSelected) PgOk else PgLine.copy(alpha = 0.4f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        contentColor = if (enableAdbSelected) PgOk else MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("mode_enable_adb_button")
+                                ) {
+                                    Text(
+                                        text = if (enableAdbSelected) "ADB activo" else "Activar ADB",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        WorkProfileHelper.setWorkProfilePreferred(this@GetProvisioningModeActivity, false)
+                                        finishWithMode(DevicePolicyManager.PROVISIONING_MODE_MANAGED_PROFILE)
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = PgAccent,
+                                        contentColor = PgOnAccent
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("mode_work_profile_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.WorkOutline,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.size(6.dp))
+                                    Text(
+                                        text = "Perfil de trabajo",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    WorkProfileHelper.setWorkProfilePreferred(this@GetProvisioningModeActivity, false)
+                                    finishWithMode(DevicePolicyManager.PROVISIONING_MODE_FULLY_MANAGED_DEVICE)
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, PgLine.copy(alpha = 0.4f)),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("mode_skip_normal_button")
+                            ) {
+                                Text(
+                                    text = "Omitir (enrollment normal)",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun finishWithMode(selectedMode: Int) {
+        val result = Intent()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             result.putExtra(DevicePolicyManager.EXTRA_PROVISIONING_MODE, selectedMode)
             result.putExtra(DevicePolicyManager.EXTRA_PROVISIONING_SKIP_EDUCATION_SCREENS, true)
-            extras?.let {
-                result.putExtra(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, it)
+            val updatedBundle = (rawPersistableExtras ?: PersistableBundle()).apply {
+                putBoolean("com.mdm.agent.ENABLE_ADB", enableAdbSelected)
             }
+            parsedExtras?.let {
+                ProvisioningExtrasStore.save(this, it.copy(enableAdb = enableAdbSelected))
+            }
+            result.putExtra(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, updatedBundle)
         }
         setResult(RESULT_OK, result)
         finish()

@@ -28,9 +28,11 @@ class LibraryInstallReceiver : BroadcastReceiver() {
             }
         }
 
+        val commandId = intent.getStringExtra("command_id")
         DeviceLibraryManager(context).clearPending(sha256)
         if (status == PackageInstaller.STATUS_SUCCESS) {
-            intent.getStringExtra("package_name")?.let { packageName ->
+            val installedPkg = intent.getStringExtra("package_name")
+            installedPkg?.let { packageName ->
                 val manager = DeviceLibraryManager(context)
                 manager.markApplied(packageName, sha256)
                 if (SecureStorage(context).policy()?.launcherAutoGrantPermissions != false) {
@@ -40,10 +42,28 @@ class LibraryInstallReceiver : BroadcastReceiver() {
             }
             intent.getStringExtra("file_path")?.let { java.io.File(it).delete() }
             Log.i("MDM-EU", "library APK installed sha256=$sha256")
+            com.mdm.agent.sync.DeviceCommandExecutor.reportCommandStatusAsync(
+                context = context,
+                receiver = this,
+                commandId = commandId,
+                status = "applied",
+                error = null,
+                metrics = installedPkg?.let { mapOf("package_name" to it, "sha256" to sha256) },
+            )
         } else {
-            Log.e("MDM-EU", "library APK install failed: ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
+            val errMsg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
+            Log.e("MDM-EU", "library APK install failed: $errMsg")
+            com.mdm.agent.sync.DeviceCommandExecutor.reportCommandStatusAsync(
+                context = context,
+                receiver = this,
+                commandId = commandId,
+                status = "failed",
+                error = errMsg.ifBlank { "Error al instalar APK remoto" },
+            )
         }
         PolicyManager(context).restoreKioskPolicy(SecureStorage(context).policy())
-        context.startActivity(Intent(context, KioskActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        if (commandId.isNullOrBlank()) {
+            context.startActivity(Intent(context, KioskActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        }
     }
 }

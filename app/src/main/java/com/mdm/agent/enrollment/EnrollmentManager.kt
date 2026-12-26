@@ -152,7 +152,7 @@ class EnrollmentManager(private val context: Context) {
             policyRevision = policy?.revision ?: 0,
             lastSyncMs = storage.lastSync(),
             tokenUsageCount = storage.tokenUsageCount(),
-            lastValidPolicyJson = storage.policyJsonFormatted() ?: "{}",
+            lastValidPolicyJson = "{}",
             organizationName = policy?.organizationName.orEmpty(),
             enrolledViaQr = storage.enrolledViaQr(),
         )

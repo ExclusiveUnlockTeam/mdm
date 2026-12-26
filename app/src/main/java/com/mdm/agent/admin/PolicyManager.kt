@@ -142,6 +142,26 @@ class PolicyManager(private val context: Context) {
                 clearPersistentHome()
             }
         }
+        if (policy.blockedPackages.isNotEmpty() || policy.dnsConfig != null) {
+            val controller = LocalPolicyController(context)
+            if (policy.blockedPackages.isNotEmpty()) {
+                runCatching { controller.apps.blockPackagesBulk(policy.blockedPackages) }
+                    .onFailure { Log.w("MDM-EU", "policy blocked_packages apply failed: ${it.message}") }
+            }
+            policy.dnsConfig?.let { dns ->
+                runCatching {
+                    controller.network.applyRemoteDnsConfig(
+                        mode = dns.mode,
+                        server = dns.server,
+                        secondary = dns.secondary,
+                        remoteDnsUrl = dns.remoteDnsUrl,
+                        blockedDomains = dns.blockedDomains,
+                        allowedDomains = dns.allowedDomains,
+                        syncRemoteUrl = false,
+                    )
+                }.onFailure { Log.w("MDM-EU", "policy dns_config apply failed: ${it.message}") }
+            }
+        }
         AntiResetGuard.enforceIfActive(context)
         AntiBypassManager.enforce(context, policy)
     }

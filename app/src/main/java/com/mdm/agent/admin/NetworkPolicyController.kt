@@ -15,6 +15,7 @@ import com.mdm.agent.vpn.Prefs
 import com.mdm.agent.vpn.VpnMode
 import java.net.Inet4Address
 import java.net.InetAddress
+import org.json.JSONObject
 
 /**
  * Manages DNS (auto/manual/private), VPN rules, and per-app network firewall policies.
@@ -171,6 +172,91 @@ class NetworkPolicyController(
             message = "DNS Manual guardado: $targetDetail$unresolvedNote. Funciona con la VPN local sin Admin."
         )
     }
+
+    fun applyRemoteDnsConfig(
+        mode: String? = null,
+        server: String? = null,
+        secondary: String? = null,
+        remoteDnsUrl: String? = null,
+        blockedDomains: Collection<String> = emptyList(),
+        allowedDomains: Collection<String> = emptyList(),
+        syncRemoteUrl: Boolean = true,
+    ): Outcome<String> {
+        val messages = mutableListOf<String>()
+        val normalizedMode = mode?.trim()?.lowercase().orEmpty()
+        val cleanServer = server?.trim().orEmpty()
+        val cleanSecondary = secondary?.trim().orEmpty()
+        val cleanRemoteUrl = remoteDnsUrl?.trim().orEmpty()
+
+        when {
+            normalizedMode == "auto" || normalizedMode == "off" -> {
+                val res = applyAutoDns()
+                if (res is Outcome.Failure) return res
+                messages.add(res.messageOrReason())
+            }
+            normalizedMode == "manual" || normalizedMode == "private" -> {
+                if (cleanServer.isNotBlank()) {
+                    val res = applyManualDns(cleanServer)
+                    if (res is Outcome.Failure) return res
+                    messages.add(res.messageOrReason())
+                }
+            }
+            cleanServer.isNotBlank() -> {
+                val res = applyManualDns(cleanServer)
+                if (res is Outcome.Failure) return res
+                messages.add(res.messageOrReason())
+            }
+        }
+
+        if (cleanSecondary.isNotBlank() && isValidIpv4(cleanSecondary)) {
+            prefs.upstreamDnsSecondary = cleanSecondary
+            messages.add("DNS secundario: $cleanSecondary.")
+        }
+
+        if (allowedDomains.isNotEmpty()) {
+            val allowedAdded = blocklistRepository.allowMdmDomains(allowedDomains)
+            if (allowedAdded > 0) messages.add("$allowedAdded dominio(s) permitidos.")
+        }
+
+        if (blockedDomains.isNotEmpty()) {
+            val blockedAdded = blocklistRepository.blockMdmDomains(blockedDomains)
+            if (blockedAdded > 0) messages.add("$blockedAdded dominio(s) bloqueados.")
+        }
+
+        if (cleanRemoteUrl.isNotBlank()) {
+            if (syncRemoteUrl) {
+                val syncRes = blocklistRepository.syncRemoteJson(cleanRemoteUrl)
+                if (!syncRes.ok) {
+                    return Outcome.Failure(syncRes.error ?: "No se pudo sincronizar DNS remoto.")
+                }
+                messages.add("Lista DNS remota sincronizada (${syncRes.blockedCount} bloqueados, ${syncRes.allowedCount} permitidos).")
+            } else if (
+                cleanRemoteUrl.startsWith("https://", ignoreCase = true) ||
+                cleanRemoteUrl.startsWith("http://", ignoreCase = true)
+            ) {
+                prefs.remoteDnsUrl = cleanRemoteUrl
+                prefs.remoteDnsEnabled = true
+                messages.add("URL DNS remota configurada.")
+            } else {
+                return Outcome.Failure("URL DNS remota inválida.")
+            }
+        }
+
+        MdmVpnService.rebuildIfActive(appContext)
+        val summary = if (messages.isEmpty()) "Configuración DNS aplicada." else messages.joinToString(" ")
+        return Outcome.Success(summary, summary)
+    }
+
+    fun currentDnsStatusJson(): JSONObject = JSONObject()
+        .put("mode", prefs.dnsConfigMode.name.lowercase())
+        .put("primary", prefs.upstreamDnsPrimary)
+        .put("secondary", prefs.upstreamDnsSecondary)
+        .put("manual_server", prefs.manualDnsServer)
+        .put("private_dns_mode", prefs.privateDnsModeName.lowercase())
+        .put("private_dns_host", prefs.privateDnsHost)
+        .put("remote_dns_enabled", prefs.remoteDnsEnabled)
+        .put("remote_dns_url", prefs.remoteDnsUrl)
+        .put("remote_dns_count", prefs.remoteDnsCount)
 
     fun currentPrivateDnsMode(): PrivateDnsMode =
         runCatching { PrivateDnsMode.valueOf(prefs.privateDnsModeName) }.getOrDefault(PrivateDnsMode.OFF)

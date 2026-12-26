@@ -173,7 +173,10 @@ class AdminActivity : ComponentActivity() {
         policyManager = PolicyManager(this)
         enrollmentManager = EnrollmentManager(this)
         localController = LocalPolicyController(this)
-        AntiBypassManager.enforce(this, storage.policy())
+        val initialPolicy = storage.policy()
+        kotlin.concurrent.thread {
+            AntiBypassManager.enforceOnly(applicationContext, initialPolicy)
+        }
         if (intent.getBooleanExtra(EXTRA_OPEN_APPS, false)) {
             selectedAdminTab = TAB_HIDDEN_APPS
         } else if (intent.getBooleanExtra(EXTRA_OPEN_DNS, false)) {

@@ -181,6 +181,22 @@ class BlocklistRepository(private val context: Context) {
     }
 
     @Synchronized
+    fun allowMdmDomains(domains: Collection<String>): Int {
+        if (domains.isEmpty()) return 0
+        val current = readDomains(mdmAllowFile)
+        var added = 0
+        domains.forEach { raw ->
+            val norm = DomainMatcher.normalize(raw) ?: return@forEach
+            if (current.add(norm)) added++
+        }
+        if (added > 0) {
+            writeDomains(mdmAllowFile, current)
+            reload()
+        }
+        return added
+    }
+
+    @Synchronized
     fun blockAdDomains(domains: Collection<String>): Int {
         if (domains.isEmpty()) return 0
         val protectedHosts = protectedServerHosts()

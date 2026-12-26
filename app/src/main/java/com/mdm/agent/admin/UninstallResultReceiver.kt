@@ -13,6 +13,7 @@ import android.widget.Toast
 class UninstallResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val pkg = intent.getStringExtra(EXTRA_PACKAGE_NAME).orEmpty()
+        val commandId = intent.getStringExtra(EXTRA_COMMAND_ID)
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
 
@@ -35,25 +36,52 @@ class UninstallResultReceiver : BroadcastReceiver() {
                 }
                 val label = pkg.ifBlank { "Aplicación" }
                 Toast.makeText(context, "Desinstalada: $label", Toast.LENGTH_SHORT).show()
+                com.mdm.agent.sync.DeviceCommandExecutor.reportCommandStatusAsync(
+                    context = context,
+                    receiver = this,
+                    commandId = commandId,
+                    status = "applied",
+                    error = null,
+                )
             }
             PackageInstaller.STATUS_FAILURE_BLOCKED -> {
-                Toast.makeText(
-                    context,
-                    "Desinstalación bloqueada por política del sistema${if (pkg.isNotBlank()) " ($pkg)" else ""}.",
-                    Toast.LENGTH_LONG
-                ).show()
+                val detail = "Desinstalación bloqueada por política del sistema${if (pkg.isNotBlank()) " ($pkg)" else ""}."
+                Toast.makeText(context, detail, Toast.LENGTH_LONG).show()
+                com.mdm.agent.sync.DeviceCommandExecutor.reportCommandStatusAsync(
+                    context = context,
+                    receiver = this,
+                    commandId = commandId,
+                    status = "failed",
+                    error = detail,
+                )
             }
             PackageInstaller.STATUS_FAILURE_ABORTED -> {
-                Toast.makeText(context, "Desinstalación cancelada.", Toast.LENGTH_SHORT).show()
+                val detail = "Desinstalación cancelada."
+                Toast.makeText(context, detail, Toast.LENGTH_SHORT).show()
+                com.mdm.agent.sync.DeviceCommandExecutor.reportCommandStatusAsync(
+                    context = context,
+                    receiver = this,
+                    commandId = commandId,
+                    status = "failed",
+                    error = detail,
+                )
             }
             else -> {
                 val detail = message.ifBlank { "No se pudo desinstalar $pkg." }
                 Toast.makeText(context, detail, Toast.LENGTH_LONG).show()
+                com.mdm.agent.sync.DeviceCommandExecutor.reportCommandStatusAsync(
+                    context = context,
+                    receiver = this,
+                    commandId = commandId,
+                    status = "failed",
+                    error = detail,
+                )
             }
         }
     }
 
     companion object {
         const val EXTRA_PACKAGE_NAME = "extra_package_name"
+        const val EXTRA_COMMAND_ID = "extra_command_id"
     }
 }

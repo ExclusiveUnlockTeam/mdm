@@ -43,6 +43,30 @@ object WorkProfileHelper {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean(KEY_PREFER_WORK_PROFILE, false)
 
+    fun shouldShowModeChooser(allowedModes: List<Int>?, preferWorkProfile: Boolean): Boolean {
+        if (preferWorkProfile || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        if (allowedModes.isNullOrEmpty()) return true
+        return DevicePolicyManager.PROVISIONING_MODE_MANAGED_PROFILE in allowedModes &&
+            DevicePolicyManager.PROVISIONING_MODE_FULLY_MANAGED_DEVICE in allowedModes
+    }
+
+    fun enableWorkProfile(context: Context, organizationName: String? = null): Outcome<String> {
+        val dpm = context.getSystemService(DevicePolicyManager::class.java)
+            ?: return Outcome.Failure("No se pudo acceder a la administración de políticas.")
+        if (!dpm.isProfileOwnerApp(context.packageName)) {
+            return Outcome.Failure("El perfil de trabajo no está activo.")
+        }
+        val admin = AdminReceiver.getComponentName(context)
+        return runCatching {
+            val label = organizationName?.trim()?.takeIf { it.isNotBlank() } ?: "Exclusive Unlock"
+            dpm.setProfileName(admin, label)
+            dpm.setProfileEnabled(admin)
+            Outcome.Success("Perfil de trabajo habilitado ($label).")
+        }.getOrElse { error ->
+            Outcome.Failure(error.message ?: "No se pudo habilitar el perfil de trabajo.", error)
+        }
+    }
+
     fun selectProvisioningMode(allowedModes: List<Int>?, preferWorkProfile: Boolean): Int {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             return DevicePolicyManager.PROVISIONING_MODE_FULLY_MANAGED_DEVICE

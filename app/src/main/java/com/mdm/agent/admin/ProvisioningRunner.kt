@@ -12,7 +12,9 @@ object ProvisioningRunner {
         val appContext = context.applicationContext
         val storage = SecureStorage(appContext)
         val policyManager = PolicyManager(appContext)
-        if (!policyManager.isDeviceOwner()) error("MDM-EU is not Device Owner")
+        val isDeviceOwner = policyManager.isDeviceOwner()
+        val isProfileOwner = WorkProfileHelper.isWorkProfileActive(appContext)
+        if (!isDeviceOwner && !isProfileOwner) error("MDM-EU is not Device Owner or Profile Owner")
 
         val enrollmentManager = EnrollmentManager(appContext)
         var enableAdbRequested = false
@@ -22,9 +24,11 @@ object ProvisioningRunner {
         } else {
             val extras = ProvisioningExtrasStore.load(appContext)
                 ?: return null
-            enableAdbRequested = extras.enableAdb
+            enableAdbRequested = extras.enableAdb && isDeviceOwner
             // Grant READ_PHONE_STATE so serial/IMEI can be reported in POST /api/device/enroll.
-            policyManager.prepareAgentPermissions()
+            if (isDeviceOwner) {
+                policyManager.prepareAgentPermissions()
+            }
             try {
                 enrollmentManager.enroll(
                     serverUrl = extras.serverUrl,
@@ -35,6 +39,15 @@ object ProvisioningRunner {
                 enrollmentManager.cancelFailedEnrollment()
                 throw e
             }
+        }
+
+        if (isProfileOwner) {
+            WorkProfileHelper.enableWorkProfile(appContext, policy.organizationName)
+            if (newlyEnrolled) {
+                DeviceSyncService.start(appContext, forceImmediate = true)
+            }
+            ProvisioningExtrasStore.clear(appContext)
+            return policy
         }
 
         if (enableAdbRequested) {

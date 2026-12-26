@@ -184,7 +184,7 @@ fun BrandLogoProgressRing(
 fun BrandLaunchSplashScreen(
     onFinished: () -> Unit,
     modifier: Modifier = Modifier,
-    durationMs: Int = 1800,
+    durationMs: Int = 450,
     statusText: String = "Iniciando Exclusive Unlock…"
 ) {
     val progress = remember { Animatable(1f) }
@@ -194,7 +194,7 @@ fun BrandLaunchSplashScreen(
             targetValue = 100f,
             animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing)
         )
-        delay(180L)
+        delay(80L)
         onFinished()
     }
 

@@ -244,9 +244,7 @@ class KioskActivity : ComponentActivity() {
             finish()
             return
         }
-        if (initialPolicy != null) {
-            policyManager.apply(initialPolicy, launchKiosk = false)
-        } else if (!shouldBeHome) {
+        if (initialPolicy == null && !shouldBeHome) {
             policyManager.clearPersistentHome()
         }
         syncManager = DeviceSyncManager(this)
@@ -284,12 +282,15 @@ class KioskActivity : ComponentActivity() {
 
         DeviceSyncService.start(this)
         prefetchRemoteDnsBlacklist()
-        if (policyManager.isDeviceOwner()) {
-            thread {
+        thread {
+            if (initialPolicy != null) {
+                policyManager.apply(initialPolicy, launchKiosk = false)
+            }
+            if (policyManager.isDeviceOwner()) {
                 com.mdm.agent.admin.AntiResetGuard.enforceIfActive(applicationContext)
-                runOnUiThread {
-                    if (!isFinishing && !isDestroyed) refreshTick++
-                }
+            }
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) refreshTick++
             }
         }
         render()
@@ -313,11 +314,13 @@ class KioskActivity : ComponentActivity() {
     private fun KioskRootContent() {
         // Trigger recomposition when refreshTick increments
         val tick = refreshTick
-        val hasEnrollment = storage.hasEnrollment()
-        val policy = storage.policy()
-        val record: EnrollmentRecord? = enrollmentManager.currentRecord()
-        val isDeviceOwner = policyManager.isDeviceOwner()
-        val activeKiosk = hasEnrollment && policy != null && policy.kioskEnabled && policy.hasTarget && !exiting && !policyManager.isPaused()
+        val hasEnrollment = remember(tick) { storage.hasEnrollment() }
+        val policy = remember(tick) { storage.policy() }
+        val record: EnrollmentRecord? = remember(tick) { enrollmentManager.currentRecord() }
+        val isDeviceOwner = remember(tick) { policyManager.isDeviceOwner() }
+        val isWorkProfileActive = remember(tick) { com.mdm.agent.admin.WorkProfileHelper.isWorkProfileActive(this@KioskActivity) }
+        val isPaused = remember(tick) { policyManager.isPaused() }
+        val activeKiosk = hasEnrollment && policy != null && policy.kioskEnabled && policy.hasTarget && !exiting && !isPaused
         val curatedLauncherEnabled = remember(tick) { prefs.curatedLauncherEnabled }
         val brandFamily = remember { MultiBrandLauncherHelper.currentBrandFamily() }
         var curatedApps by remember { mutableStateOf<List<CuratedLauncherApp>>(emptyList()) }
@@ -379,7 +382,7 @@ class KioskActivity : ComponentActivity() {
                 onOpenMaintenance = {
                     startActivity(Intent(this@KioskActivity, AdminActivity::class.java))
                 },
-                isWorkProfileActive = com.mdm.agent.admin.WorkProfileHelper.isWorkProfileActive(this@KioskActivity),
+                isWorkProfileActive = isWorkProfileActive,
                 onOpenWorkProfile = {
                     val message = when (
                         val result = com.mdm.agent.admin.WorkProfileHelper.tryLaunchWorkProfileSetup(this@KioskActivity)
@@ -551,14 +554,18 @@ class KioskActivity : ComponentActivity() {
                     }
 
                     policy.isAppMode && policy.kioskType == "launcher" -> {
-                        val bgColor = runCatching {
-                            Color(AndroidColor.parseColor(policy.launcherBackgroundColor))
-                        }.getOrDefault(Color(0xFF0E1620))
-                        val bgBitmap = policy.launcherBackground?.let { item ->
-                            val file = DeviceLibraryManager.cachedFile(this@KioskActivity, item)
-                            if (file.isFile) decodeLauncherBackground(file) else null
+                        val bgColor = remember(policy.launcherBackgroundColor) {
+                            runCatching {
+                                Color(AndroidColor.parseColor(policy.launcherBackgroundColor))
+                            }.getOrDefault(Color(0xFF0E1620))
                         }
-                        val items = buildLauncherItems(policy, tick)
+                        val bgBitmap = remember(policy.launcherBackground?.sha256) {
+                            policy.launcherBackground?.let { item ->
+                                val file = DeviceLibraryManager.cachedFile(this@KioskActivity, item)
+                                if (file.isFile) decodeLauncherBackground(file) else null
+                            }
+                        }
+                        val items = remember(policy, tick) { buildLauncherItems(policy, tick) }
                         KioskLauncherScreen(
                             backgroundColor = bgColor,
                             backgroundBitmap = bgBitmap,
@@ -570,7 +577,7 @@ class KioskActivity : ComponentActivity() {
                     }
 
                     policy.isAppMode -> {
-                        val apps = buildAppEntries(policy, tick)
+                        val apps = remember(policy, tick) { buildAppEntries(policy, tick) }
                         KioskAppsListScreen(
                             singleAppMode = policy.kioskType == "app",
                             apps = apps,
@@ -971,7 +978,6 @@ class KioskActivity : ComponentActivity() {
         if (activeKiosk) {
             policyManager.enterLockTask(this)
         }
-        refreshTick++
         render()
     }
 
@@ -990,7 +996,9 @@ class KioskActivity : ComponentActivity() {
             policyManager.resumeKiosk()
         }
         val policy = storage.policy()
-        policy?.let { policyManager.apply(it, launchKiosk = false) }
+        if (policy != null) {
+            thread { policyManager.apply(policy, launchKiosk = false) }
+        }
         val activeKiosk = storage.hasEnrollment() &&
             policy != null &&
             policy.kioskEnabled &&

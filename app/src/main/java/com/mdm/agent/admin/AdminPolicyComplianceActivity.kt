@@ -223,7 +223,7 @@ class AdminPolicyComplianceActivity : ComponentActivity() {
                                             .testTag("compliance_skip_adb_button")
                                     ) {
                                         Text(
-                                            text = "Continuar",
+                                            text = "Omitir (normal)",
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
