@@ -304,22 +304,15 @@ class AppManagementController(
             return Outcome.Failure("No puedes detener el propio agente.")
         }
         return try {
-            val am = appContext.getSystemService(ActivityManager::class.java)
-            am?.killBackgroundProcesses(cleanPkg)
-            var shellOk = false
-            runCatching {
-                val process = ProcessBuilder("am", "force-stop", cleanPkg)
-                    .redirectErrorStream(true)
-                    .start()
-                if (process.waitFor(3, TimeUnit.SECONDS)) {
-                    shellOk = process.exitValue() == 0
-                } else {
-                    process.destroyForcibly()
-                }
-            }
+            val stopResult = com.mdm.agent.core.ProcessControlHelper.stopPackageProcesses(
+                context = appContext,
+                packageName = cleanPkg,
+                timeoutSeconds = 3L,
+                allowShellFallback = true,
+            )
             val msg = when {
-                shellOk -> "Detención forzada aplicada a $cleanPkg."
-                isDeviceOwnerProvider() -> "Procesos en segundo plano detenidos para $cleanPkg."
+                stopResult.forceStopped -> "Detención forzada aplicada a $cleanPkg."
+                stopResult.backgroundKilled && isDeviceOwnerProvider() -> "Procesos en segundo plano detenidos para $cleanPkg."
                 else -> "Solicitud de detención enviada para $cleanPkg."
             }
             Outcome.Success(cleanPkg, msg)

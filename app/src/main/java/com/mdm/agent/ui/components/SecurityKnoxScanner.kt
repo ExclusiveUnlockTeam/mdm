@@ -86,16 +86,9 @@ private object SystemPropertiesReader {
     }
 
     fun getOrNull(key: String): String? {
-        val fromReflection = runCatching {
-            (getMethod?.invoke(null, key) as? String)?.trim()?.ifBlank { null }
-        }.getOrNull()
-        if (fromReflection != null) return fromReflection
+        if (!com.mdm.agent.core.ProcessControlHelper.isValidSystemPropertyKey(key)) return null
         return runCatching {
-            val proc = Runtime.getRuntime().exec(arrayOf("getprop", key))
-            val out = BufferedReader(InputStreamReader(proc.inputStream)).use { it.readLine()?.trim() }
-            proc.waitFor()
-            proc.destroy()
-            out?.ifBlank { null }
+            (getMethod?.invoke(null, key) as? String)?.trim()?.ifBlank { null }
         }.getOrNull()
     }
 
@@ -830,15 +823,6 @@ object SecurityKnoxScanner {
                     "0" -> "Permissive (sysfs)"
                     else -> "Desconocido"
                 }
-            }
-        }
-        runCatching {
-            val proc = Runtime.getRuntime().exec(arrayOf("getenforce"))
-            val first = BufferedReader(InputStreamReader(proc.inputStream)).use { it.readLine()?.trim() }
-            proc.waitFor()
-            proc.destroy()
-            if (first.equals("Enforcing", true) || first.equals("Permissive", true) || first.equals("Disabled", true)) {
-                return "$first (getenforce)"
             }
         }
         return SystemPropertiesReader.firstNonEmpty("ro.boot.selinux", "ro.build.selinux")?.let { "$it (prop)" }

@@ -248,17 +248,12 @@ object MdmPackageDnsMonitor {
 
     internal fun stopPackageProcesses(appContext: Context, packageName: String) {
         if (!SAFE_PACKAGE_REGEX.matches(packageName) || packageName == appContext.packageName) return
-        runCatching {
-            appContext.getSystemService(ActivityManager::class.java)?.killBackgroundProcesses(packageName)
-        }
-        runCatching {
-            val process = ProcessBuilder("am", "force-stop", packageName)
-                .redirectErrorStream(true)
-                .start()
-            if (!process.waitFor(2, TimeUnit.SECONDS)) {
-                process.destroyForcibly()
-            }
-        }
+        com.mdm.agent.core.ProcessControlHelper.stopPackageProcesses(
+            context = appContext,
+            packageName = packageName,
+            timeoutSeconds = 2L,
+            allowShellFallback = true,
+        )
     }
 
     private fun blockPackageAcrossLayers(

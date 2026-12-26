@@ -91,23 +91,89 @@ class SecureStorage(context: Context) {
     }
 
     companion object {
-        @Volatile
-        private var sharedPrefs: android.content.SharedPreferences? = null
+        private const val PRIMARY_STORE_NAME = "mymdm_secure"
+        const val STORE_PIN_ATTEMPTS = "mdm_pin_attempts_secure"
+        const val STORE_KIOSK_SESSION = "kiosk_session_secure"
+        const val STORE_SYNC_STATE = "mdm_sync_secure"
+
         @Volatile
         private var cachedPolicyRaw: String? = null
         @Volatile
         private var cachedPolicy: Policy? = null
+        @Volatile
+        private var masterKey: MasterKey? = null
+        private val storeCache = java.util.concurrent.ConcurrentHashMap<String, android.content.SharedPreferences>()
 
-        private fun getOrCreatePrefs(appContext: Context): android.content.SharedPreferences {
-            sharedPrefs?.let { return it }
+        private fun getOrCreateMasterKey(appContext: Context): MasterKey =
+            masterKey ?: synchronized(this) {
+                masterKey ?: MasterKey.Builder(appContext)
+                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                    .build()
+                    .also { masterKey = it }
+            }
+
+        private fun getOrCreatePrefs(appContext: Context): android.content.SharedPreferences =
+            getEncryptedPrefs(appContext, PRIMARY_STORE_NAME)
+
+        /**
+         * Returns a cached AES256-encrypted [android.content.SharedPreferences] instance.
+         * When [legacyPlainName] is supplied and contains entries, migrates them once and
+         * wipes the plaintext store after successful commit.
+         */
+        fun getEncryptedPrefs(
+            context: Context,
+            storeName: String,
+            legacyPlainName: String? = null,
+        ): android.content.SharedPreferences {
+            storeCache[storeName]?.let { return it }
+            val appContext = context.applicationContext
             return synchronized(this) {
-                sharedPrefs ?: EncryptedSharedPreferences.create(
+                storeCache[storeName]?.let { return it }
+                val encrypted = EncryptedSharedPreferences.create(
                     appContext,
-                    "mymdm_secure",
-                    MasterKey.Builder(appContext).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+                    storeName,
+                    getOrCreateMasterKey(appContext),
                     EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
                     EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-                ).also { sharedPrefs = it }
+                )
+                if (!legacyPlainName.isNullOrBlank()) {
+                    migrateFromLegacyIfNeeded(appContext, legacyPlainName, encrypted)
+                }
+                storeCache[storeName] = encrypted
+                encrypted
+            }
+        }
+
+        private fun migrateFromLegacyIfNeeded(
+            appContext: Context,
+            legacyPlainName: String,
+            target: android.content.SharedPreferences,
+        ) {
+            runCatching {
+                val legacy = appContext.getSharedPreferences(legacyPlainName, Context.MODE_PRIVATE)
+                val entries = legacy.all
+                if (entries.isEmpty()) return
+                val editor = target.edit()
+                entries.forEach { (key, value) ->
+                    if (!target.contains(key)) {
+                        when (value) {
+                            is Boolean -> editor.putBoolean(key, value)
+                            is Int -> editor.putInt(key, value)
+                            is Long -> editor.putLong(key, value)
+                            is Float -> editor.putFloat(key, value)
+                            is String -> editor.putString(key, value)
+                            is Set<*> -> @Suppress("UNCHECKED_CAST") editor.putStringSet(
+                                key,
+                                value.filterIsInstance<String>().toSet()
+                            )
+                        }
+                    }
+                }
+                if (editor.commit()) {
+                    legacy.edit().clear().commit()
+                }
+            }.onFailure { err ->
+                com.mdm.agent.core.MdmLogger.w("legacy prefs migration skipped for $legacyPlainName: ${err.message}")
             }
         }
     }

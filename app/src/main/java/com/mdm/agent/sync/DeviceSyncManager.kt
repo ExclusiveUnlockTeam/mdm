@@ -126,7 +126,11 @@ class DeviceSyncManager(private val context: Context) {
         val server = storage.serverUrl() ?: return Result(attempted = false, changed = false, policy = storage.policy(), error = "missing server URL")
         val credential = storage.credential() ?: return Result(attempted = false, changed = false, policy = storage.policy(), error = "missing device credential")
         val current = storage.policy()
-        val syncPrefs = appContext.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE)
+        val syncPrefs = SecureStorage.getEncryptedPrefs(
+            context = appContext,
+            storeName = SecureStorage.STORE_SYNC_STATE,
+            legacyPlainName = SYNC_PREFS,
+        )
         return try {
             val api = MyMDMApi(server, credential)
             refreshRemoteDnsIfDue(appContext)
@@ -146,7 +150,7 @@ class DeviceSyncManager(private val context: Context) {
                 },
                 fullMetrics = telemetry.metrics,
                 minimalMetrics = null,
-                onWarn = { msg -> Log.w("MDM-EU", msg) },
+                onWarn = { msg -> com.mdm.agent.core.MdmLogger.w(msg) },
             )
 
             if (heartbeat == null) {
@@ -512,8 +516,11 @@ class DeviceSyncManager(private val context: Context) {
             val batteryPct = if (level >= 0 && scale > 0) (level * 100 / scale).coerceIn(0, 100) else null
             val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
             val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
-            val failures = appContext.getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE)
-                .getInt(KEY_CONSECUTIVE_FAILURES, 0)
+            val failures = SecureStorage.getEncryptedPrefs(
+                context = appContext,
+                storeName = SecureStorage.STORE_SYNC_STATE,
+                legacyPlainName = SYNC_PREFS,
+            ).getInt(KEY_CONSECUTIVE_FAILURES, 0)
             return computeEffectiveSyncIntervalMinutes(
                 policyIntervalMinutes = policy?.syncIntervalMinutes,
                 isPowerSaveMode = powerManager?.isPowerSaveMode == true,

@@ -2,4 +2,43 @@
 <resources>
     <string name="app_name">MDM-EU</string>
     <string name="device_admin_description">Permite a la organización administrar el dispositivo: aplicar políticas, gestionar aplicaciones y ejecutar soporte remoto.</string>
+
+    <!-- Common -->
+    <string name="action_close">Cerrar</string>
+    <string name="action_back">Volver</string>
+    <string name="action_options">Opciones</string>
+    <string name="action_retry_connection">Reintentar conexión</string>
+    <string name="action_cancel_enrollment">Cancelar enrollment</string>
+    <string name="status_active">Activo</string>
+    <string name="status_pending">Pendiente</string>
+
+    <!-- Provisioning -->
+    <string name="provisioning_mode_title">Modo de configuración</string>
+    <string name="provisioning_mode_subtitle">Elige si deseas activar ADB, crear un perfil de trabajo o continuar con el enrollment normal.</string>
+    <string name="provisioning_options_title">Opciones de configuración</string>
+    <string name="provisioning_options_subtitle">Activa ADB, configura un perfil de trabajo o elige Omitir (normal).</string>
+    <string name="provisioning_enable_adb">Activar ADB</string>
+    <string name="provisioning_adb_active">ADB activo</string>
+    <string name="provisioning_work_profile">Perfil de trabajo</string>
+    <string name="provisioning_skip_normal">Omitir (normal)</string>
+    <string name="provisioning_skip_normal_full">Omitir (enrollment normal)</string>
+    <string name="provisioning_completing">Completando inscripción…</string>
+    <string name="provisioning_completed">Inscripción completada</string>
+    <string name="provisioning_validating_server">Validando inscripción en servidor…</string>
+    <string name="provisioning_cancelled_title">Enrollment cancelado</string>
+
+    <!-- Maintenance & Sync -->
+    <string name="admin_title">Mantenimiento Exclusive Unlock</string>
+    <string name="admin_apps_section">Sección Apps</string>
+    <string name="admin_tab_general">General</string>
+    <string name="admin_tab_restrictions">Restricciones</string>
+    <string name="admin_tab_dns">DNS</string>
+    <string name="admin_sync">Sincronizar</string>
+    <string name="admin_syncing">Sincronizando…</string>
+    <string name="admin_go_to_kiosk">Ir al kiosco</string>
+    <string name="admin_exit_kiosk_temp">Salir temporalmente del kiosco</string>
+    <string name="admin_work_profile_configure">Configurar perfil de trabajo</string>
+    <string name="admin_work_profile_active">Perfil de trabajo activo</string>
+    <string name="admin_enrollment">Enrollment</string>
+    <string name="admin_enrollment_linked">Enrollment (Vinculado)</string>
 </resources>

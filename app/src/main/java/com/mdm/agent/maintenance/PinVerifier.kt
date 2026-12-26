@@ -67,8 +67,11 @@ object PinAttemptPolicy {
 }
 
 class PinAttemptStore(context: Context, private val scope: String) {
-    private val prefs = context.applicationContext
-        .getSharedPreferences("mdm_pin_attempts", Context.MODE_PRIVATE)
+    private val prefs = com.mdm.agent.storage.SecureStorage.getEncryptedPrefs(
+        context = context.applicationContext,
+        storeName = com.mdm.agent.storage.SecureStorage.STORE_PIN_ATTEMPTS,
+        legacyPlainName = "mdm_pin_attempts",
+    )
 
     fun currentState(nowMs: Long = SystemClock.elapsedRealtime()): PinAttemptState {
         val failed = prefs.getInt("${scope}_failed", 0)

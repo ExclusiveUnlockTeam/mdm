@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
-import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -45,9 +44,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mdm.agent.R
+import com.mdm.agent.core.MdmLogger
 import com.mdm.agent.ui.theme.MdmeuTheme
 import com.mdm.agent.ui.theme.PgAccent
 import com.mdm.agent.ui.theme.PgLine
@@ -79,8 +81,7 @@ class GetProvisioningModeActivity : ComponentActivity() {
 
         val preferWorkProfile = WorkProfileHelper.isWorkProfilePreferred(this)
         val showChooser = WorkProfileHelper.shouldShowModeChooser(allowedModes, preferWorkProfile)
-        Log.i(
-            "MDM-EU",
+        MdmLogger.i(
             "GetProvisioningModeActivity allowedModes=$allowedModes preferWorkProfile=$preferWorkProfile showChooser=$showChooser"
         )
         if (!showChooser) {
@@ -88,7 +89,7 @@ class GetProvisioningModeActivity : ComponentActivity() {
             if (preferWorkProfile && selectedMode == DevicePolicyManager.PROVISIONING_MODE_MANAGED_PROFILE) {
                 WorkProfileHelper.setWorkProfilePreferred(this, false)
             }
-            Log.i("MDM-EU", "GetProvisioningModeActivity auto-selected mode=$selectedMode")
+            MdmLogger.i("GetProvisioningModeActivity auto-selected mode=$selectedMode")
             finishWithMode(selectedMode)
             return
         }
@@ -124,13 +125,13 @@ class GetProvisioningModeActivity : ComponentActivity() {
                                 modifier = Modifier.size(36.dp)
                             )
                             Text(
-                                text = "Modo de configuración",
+                                text = stringResource(R.string.provisioning_mode_title),
                                 style = MaterialTheme.typography.titleLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 textAlign = TextAlign.Center
                             )
                             Text(
-                                text = "Elige si deseas activar ADB, crear un perfil de trabajo o continuar con el enrollment normal.",
+                                text = stringResource(R.string.provisioning_mode_subtitle),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -155,7 +156,7 @@ class GetProvisioningModeActivity : ComponentActivity() {
                                 )
                                 Spacer(modifier = Modifier.size(8.dp))
                                 Text(
-                                    text = if (enableAdbSelected) "ADB activo" else "Activar ADB",
+                                    text = stringResource(if (enableAdbSelected) R.string.provisioning_adb_active else R.string.provisioning_enable_adb),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -183,7 +184,7 @@ class GetProvisioningModeActivity : ComponentActivity() {
                                 )
                                 Spacer(modifier = Modifier.size(8.dp))
                                 Text(
-                                    text = "Perfil de trabajo",
+                                    text = stringResource(R.string.provisioning_work_profile),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -205,7 +206,7 @@ class GetProvisioningModeActivity : ComponentActivity() {
                                     .testTag("mode_skip_normal_button")
                             ) {
                                 Text(
-                                    text = "Omitir (enrollment normal)",
+                                    text = stringResource(R.string.provisioning_skip_normal_full),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )

@@ -71,10 +71,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -92,12 +93,14 @@ import com.mdm.agent.admin.LocalPolicyController
 import com.mdm.agent.admin.PermissionHelper
 import com.mdm.agent.admin.PermissionStep
 import com.mdm.agent.admin.PolicyManager
+import com.mdm.agent.core.AppContainer
 import com.mdm.agent.enrollment.EnrollmentManager
 import com.mdm.agent.kiosk.KioskActivity
 import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.sync.DeviceSyncManager
 import com.mdm.agent.ui.components.AntiBypassCard
 import com.mdm.agent.ui.components.EnrollmentCard
+import com.mdm.agent.ui.components.PermissionStatusCard
 import com.mdm.agent.ui.screens.AppNetworkFirewallTab
 import com.mdm.agent.ui.screens.DnsSectionTab
 import com.mdm.agent.ui.screens.RestrictionsTab
@@ -124,26 +127,22 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 class AdminActivity : ComponentActivity() {
+    private lateinit var viewModel: AdminViewModel
     private lateinit var storage: SecureStorage
     private lateinit var policyManager: PolicyManager
     private lateinit var enrollmentManager: EnrollmentManager
     private lateinit var localController: LocalPolicyController
+    private lateinit var syncManager: DeviceSyncManager
     private lateinit var maintenancePinAttempts: PinAttemptStore
 
-    private var maintenanceUnlocked by mutableStateOf(false)
     private var activeSettingsRequest = REQUEST_NONE
-    private var refreshTick by mutableIntStateOf(0)
-    private var isSyncing by mutableStateOf(false)
-    private var isCheckingUpdate by mutableStateOf(false)
-    private var selectedAdminTab by mutableIntStateOf(0)
-    private var showEnrollmentDialog by mutableStateOf(false)
     private var permissionBatchQueue by mutableStateOf<List<PermissionStep>>(emptyList())
     private var isBatchPermissionFlow by mutableStateOf(false)
 
     private val foregroundPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        refreshTick++
+        viewModel.bumpRefresh()
         if (isBatchPermissionFlow) {
             onPermissionStepFinished()
         }
@@ -152,7 +151,7 @@ class AdminActivity : ComponentActivity() {
     private val vpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-        refreshTick++
+        viewModel.bumpRefresh()
         if (isBatchPermissionFlow) onPermissionStepFinished()
     }
 
@@ -161,29 +160,34 @@ class AdminActivity : ComponentActivity() {
     ) {
         policyManager.restoreKioskPolicy(storage.policy())
         policyManager.enterLockTask(this)
-        refreshTick++
+        viewModel.bumpRefresh()
         if (isBatchPermissionFlow) onPermissionStepFinished()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        storage = SecureStorage(this)
+        viewModel = ViewModelProvider(this)[AdminViewModel::class.java]
+        val container = AppContainer.get(this)
+        storage = container.secureStorage
         maintenancePinAttempts = PinAttemptStore(this, "admin_maintenance")
-        policyManager = PolicyManager(this)
-        enrollmentManager = EnrollmentManager(this)
-        localController = LocalPolicyController(this)
+        policyManager = container.policyManager
+        enrollmentManager = container.enrollmentManager
+        localController = container.localPolicyController
+        syncManager = container.deviceSyncManager
         val initialPolicy = storage.policy()
         kotlin.concurrent.thread {
             AntiBypassManager.enforceOnly(applicationContext, initialPolicy)
         }
-        if (intent.getBooleanExtra(EXTRA_OPEN_APPS, false)) {
-            selectedAdminTab = TAB_HIDDEN_APPS
-        } else if (intent.getBooleanExtra(EXTRA_OPEN_DNS, false)) {
-            selectedAdminTab = TAB_DNS
-        }
-        if (storage.policy()?.adminPinHash.isNullOrBlank()) {
-            maintenanceUnlocked = true
+        if (savedInstanceState == null) {
+            if (intent.getBooleanExtra(EXTRA_OPEN_APPS, false)) {
+                viewModel.selectTab(TAB_HIDDEN_APPS)
+            } else if (intent.getBooleanExtra(EXTRA_OPEN_DNS, false)) {
+                viewModel.selectTab(TAB_DNS)
+            }
+            if (storage.policy()?.adminPinHash.isNullOrBlank()) {
+                viewModel.unlockMaintenance()
+            }
         }
         setContent {
             MdmeuTheme {
@@ -194,8 +198,8 @@ class AdminActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        refreshTick++
-        if (maintenanceUnlocked && activeSettingsRequest != REQUEST_NONE) {
+        viewModel.bumpRefresh()
+        if (viewModel.uiState.value.maintenanceUnlocked && activeSettingsRequest != REQUEST_NONE) {
             activeSettingsRequest = REQUEST_NONE
             policyManager.restoreKioskPolicy(storage.policy())
             policyManager.enterLockTask(this)
@@ -207,7 +211,11 @@ class AdminActivity : ComponentActivity() {
 
     @Composable
     private fun AdminRootScreen() {
-        val tick = refreshTick
+        val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+        val tick = uiState.refreshTick
+        val selectedAdminTab = uiState.selectedTab
+        val maintenanceUnlocked = uiState.maintenanceUnlocked
+        val showEnrollmentDialog = uiState.showEnrollmentDialog
         val brandStyle = LocalBrandStyle.current
         Column(
             modifier = Modifier
@@ -274,7 +282,7 @@ class AdminActivity : ComponentActivity() {
                                         leadingIcon = { Icon(Icons.Rounded.CloudQueue, contentDescription = null) },
                                         onClick = {
                                             menuExpanded = false
-                                            showEnrollmentDialog = true
+                                            viewModel.setShowEnrollmentDialog(true)
                                         },
                                         modifier = Modifier.testTag("admin_menu_enrollment_item")
                                     )
@@ -316,7 +324,7 @@ class AdminActivity : ComponentActivity() {
                     if (effectiveTab != TAB_DNS) {
                         CompactVpnDnsTopBar(
                             controller = localController,
-                            onScanBlockedPackages = { refreshTick++ }
+                            onScanBlockedPackages = { viewModel.bumpRefresh() }
                         )
                     }
                     Box(modifier = Modifier.weight(1f)) {
@@ -340,7 +348,7 @@ class AdminActivity : ComponentActivity() {
                         tabs.forEach { (tabId, label, icon) ->
                             NavigationBarItem(
                                 selected = effectiveTab == tabId,
-                                onClick = { selectedAdminTab = tabId },
+                                onClick = { viewModel.selectTab(tabId) },
                                 icon = { Icon(icon, contentDescription = label) },
                                 label = {
                                     Text(
@@ -361,22 +369,22 @@ class AdminActivity : ComponentActivity() {
         if (showEnrollmentDialog) {
             val record = enrollmentManager.currentRecord()
             AlertDialog(
-                onDismissRequest = { showEnrollmentDialog = false },
+                onDismissRequest = { viewModel.setShowEnrollmentDialog(false) },
                 containerColor = PgSurface,
                 title = { Text("Enrollment") },
                 text = {
                     EnrollmentCard(
                         record = record,
                         onEnrollmentChanged = {
-                            refreshTick++
+                            viewModel.bumpRefresh()
                             KioskActivity.refreshCurrent()
-                            showEnrollmentDialog = false
+                            viewModel.setShowEnrollmentDialog(false)
                         }
                     )
                 },
                 confirmButton = {
                     TextButton(
-                        onClick = { showEnrollmentDialog = false },
+                        onClick = { viewModel.setShowEnrollmentDialog(false) },
                         modifier = Modifier.testTag("admin_close_enrollment_dialog_button")
                     ) {
                         Text("Cerrar")
@@ -493,7 +501,7 @@ class AdminActivity : ComponentActivity() {
                                         checking = false
                                         if (valid) {
                                             maintenancePinAttempts.reset()
-                                            maintenanceUnlocked = true
+                                            viewModel.unlockMaintenance()
                                         } else {
                                             val failNow = android.os.SystemClock.elapsedRealtime()
                                             val nextState = maintenancePinAttempts.recordFailure(failNow)
@@ -655,7 +663,7 @@ class AdminActivity : ComponentActivity() {
                             } else {
                                 Toast.makeText(this@AdminActivity, "Permisos verificados.", Toast.LENGTH_SHORT).show()
                             }
-                            refreshTick++
+                            viewModel.bumpRefresh()
                         },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -722,19 +730,22 @@ class AdminActivity : ComponentActivity() {
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+                        val isSyncing = uiState.isSyncing
+                        val isCheckingUpdate = uiState.isCheckingUpdate
                         Text("Acciones rápidas", style = MaterialTheme.typography.titleMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = {
                                     if (!isSyncing) {
-                                        isSyncing = true
+                                        viewModel.setSyncing(true)
                                         Toast.makeText(this@AdminActivity, "Sincronización iniciada…", Toast.LENGTH_SHORT).show()
                                         thread {
-                                            val result = DeviceSyncManager(this@AdminActivity).syncOnce()
+                                            val result = syncManager.syncOnce()
                                             runOnUiThread {
                                                 if (!isFinishing && !isDestroyed) {
-                                                    isSyncing = false
-                                                    refreshTick++
+                                                    viewModel.setSyncing(false)
+                                                    viewModel.bumpRefresh()
                                                     KioskActivity.refreshCurrent()
                                                     Toast.makeText(
                                                         this@AdminActivity,
@@ -772,7 +783,7 @@ class AdminActivity : ComponentActivity() {
                             OutlinedButton(
                                 onClick = {
                                     if (!isCheckingUpdate) {
-                                        isCheckingUpdate = true
+                                        viewModel.setCheckingUpdate(true)
                                         Toast.makeText(this@AdminActivity, "Buscando actualización…", Toast.LENGTH_SHORT).show()
                                         thread {
                                             val outcome = runCatching {
@@ -784,7 +795,7 @@ class AdminActivity : ComponentActivity() {
                                             }
                                             runOnUiThread {
                                                 if (!isFinishing && !isDestroyed) {
-                                                    isCheckingUpdate = false
+                                                    viewModel.setCheckingUpdate(false)
                                                     val msg = outcome.fold(
                                                         onSuccess = { started ->
                                                             if (started) "Actualización encontrada; instalando en segundo plano…"
@@ -865,22 +876,22 @@ class AdminActivity : ComponentActivity() {
                     onToggleMaster = { enabled ->
                         prefs.antiBypassEnabled = enabled
                         AntiBypassManager.enforce(this@AdminActivity, storage.policy())
-                        refreshTick++
+                        viewModel.bumpRefresh()
                     },
                     onToggleWatchdog = { enabled ->
                         prefs.antiBypassWatchdogEnabled = enabled
                         AntiBypassManager.enforce(this@AdminActivity, storage.policy())
-                        refreshTick++
+                        viewModel.bumpRefresh()
                     },
                     onToggleBlockForceStop = { enabled ->
                         prefs.antiBypassBlockForceStop = enabled
                         AntiBypassManager.enforce(this@AdminActivity, storage.policy())
-                        refreshTick++
+                        viewModel.bumpRefresh()
                     },
                     onApplyHardening = {
                         prefs.antiBypassEnabled = true
                         val updated = AntiBypassManager.enforce(this@AdminActivity, storage.policy())
-                        refreshTick++
+                        viewModel.bumpRefresh()
                         if (!PermissionHelper.isBatteryUnrestricted(this@AdminActivity)) {
                             openBatteryUnrestrictedSettings()
                         } else {
@@ -897,91 +908,6 @@ class AdminActivity : ComponentActivity() {
                     onOpenOemPowerSettings = { openOemPowerSettings() },
                     modifier = Modifier.widthIn(max = 640.dp)
                 )
-            }
-        }
-    }
-
-    @Composable
-    private fun PermissionStatusCard(
-        title: String,
-        description: String,
-        granted: Boolean,
-        actionLabel: String? = null,
-        onAction: (() -> Unit)? = null,
-        secondaryLabel: String? = null,
-        onSecondaryAction: (() -> Unit)? = null
-    ) {
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = PgSurface),
-            border = BorderStroke(1.dp, if (granted) PgOk.copy(alpha = 0.35f) else PgLine),
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 640.dp)
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        color = if (granted) PgOkSoft else PgWarnSoft,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (granted) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                                contentDescription = null,
-                                tint = if (granted) PgOk else PgWarn,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(title, style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = description,
-                            fontFamily = if (description.startsWith("android.")) JetBrainsMonoFamily else MaterialTheme.typography.bodySmall.fontFamily,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Surface(
-                        color = if (granted) PgOkSoft else PgWarnSoft,
-                        shape = RoundedCornerShape(999.dp)
-                    ) {
-                        Text(
-                            text = if (granted) "Activo" else "Pendiente",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (granted) PgOk else PgWarn,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-                if (actionLabel != null && onAction != null) {
-                    Button(
-                        onClick = onAction,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(actionLabel)
-                    }
-                }
-                if (secondaryLabel != null && onSecondaryAction != null) {
-                    OutlinedButton(
-                        onClick = onSecondaryAction,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(secondaryLabel)
-                    }
-                }
             }
         }
     }

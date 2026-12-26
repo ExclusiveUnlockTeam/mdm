@@ -16,27 +16,34 @@ import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
 import com.mdm.agent.api.models.Policy
+import com.mdm.agent.core.MdmLogger
 import com.mdm.agent.kiosk.KioskActivity
+import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.sync.DeviceControlValues
 
 class PolicyManager(private val context: Context) {
     private val dpm = context.getSystemService(DevicePolicyManager::class.java)
     private val admin = ComponentName(context, AdminReceiver::class.java)
+    private val sessionPrefs get() = SecureStorage.getEncryptedPrefs(
+        context = context,
+        storeName = SecureStorage.STORE_KIOSK_SESSION,
+        legacyPlainName = "kiosk_session",
+    )
 
     fun isDeviceOwner(): Boolean = dpm.isDeviceOwnerApp(context.packageName)
 
-    fun isPaused(): Boolean = context.getSharedPreferences("kiosk_session", Context.MODE_PRIVATE).getBoolean("paused", false)
+    fun isPaused(): Boolean = sessionPrefs.getBoolean("paused", false)
     fun isAppClosed(packageName: String): Boolean =
-        context.getSharedPreferences("kiosk_session", Context.MODE_PRIVATE)
+        sessionPrefs
             .getStringSet("closed_apps", emptySet())
             ?.contains(packageName) == true
 
     fun resumeKiosk() = synchronized(sessionLock) {
-        check(context.getSharedPreferences("kiosk_session", Context.MODE_PRIVATE).edit().putBoolean("paused", false).commit())
+        check(sessionPrefs.edit().putBoolean("paused", false).commit())
     }
 
     fun pauseKiosk(activity: Activity) = synchronized(sessionLock) {
-        check(context.getSharedPreferences("kiosk_session", Context.MODE_PRIVATE).edit().putBoolean("paused", true).commit())
+        check(sessionPrefs.edit().putBoolean("paused", true).commit())
         activity.stopLockTask()
         dpm.setLockTaskPackages(admin, emptyArray())
         clearRestrictions(respectSavedPrefs = false)
@@ -62,14 +69,14 @@ class PolicyManager(private val context: Context) {
         check(packageName != context.packageName)
         if (!closed && !isAppClosed(packageName)) return@synchronized
         check(dpm.setPackagesSuspended(admin, arrayOf(packageName), closed).isEmpty()) { "Android no permite cerrar esta aplicación" }
-        val prefs = context.getSharedPreferences("kiosk_session", Context.MODE_PRIVATE)
+        val prefs = sessionPrefs
         val packages = prefs.getStringSet("closed_apps", emptySet())?.toMutableSet() ?: mutableSetOf()
         if (closed) packages.add(packageName) else packages.remove(packageName)
         prefs.edit().putStringSet("closed_apps", packages).commit()
     }
 
     private fun reopenClosedApps(keepClosed: List<String>) {
-        val packages = context.getSharedPreferences("kiosk_session", Context.MODE_PRIVATE)
+        val packages = sessionPrefs
             .getStringSet("closed_apps", emptySet())
             ?.toSet()
             .orEmpty()
@@ -78,7 +85,7 @@ class PolicyManager(private val context: Context) {
 
     fun apply(policy: Policy, launchKiosk: Boolean = true) = synchronized(sessionLock) {
         if (!isDeviceOwner()) {
-            Log.w("MDM-EU", "policy not applied because app is not Device Owner")
+            MdmLogger.w("policy not applied because app is not Device Owner")
             val prefs = com.mdm.agent.vpn.Prefs(context)
             com.mdm.agent.kiosk.MultiBrandLauncherHelper.syncHomeComponentEnabled(context, prefs.curatedLauncherEnabled)
             DeviceAdminHelper.ensure(context, policy)
@@ -86,15 +93,15 @@ class PolicyManager(private val context: Context) {
         }
         runCatching {
             dpm.setOrganizationName(admin, policy.organizationName.takeIf { it.isNotBlank() })
-        }.onFailure { Log.w("MDM-EU", "organization name could not be applied: ${it.message}") }
+        }.onFailure { MdmLogger.w("organization name could not be applied: ${it.message}") }
         if (isPaused()) return@synchronized
         prepareAgentPermissions()
         runCatching { applyDefaultControls(policy) }
-            .onFailure { Log.w("MDM-EU", "default controls failed: ${it.message}") }
+            .onFailure { MdmLogger.w("default controls failed: ${it.message}") }
         val activeKiosk = policy.kioskEnabled && policy.hasTarget
         val appMode = policy.isAppMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
         reopenClosedApps(if (activeKiosk && appMode) policy.allowedApps else emptyList())
-        Log.i("MDM-EU", "applying policy revision=${policy.revision} kiosk=${policy.kioskEnabled} activeKiosk=$activeKiosk urlSet=${policy.url.isNotBlank()}")
+        MdmLogger.i("applying policy revision=${policy.revision} kiosk=${policy.kioskEnabled} activeKiosk=$activeKiosk urlSet=${policy.url.isNotBlank()}")
         val packages = listOf(context.packageName) + if (appMode) policy.allowedApps else emptyList()
         dpm.setLockTaskPackages(admin, if (activeKiosk) packages.distinct().toTypedArray() else emptyArray())
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -264,7 +271,7 @@ class PolicyManager(private val context: Context) {
 
     fun clearConfigurationOnCancelledEnrollment() = synchronized(sessionLock) {
         runCatching {
-            context.getSharedPreferences("kiosk_session", Context.MODE_PRIVATE)
+            sessionPrefs
                 .edit()
                 .clear()
                 .commit()

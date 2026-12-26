@@ -41,9 +41,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mdm.agent.R
 import com.mdm.agent.api.MyMDMApi
 import com.mdm.agent.console.AdbConsoleRunner
 import com.mdm.agent.core.Outcome
@@ -85,11 +87,9 @@ class ProvisioningActivity : ComponentActivity() {
                 if (errorText == null && (isBusy || enrollmentComplete)) {
                     BrandEnrollmentLoadingScreen(
                         isComplete = enrollmentComplete,
-                        statusText = if (enrollmentComplete) {
-                            "Inscripción completada"
-                        } else {
-                            "Validando inscripción en servidor…"
-                        },
+                        statusText = stringResource(
+                            if (enrollmentComplete) R.string.provisioning_completed else R.string.provisioning_validating_server
+                        ),
                         onReachedHundred = { openKioskAndFinish() },
                         bottomContent = {
                             Surface(
@@ -117,7 +117,7 @@ class ProvisioningActivity : ComponentActivity() {
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Text(
-                                            text = "Opciones de configuración",
+                                            text = stringResource(R.string.provisioning_options_title),
                                             style = MaterialTheme.typography.titleSmall,
                                             color = Color.White
                                         )
@@ -149,7 +149,7 @@ class ProvisioningActivity : ComponentActivity() {
                                         )
                                         Spacer(modifier = Modifier.size(8.dp))
                                         Text(
-                                            text = if (adbEnabled) "ADB activo" else "Activar ADB",
+                                            text = stringResource(if (adbEnabled) R.string.provisioning_adb_active else R.string.provisioning_enable_adb),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -187,7 +187,7 @@ class ProvisioningActivity : ComponentActivity() {
                                         )
                                         Spacer(modifier = Modifier.size(8.dp))
                                         Text(
-                                            text = "Perfil de trabajo",
+                                            text = stringResource(R.string.provisioning_work_profile),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -207,7 +207,7 @@ class ProvisioningActivity : ComponentActivity() {
                                             .testTag("provisioning_continue_button")
                                     ) {
                                         Text(
-                                            text = if (enrollmentComplete) "Omitir (normal)" else "Completando inscripción…",
+                                            text = stringResource(if (enrollmentComplete) R.string.provisioning_skip_normal else R.string.provisioning_completing),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -253,7 +253,7 @@ class ProvisioningActivity : ComponentActivity() {
                                     modifier = Modifier.size(36.dp)
                                 )
                                 Text(
-                                    text = "Enrollment cancelado",
+                                    text = stringResource(R.string.provisioning_cancelled_title),
                                     style = MaterialTheme.typography.titleLarge,
                                     color = Color.White
                                 )
@@ -278,7 +278,7 @@ class ProvisioningActivity : ComponentActivity() {
                                         .minimumInteractiveComponentSize()
                                         .testTag("provisioning_cancel_enrollment_button")
                                 ) {
-                                    Text("Cancelar enrollment")
+                                    Text(stringResource(R.string.action_cancel_enrollment))
                                 }
                             }
                         }
