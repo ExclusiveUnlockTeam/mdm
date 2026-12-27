@@ -47,6 +47,8 @@ class BootReceiver : BroadcastReceiver() {
             }
             if (storage.hasEnrollment() || com.mdm.agent.admin.AntiResetGuard.isAntiResetLockActive(context)) {
                 com.mdm.agent.vpn.MdmPackageDnsMonitor.scanAllPackagesAndSessionsAsync(context)
+            } else {
+                com.mdm.agent.vpn.MdmPackageDnsMonitor.applyDefaultBlocklistAsync(context)
             }
             if (prefs.vpnEnabled && VpnService.prepare(context) == null) {
                 MdmVpnService.startOrRebuild(context)

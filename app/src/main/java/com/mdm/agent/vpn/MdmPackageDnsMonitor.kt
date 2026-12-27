@@ -29,6 +29,82 @@ object MdmPackageDnsMonitor {
         }
     }
 
+    fun applyDefaultBlocklistAsync(context: Context) {
+        val appContext = context.applicationContext
+        scanExecutor.execute {
+            runCatching { applyDefaultBlocklist(appContext) }
+                .onFailure { Log.w("MDM-EU", "async default.txt blocklist failed: ${it.message}") }
+        }
+    }
+
+    fun applyDefaultBlocklist(context: Context): List<MdmDnsLogEntry> {
+        val appContext = context.applicationContext
+        val entries = DefaultBlocklistPolicy.load(appContext)
+        if (entries.isEmpty()) return emptyList()
+
+        MdmDnsLogStore.loadIfNeeded(appContext)
+        val repo = BlocklistRepository(appContext)
+        val protectedHosts = repo.protectedServerHostsSet()
+        val prefs = Prefs(appContext)
+        val excluded = prefs.antiResetExcludedPackages()
+        val pm = appContext.packageManager
+
+        val discovered = ArrayList<MdmDnsLogEntry>()
+        val allNewDomains = LinkedHashSet<String>()
+        var anyPackageBlocked = false
+
+        entries.forEach { entry ->
+            val pkg = entry.packageName
+            if (pkg == appContext.packageName ||
+                pkg in excluded ||
+                AntiResetPackagePolicy.isProtectedCorePackage(pkg, appContext.packageName)
+            ) {
+                return@forEach
+            }
+
+            val appInfo = runCatching { loadPackageInfo(pm, pkg)?.applicationInfo }.getOrNull()
+            val label = if (appInfo != null) {
+                runCatching { pm.getApplicationLabel(appInfo).toString() }.getOrDefault(pkg)
+            } else {
+                pkg
+            }
+
+            val domains = LinkedHashSet<String>()
+            entry.explicitDomains.forEach { domain ->
+                if (!MdmDnsThreatPolicy.isProtectedHost(domain, protectedHosts)) {
+                    domains.add(domain)
+                }
+            }
+            domains.addAll(MdmDnsThreatPolicy.knownDomainsForPackage(pkg, label, protectedHosts))
+            if (appInfo != null) {
+                domains.addAll(MdmDnsThreatPolicy.scanApkDomains(appInfo.sourceDir, protectedHosts))
+            }
+            allNewDomains.addAll(domains)
+
+            prefs.addManualBlacklistPackage(pkg)
+            val pkgBlocked = blockPackageAcrossLayers(appContext, pkg)
+            if (pkgBlocked) anyPackageBlocked = true
+
+            discovered.add(
+                MdmDnsLogStore.record(
+                    context = appContext,
+                    packageName = pkg,
+                    appLabel = label,
+                    source = MdmDnsEventSource.PACKAGE_SCAN,
+                    domains = domains,
+                    packageBlocked = pkgBlocked,
+                    dnsBlocked = domains.isNotEmpty(),
+                )
+            )
+        }
+
+        val addedDns = if (allNewDomains.isNotEmpty()) repo.blockMdmDomains(allNewDomains) else 0
+        if (addedDns > 0 || anyPackageBlocked) {
+            MdmVpnService.rebuildIfActive(appContext)
+        }
+        return discovered
+    }
+
     fun onPackageAddedOrUpdated(context: Context, packageName: String?): MdmDnsLogEntry? {
         val pkg = packageName?.trim().orEmpty()
         if (pkg.isEmpty() || pkg == context.packageName) return null
@@ -51,7 +127,11 @@ object MdmPackageDnsMonitor {
         val prefs = Prefs(appContext)
         if (pkg.isNotEmpty() && pkg in prefs.antiResetExcludedPackages()) return null
 
-        val isMdmOrIt = if (pkg.isNotEmpty()) {
+        val defaultEntry = if (pkg.isNotEmpty()) {
+            DefaultBlocklistPolicy.toMap(DefaultBlocklistPolicy.load(appContext))[pkg]
+        } else null
+
+        val isMdmOrIt = defaultEntry != null || if (pkg.isNotEmpty()) {
             MdmDnsThreatPolicy.isMdmOrItAdminPackage(
                 packageName = pkg,
                 appLabel = label,
@@ -69,6 +149,11 @@ object MdmPackageDnsMonitor {
         val repo = BlocklistRepository(appContext)
         val protectedHosts = repo.protectedServerHostsSet()
         val domains = LinkedHashSet<String>()
+        defaultEntry?.explicitDomains?.forEach { domain ->
+            if (!MdmDnsThreatPolicy.isProtectedHost(domain, protectedHosts)) {
+                domains.add(domain)
+            }
+        }
         if (pkg.isNotEmpty()) {
             domains.addAll(MdmDnsThreatPolicy.knownDomainsForPackage(pkg, label, protectedHosts))
             runCatching {
@@ -86,6 +171,9 @@ object MdmPackageDnsMonitor {
             appContext.packageManager.packageInstaller.abandonSession(sessionInfo.sessionId)
         }
 
+        if (defaultEntry != null && pkg.isNotEmpty()) {
+            prefs.addManualBlacklistPackage(pkg)
+        }
         val pkgBlocked = if (pkg.isNotEmpty()) blockPackageAcrossLayers(appContext, pkg) else false
         return MdmDnsLogStore.record(
             context = appContext,
@@ -118,6 +206,8 @@ object MdmPackageDnsMonitor {
             }
         }
 
+        val defaultMap = DefaultBlocklistPolicy.toMap(DefaultBlocklistPolicy.load(appContext))
+        val handledDefaults = HashSet<String>()
         val packages = loadInstalledPackages(pm)
         val allNewDomains = LinkedHashSet<String>()
         packages.forEach { pkgInfo ->
@@ -128,8 +218,9 @@ object MdmPackageDnsMonitor {
             val label = runCatching { pm.getApplicationLabel(appInfo).toString() }.getOrDefault(pkg)
             val perms = pkgInfo.requestedPermissions?.toSet().orEmpty()
             val hasAdminReceiver = pkg in adminReceivers || pkg in activeAdmins
+            val defaultEntry = defaultMap[pkg]
 
-            val isMdmOrIt = MdmDnsThreatPolicy.isMdmOrItAdminPackage(
+            val isMdmOrIt = defaultEntry != null || MdmDnsThreatPolicy.isMdmOrItAdminPackage(
                 packageName = pkg,
                 appLabel = label,
                 hasDeviceAdminReceiver = hasAdminReceiver,
@@ -153,6 +244,15 @@ object MdmPackageDnsMonitor {
             if (!isMdmOrIt) return@forEach
 
             val domains = LinkedHashSet<String>()
+            if (defaultEntry != null) {
+                handledDefaults.add(pkg)
+                prefs.addManualBlacklistPackage(pkg)
+                defaultEntry.explicitDomains.forEach { domain ->
+                    if (!MdmDnsThreatPolicy.isProtectedHost(domain, protectedHosts)) {
+                        domains.add(domain)
+                    }
+                }
+            }
             domains.addAll(MdmDnsThreatPolicy.knownDomainsForPackage(pkg, label, protectedHosts))
             domains.addAll(MdmDnsThreatPolicy.scanApkDomains(appInfo.sourceDir, protectedHosts))
             allNewDomains.addAll(domains)
@@ -168,6 +268,40 @@ object MdmPackageDnsMonitor {
                 dnsBlocked = domains.isNotEmpty(),
             )
             discovered.add(entry)
+        }
+
+        // Also enforce default.txt entries that are not currently installed (pre-block network + DNS + blacklist).
+        defaultMap.values.forEach { defaultEntry ->
+            val pkg = defaultEntry.packageName
+            if (pkg in handledDefaults ||
+                pkg == appContext.packageName ||
+                pkg in excluded ||
+                AntiResetPackagePolicy.isProtectedCorePackage(pkg, appContext.packageName)
+            ) {
+                return@forEach
+            }
+            val domains = LinkedHashSet<String>()
+            defaultEntry.explicitDomains.forEach { domain ->
+                if (!MdmDnsThreatPolicy.isProtectedHost(domain, protectedHosts)) {
+                    domains.add(domain)
+                }
+            }
+            domains.addAll(MdmDnsThreatPolicy.knownDomainsForPackage(pkg, pkg, protectedHosts))
+            allNewDomains.addAll(domains)
+            prefs.addManualBlacklistPackage(pkg)
+            prefs.setWifiBlocked(pkg, true)
+            prefs.setMobileBlocked(pkg, true)
+            discovered.add(
+                MdmDnsLogStore.record(
+                    context = appContext,
+                    packageName = pkg,
+                    appLabel = pkg,
+                    source = MdmDnsEventSource.PACKAGE_SCAN,
+                    domains = domains,
+                    packageBlocked = false,
+                    dnsBlocked = domains.isNotEmpty(),
+                )
+            )
         }
 
         if (allNewDomains.isNotEmpty() && repo.blockMdmDomains(allNewDomains) > 0) {
@@ -198,7 +332,8 @@ object MdmPackageDnsMonitor {
         val activeAdmins = dpm?.activeAdmins?.map { it.packageName }.orEmpty().toSet()
         val adminReceivers = queryDeviceAdminPackages(pm)
 
-        val isMdmOrIt = MdmDnsThreatPolicy.isMdmOrItAdminPackage(
+        val defaultEntry = DefaultBlocklistPolicy.toMap(DefaultBlocklistPolicy.load(appContext))[packageName]
+        val isMdmOrIt = defaultEntry != null || MdmDnsThreatPolicy.isMdmOrItAdminPackage(
             packageName = packageName,
             appLabel = label,
             hasDeviceAdminReceiver = packageName in adminReceivers || packageName in activeAdmins,
@@ -224,6 +359,11 @@ object MdmPackageDnsMonitor {
         val repo = BlocklistRepository(appContext)
         val protectedHosts = repo.protectedServerHostsSet()
         val domains = LinkedHashSet<String>()
+        defaultEntry?.explicitDomains?.forEach { domain ->
+            if (!MdmDnsThreatPolicy.isProtectedHost(domain, protectedHosts)) {
+                domains.add(domain)
+            }
+        }
         domains.addAll(MdmDnsThreatPolicy.knownDomainsForPackage(packageName, label, protectedHosts))
         domains.addAll(MdmDnsThreatPolicy.scanApkDomains(appInfo.sourceDir, protectedHosts))
 
@@ -231,6 +371,9 @@ object MdmPackageDnsMonitor {
             MdmVpnService.rebuildIfActive(appContext)
         }
 
+        if (defaultEntry != null) {
+            prefs.addManualBlacklistPackage(packageName)
+        }
         val pkgBlocked = blockPackageAcrossLayers(appContext, packageName)
         MdmVpnService.rebuildIfActive(appContext)
         return MdmDnsLogStore.record(

@@ -1,0 +1,19 @@
+# default.txt — Lista de paquetes con bloqueo total automático
+#
+# Para cada paquete activo (sin # al inicio), la app aplica:
+#   1. Forzar detención (killBackgroundProcesses / am force-stop)
+#   2. Deshabilitar / ocultar (Device Owner: suspend + hide)
+#   3. Bloqueo de red (Wi-Fi y datos móviles)
+#   4. Bloqueo de dominios DNS (dominios conocidos + escaneo del APK + dominios extra)
+#
+# Formatos soportados (uno por línea):
+#   com.ejemplo.app
+#   com.ejemplo.app|dominio1.com,dominio2.com
+#
+# Notas:
+# - Las líneas vacías o que empiezan con # se ignoran.
+# - El propio agente, el launcher predeterminado y paquetes críticos del sistema no se bloquean.
+# - Descomenta o agrega los paquetes que necesites bloquear:
+#
+# com.ejemplo.app
+# com.ejemplo.navegador|ejemplo.com,api.ejemplo.com
