@@ -363,23 +363,37 @@ object MultiBrandLauncherHelper {
         kioskActive || curatedLauncherEnabled
 
     fun isHomeComponentEnabled(context: Context): Boolean = runCatching {
-        context.packageManager.getComponentEnabledSetting(homeComponentName(context)) ==
-            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        val pm = context.packageManager
+        val component = homeComponentName(context)
+        when (pm.getComponentEnabledSetting(component)) {
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER,
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED -> false
+            else -> pm.getActivityInfo(component, 0).enabled
+        }
     }.getOrDefault(false)
 
-    fun syncHomeComponentEnabled(context: Context, enabled: Boolean) {
+    fun syncHomeComponentEnabled(context: Context, enabled: Boolean): Boolean {
         val component = homeComponentName(context)
         val pm = context.packageManager
+        if (!enabled && isDefaultHomeLauncher(context)) {
+            // Never disable the component while Android still considers it the active default HOME.
+            return false
+        }
         val desired = if (enabled) {
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED
         } else {
             PackageManager.COMPONENT_ENABLED_STATE_DISABLED
         }
-        runCatching {
+        return runCatching {
             if (pm.getComponentEnabledSetting(component) != desired) {
                 pm.setComponentEnabledSetting(component, desired, PackageManager.DONT_KILL_APP)
             }
-        }
+            isHomeComponentEnabled(context) == enabled
+        }.onFailure { err ->
+            com.mdm.agent.core.MdmLogger.w("syncHomeComponentEnabled($enabled) failed: ${err.message}")
+        }.getOrDefault(false)
     }
 
     fun findOriginalHomeIntent(context: Context): Intent? {

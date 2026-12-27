@@ -552,9 +552,13 @@ class AppManagementController(
         if (!isDeviceOwnerProvider()) {
             return Outcome.Success(manual.size, "${manual.size} paquetes en lista negra local (sin Admin).")
         }
+        val defaultLauncher = resolveDefaultLauncherPackage()
         var okCount = 0
         manual.forEach { pkg ->
-            if (pkg != appContext.packageName) {
+            if (pkg != appContext.packageName &&
+                !AntiResetPackagePolicy.isProtectedCorePackage(pkg, appContext.packageName) &&
+                pkg != defaultLauncher
+            ) {
                 MdmPackageDnsMonitor.stopPackageProcesses(appContext, pkg)
                 val targetState = if (pkg in prefs.hiddenPackages()) BlacklistAction.HIDE else BlacklistAction.SUSPEND
                 val ok = runCatching {
@@ -572,14 +576,21 @@ class AppManagementController(
 
     fun syncAllSavedAppBlocks() {
         if (!isDeviceOwnerProvider()) return
+        val defaultLauncher = resolveDefaultLauncherPackage()
         syncManualBlacklist()
         prefs.suspendedPackages().forEach { pkg ->
-            if (pkg != appContext.packageName) {
+            if (pkg != appContext.packageName &&
+                !AntiResetPackagePolicy.isProtectedCorePackage(pkg, appContext.packageName) &&
+                pkg != defaultLauncher
+            ) {
                 runCatching { dpm.setPackagesSuspended(admin, arrayOf(pkg), true) }
             }
         }
         prefs.hiddenPackages().forEach { pkg ->
-            if (pkg != appContext.packageName) {
+            if (pkg != appContext.packageName &&
+                !AntiResetPackagePolicy.isProtectedCorePackage(pkg, appContext.packageName) &&
+                pkg != defaultLauncher
+            ) {
                 runCatching { dpm.setApplicationHidden(admin, pkg, true) }
             }
         }

@@ -319,24 +319,41 @@ class PolicyManager(private val context: Context) {
     }
 
     private fun setPersistentHome() {
-        com.mdm.agent.kiosk.MultiBrandLauncherHelper.syncHomeComponentEnabled(context, true)
+        val enabled = com.mdm.agent.kiosk.MultiBrandLauncherHelper.syncHomeComponentEnabled(context, true)
         if (!isDeviceOwner()) return
+        if (!enabled && !com.mdm.agent.kiosk.MultiBrandLauncherHelper.isHomeComponentEnabled(context)) {
+            MdmLogger.w("Skipping addPersistentPreferredActivity because KioskHomeAlias is disabled")
+            return
+        }
         val filter = IntentFilter(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_HOME)
             addCategory(Intent.CATEGORY_DEFAULT)
         }
-        dpm.addPersistentPreferredActivity(
-            admin,
-            filter,
-            com.mdm.agent.kiosk.MultiBrandLauncherHelper.homeComponentName(context)
-        )
+        runCatching {
+            dpm.addPersistentPreferredActivity(
+                admin,
+                filter,
+                com.mdm.agent.kiosk.MultiBrandLauncherHelper.homeComponentName(context)
+            )
+        }.onFailure { err ->
+            MdmLogger.w("addPersistentPreferredActivity failed: ${err.message}")
+        }
     }
 
     fun clearPersistentHome() {
-        if (isDeviceOwner()) {
-            runCatching { dpm.clearPackagePersistentPreferredActivities(admin, context.packageName) }
+        val cleared = if (isDeviceOwner()) {
+            runCatching {
+                dpm.clearPackagePersistentPreferredActivities(admin, context.packageName)
+                true
+            }.onFailure { err ->
+                MdmLogger.w("clearPackagePersistentPreferredActivities failed: ${err.message}")
+            }.getOrDefault(false)
+        } else {
+            true
         }
-        com.mdm.agent.kiosk.MultiBrandLauncherHelper.syncHomeComponentEnabled(context, false)
+        if (cleared) {
+            com.mdm.agent.kiosk.MultiBrandLauncherHelper.syncHomeComponentEnabled(context, false)
+        }
     }
 
     private fun addRestrictions() {

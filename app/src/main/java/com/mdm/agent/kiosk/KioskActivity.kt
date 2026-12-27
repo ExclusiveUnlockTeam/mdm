@@ -238,11 +238,16 @@ class KioskActivity : ComponentActivity() {
         MultiBrandLauncherHelper.syncHomeComponentEnabled(this, shouldBeHome)
         if (homeRequested && !shouldBeHome) {
             policyManager.clearPersistentHome()
-            MultiBrandLauncherHelper.findOriginalHomeIntent(this)?.let { originalHome ->
-                runCatching { startActivity(originalHome) }
+            val launchedFallback = MultiBrandLauncherHelper.findOriginalHomeIntent(this)?.let { originalHome ->
+                runCatching {
+                    startActivity(originalHome)
+                    true
+                }.getOrDefault(false)
+            } ?: false
+            if (launchedFallback) {
+                finish()
+                return
             }
-            finish()
-            return
         }
         if (initialPolicy == null && !shouldBeHome) {
             policyManager.clearPersistentHome()

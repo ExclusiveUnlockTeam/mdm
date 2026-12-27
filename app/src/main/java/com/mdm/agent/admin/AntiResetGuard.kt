@@ -168,15 +168,6 @@ object AntiResetPackagePolicy {
         if (pkg.isEmpty() || pkgLower == ownPackageName.trim().lowercase()) return null
         if (pkg in manualExcludedPackages || pkgLower in manualExcludedPackages) return null
 
-        if (pkg in manualBlockedPackages || pkgLower in manualBlockedPackages) {
-            return ResetPackageThreat(
-                packageName = pkg,
-                label = input.label.ifBlank { pkg },
-                reason = ResetThreatReason.MANUAL_BLOCK,
-                isSystemApp = input.isSystemApp
-            )
-        }
-
         if (pkgLower in KNOWN_RETAIL_DEMO_PACKAGES) {
             return ResetPackageThreat(
                 packageName = pkg,
@@ -187,6 +178,16 @@ object AntiResetPackagePolicy {
         }
 
         if (isProtectedCorePackage(pkg, ownPackageName)) return null
+
+        if (pkg in manualBlockedPackages || pkgLower in manualBlockedPackages) {
+            return ResetPackageThreat(
+                packageName = pkg,
+                label = input.label.ifBlank { pkg },
+                reason = ResetThreatReason.MANUAL_BLOCK,
+                isSystemApp = input.isSystemApp
+            )
+        }
+
         if (isProtectedOemSystemPackage(input, pkgLower)) return null
 
         if (input.isActiveDeviceAdmin || (!input.isSystemApp && input.hasDeviceAdminReceiver)) {
@@ -368,28 +369,32 @@ object AntiResetGuard {
      * Storage and re-asserts DPM hardware/reset/ADB/anti-force-stop locks immediately.
      */
     fun enforceCoreOnLockedBoot(context: Context) {
-        val appContext = context.applicationContext
-        val dpm = appContext.getSystemService(DevicePolicyManager::class.java) ?: return
-        if (!dpm.isDeviceOwnerApp(appContext.packageName)) return
-        val admin = ComponentName(appContext, AdminReceiver::class.java)
-        val dp = runCatching { dpPrefs(appContext) }.getOrNull()
-        val dpLockActive = dp?.getBoolean(KEY_LOCK_ACTIVE, false) == true
-        val dpAntiBypassProtected = dp?.getBoolean(KEY_DP_ANTI_BYPASS_PROTECTED, false) == true
-        val dpAdbEnabled = dp?.getBoolean(KEY_DP_ADB_ENABLED_BY_ADMIN, false) == true
+        runCatching {
+            val appContext = context.applicationContext
+            val dpm = appContext.getSystemService(DevicePolicyManager::class.java) ?: return
+            if (!dpm.isDeviceOwnerApp(appContext.packageName)) return
+            val admin = ComponentName(appContext, AdminReceiver::class.java)
+            val dp = runCatching { dpPrefs(appContext) }.getOrNull()
+            val dpLockActive = dp?.getBoolean(KEY_LOCK_ACTIVE, false) == true
+            val dpAntiBypassProtected = dp?.getBoolean(KEY_DP_ANTI_BYPASS_PROTECTED, false) == true
+            val dpAdbEnabled = dp?.getBoolean(KEY_DP_ADB_ENABLED_BY_ADMIN, false) == true
 
-        if (dpLockActive) {
-            applyCoreRestrictions(appContext)
-        } else if (dpAntiBypassProtected) {
-            runCatching { dpm.setUninstallBlocked(admin, appContext.packageName, true) }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                runCatching { dpm.setUserControlDisabledPackages(admin, listOf(appContext.packageName)) }
+            if (dpLockActive) {
+                applyCoreRestrictions(appContext)
+            } else if (dpAntiBypassProtected) {
+                runCatching { dpm.setUninstallBlocked(admin, appContext.packageName, true) }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    runCatching { dpm.setUserControlDisabledPackages(admin, listOf(appContext.packageName)) }
+                }
             }
-        }
-        if (dpAdbEnabled) {
-            runCatching {
-                dpm.clearUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES)
-                dpm.setGlobalSetting(admin, android.provider.Settings.Global.ADB_ENABLED, "1")
+            if (dpAdbEnabled) {
+                runCatching {
+                    dpm.clearUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES)
+                    dpm.setGlobalSetting(admin, android.provider.Settings.Global.ADB_ENABLED, "1")
+                }
             }
+        }.onFailure { err ->
+            Log.w("MDM-EU", "enforceCoreOnLockedBoot failed: ${err.message}")
         }
     }
 
@@ -557,14 +562,19 @@ object AntiResetGuard {
             )
         }
 
+        val defaultLauncher = LocalPolicyController.resolveDefaultLauncherPackage(appContext)
         val blockedSuccessfully = mutableSetOf<String>()
         threats.forEach { threat ->
+            if (AntiResetPackagePolicy.isProtectedCorePackage(threat.packageName, appContext.packageName) ||
+                (defaultLauncher != null && threat.packageName == defaultLauncher)
+            ) {
+                return@forEach
+            }
             val suspendedOk = runCatching {
                 dpm.setPackagesSuspended(admin, arrayOf(threat.packageName), true).isEmpty()
             }.getOrDefault(false)
             val shouldHide = !threat.isSystemApp ||
-                threat.reason == ResetThreatReason.RETAIL_DEMO ||
-                threat.reason == ResetThreatReason.MANUAL_BLOCK
+                threat.reason == ResetThreatReason.RETAIL_DEMO
             val hiddenOk = if (shouldHide) {
                 runCatching {
                     dpm.setApplicationHidden(admin, threat.packageName, true)
