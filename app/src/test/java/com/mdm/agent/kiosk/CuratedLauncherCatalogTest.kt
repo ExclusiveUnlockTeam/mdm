@@ -92,6 +92,32 @@ class CuratedLauncherCatalogTest {
     }
 
     @Test
+    fun `showAllApps includes all launchable apps except self and explicitly excluded packages`() {
+        val installed = listOf(
+            InstalledLauncherCandidate("com.whatsapp", "WhatsApp", isSystemApp = false, appCategory = -1),
+            InstalledLauncherCandidate("com.google.android.youtube", "YouTube", isSystemApp = false, appCategory = -1),
+            InstalledLauncherCandidate("com.android.chrome", "Chrome", isSystemApp = true, appCategory = -1),
+            InstalledLauncherCandidate("com.example.hidden", "Hidden", isSystemApp = false, appCategory = -1),
+            InstalledLauncherCandidate("com.mdm.agent", "MDM-EU", isSystemApp = false, appCategory = -1)
+        )
+
+        val config = CuratedLauncherConfig(
+            enabled = true,
+            showAllApps = true,
+            allowWhatsapp = false,
+            excludedPackages = setOf("com.example.hidden")
+        )
+
+        val result = CuratedLauncherCatalog.filterAllowedApps(installed, config, "com.mdm.agent")
+        val pkgs = result.map { it.packageName }.toSet()
+
+        assertEquals(
+            setOf("com.whatsapp", "com.google.android.youtube", "com.android.chrome"),
+            pkgs
+        )
+    }
+
+    @Test
     fun `detectBrandFamily classifies major OEM brands accurately`() {
         assertEquals(DeviceBrandFamily.SAMSUNG, CuratedLauncherCatalog.detectBrandFamily("samsung", "samsung"))
         assertEquals(DeviceBrandFamily.XIAOMI, CuratedLauncherCatalog.detectBrandFamily("Xiaomi", "Redmi"))

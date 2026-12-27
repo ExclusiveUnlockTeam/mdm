@@ -39,6 +39,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
@@ -55,6 +56,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +65,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -97,11 +100,13 @@ import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.sync.DeviceSyncManager
 import com.mdm.agent.ui.components.AntiBypassCard
 import com.mdm.agent.ui.components.EnrollmentCard
+import com.mdm.agent.ui.components.LauncherAppsManagerDialog
 import com.mdm.agent.ui.components.PermissionStatusCard
 import com.mdm.agent.ui.screens.AppNetworkFirewallTab
 import com.mdm.agent.ui.screens.DnsSectionTab
 import com.mdm.agent.ui.screens.RestrictionsTab
 import com.mdm.agent.ui.screens.CompactVpnDnsTopBar
+import com.mdm.agent.vpn.MdmOverlayNotificationGuard
 import com.mdm.agent.vpn.Prefs
 import com.mdm.agent.ui.theme.LocalBrandStyle
 import com.mdm.agent.ui.theme.MdmeuTheme
@@ -193,6 +198,11 @@ class AdminActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.bumpRefresh()
+        val blockOverlays = Prefs(this).blockMdmOverlaysAndNotifications
+        MdmOverlayNotificationGuard.applyWindowOverlayProtection(this, blockOverlays)
+        if (blockOverlays) {
+            MdmOverlayNotificationGuard.enforceAsync(this)
+        }
         if (viewModel.uiState.value.maintenanceUnlocked && activeSettingsRequest != REQUEST_NONE) {
             activeSettingsRequest = REQUEST_NONE
             policyManager.restoreKioskPolicy(storage.policy())
@@ -720,6 +730,101 @@ class AdminActivity : ComponentActivity() {
                                 Text("Activar launcher")
                             }
                         }
+
+                        var showLauncherAppsDialog by remember { mutableStateOf(false) }
+                        OutlinedButton(
+                            onClick = { showLauncherAppsDialog = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("admin_manage_launcher_apps_button")
+                        ) {
+                            Icon(Icons.Rounded.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Agregar o elegir apps")
+                        }
+
+                        if (showLauncherAppsDialog) {
+                            LauncherAppsManagerDialog(
+                                onDismiss = { showLauncherAppsDialog = false },
+                                onChanged = { viewModel.bumpRefresh() }
+                            )
+                        }
+
+                        val blockOverlaysAndNotifs = remember(tick) { prefs.blockMdmOverlaysAndNotifications }
+                        val listenerEnabled = remember(tick) {
+                            MdmOverlayNotificationGuard.isNotificationListenerEnabled(this@AdminActivity)
+                        }
+
+                        HorizontalDivider(color = PgLine)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.NotificationsOff,
+                                contentDescription = null,
+                                tint = if (blockOverlaysAndNotifs) PgAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Bloquear superposiciones y avisos MDM",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = if (blockOverlaysAndNotifs) {
+                                        if (listenerEnabled) {
+                                            "Activo · oculta ventanas encima y cancela notificaciones MDM"
+                                        } else {
+                                            "Superposiciones bloqueadas · falta activar acceso a notificaciones"
+                                        }
+                                    } else {
+                                        "Desactivado"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = blockOverlaysAndNotifs,
+                                onCheckedChange = { enabled ->
+                                    prefs.blockMdmOverlaysAndNotifications = enabled
+                                    MdmOverlayNotificationGuard.applyWindowOverlayProtection(this@AdminActivity, enabled)
+                                    if (enabled) {
+                                        MdmOverlayNotificationGuard.enforceAsync(this@AdminActivity)
+                                    }
+                                    viewModel.bumpRefresh()
+                                },
+                                modifier = Modifier.testTag("admin_block_mdm_overlays_switch")
+                            )
+                        }
+
+                        if (blockOverlaysAndNotifs && !listenerEnabled) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        startActivity(MdmOverlayNotificationGuard.notificationListenerSettingsIntent())
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("admin_enable_notification_blocker_button")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.NotificationsOff,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Permitir bloqueo de notificaciones")
+                            }
+                        }
                     }
                 }
             }
@@ -1195,6 +1300,9 @@ class AdminActivity : ComponentActivity() {
             runCatching { policyManager.resumeKiosk() }
         }
         policyManager.syncCuratedLauncherHome(enabled)
+        if (enabled && Prefs(this).blockMdmOverlaysAndNotifications) {
+            MdmOverlayNotificationGuard.enforceAsync(this)
+        }
         viewModel.bumpRefresh()
         if (enabled) {
             val homeSetupIntent = if (!policyManager.isDeviceOwner() && !MultiBrandLauncherHelper.isDefaultHomeLauncher(this)) {

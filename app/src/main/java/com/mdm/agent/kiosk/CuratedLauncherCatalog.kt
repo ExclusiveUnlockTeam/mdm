@@ -21,11 +21,12 @@ enum class LauncherAppCategory(val label: String) {
     BANKING("Banco"),
     PLAY_STORE("Play Store"),
     FACEBOOK("Facebook"),
-    CUSTOM("Manual")
+    CUSTOM("Otras")
 }
 
 data class CuratedLauncherConfig(
     val enabled: Boolean = false,
+    val showAllApps: Boolean = false,
     val allowWhatsapp: Boolean = true,
     val allowBanks: Boolean = true,
     val allowPlayStore: Boolean = true,
@@ -318,6 +319,10 @@ object CuratedLauncherCatalog {
             if (enabled) return detected
         }
 
+        if (config.showAllApps) {
+            return detected ?: LauncherAppCategory.CUSTOM
+        }
+
         if (pkg in config.extraPackages) {
             return detected ?: LauncherAppCategory.CUSTOM
         }
@@ -431,6 +436,7 @@ object MultiBrandLauncherHelper {
 
     fun loadConfig(prefs: Prefs): CuratedLauncherConfig = CuratedLauncherConfig(
         enabled = prefs.curatedLauncherEnabled,
+        showAllApps = prefs.launcherShowAllApps,
         allowWhatsapp = prefs.launcherAllowWhatsapp,
         allowBanks = prefs.launcherAllowBanks,
         allowPlayStore = prefs.launcherAllowPlayStore,

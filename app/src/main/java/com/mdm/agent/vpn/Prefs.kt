@@ -184,6 +184,19 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean("curated_launcher_enabled", false)
         set(value) { prefs.edit().putBoolean("curated_launcher_enabled", value).commit() }
 
+    var blockMdmOverlaysAndNotifications: Boolean
+        get() = prefs.getBoolean("block_mdm_overlays_and_notifications", true)
+        set(value) { prefs.edit().putBoolean("block_mdm_overlays_and_notifications", value).commit() }
+
+    var suppressedMdmNotificationsCount: Int
+        get() = prefs.getInt("suppressed_mdm_notifications_count", 0)
+        set(value) { prefs.edit().putInt("suppressed_mdm_notifications_count", value.coerceAtLeast(0)).commit() }
+
+    fun incrementSuppressedMdmNotifications() {
+        val next = prefs.getInt("suppressed_mdm_notifications_count", 0) + 1
+        prefs.edit().putInt("suppressed_mdm_notifications_count", next).apply()
+    }
+
     fun resetStaleCuratedLauncherOnce() {
         if (!prefs.getBoolean("launcher_hidden_reset_v1", false)) {
             prefs.edit()
@@ -192,6 +205,10 @@ class Prefs(context: Context) {
                 .apply()
         }
     }
+
+    var launcherShowAllApps: Boolean
+        get() = prefs.getBoolean("launcher_show_all_apps", false)
+        set(value) { prefs.edit().putBoolean("launcher_show_all_apps", value).commit() }
 
     var launcherAllowWhatsapp: Boolean
         get() = prefs.getBoolean("launcher_allow_whatsapp", true)

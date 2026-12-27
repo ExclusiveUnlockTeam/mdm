@@ -126,6 +126,7 @@ import com.mdm.agent.ui.theme.PgDanger
 import com.mdm.agent.ui.theme.PgMuted
 import com.mdm.agent.ui.theme.PgSurface
 import com.mdm.agent.vpn.BlocklistRepository
+import com.mdm.agent.vpn.MdmOverlayNotificationGuard
 import com.mdm.agent.vpn.MdmVpnService
 import com.mdm.agent.vpn.Prefs
 import java.io.File
@@ -530,7 +531,8 @@ class KioskActivity : ComponentActivity() {
                             onSyncNow = { synchronizeNow() },
                             curatedLauncherEnabled = curatedLauncherEnabled,
                             onSetLauncherEnabled = { setStandaloneLauncherEnabled(it) },
-                            onOpenLauncher = { showDashboardInLauncherMode = false }
+                            onOpenLauncher = { showDashboardInLauncherMode = false },
+                            onLauncherAppsChanged = { refreshTick++ }
                         )
                     }
 
@@ -552,7 +554,8 @@ class KioskActivity : ComponentActivity() {
                             onSyncNow = { synchronizeNow() },
                             curatedLauncherEnabled = curatedLauncherEnabled,
                             onSetLauncherEnabled = { setStandaloneLauncherEnabled(it) },
-                            onOpenLauncher = { showDashboardInLauncherMode = false }
+                            onOpenLauncher = { showDashboardInLauncherMode = false },
+                            onLauncherAppsChanged = { refreshTick++ }
                         )
                     }
 
@@ -574,7 +577,8 @@ class KioskActivity : ComponentActivity() {
                             onSyncNow = { synchronizeNow() },
                             curatedLauncherEnabled = curatedLauncherEnabled,
                             onSetLauncherEnabled = { setStandaloneLauncherEnabled(it) },
-                            onOpenLauncher = { showDashboardInLauncherMode = false }
+                            onOpenLauncher = { showDashboardInLauncherMode = false },
+                            onLauncherAppsChanged = { refreshTick++ }
                         )
                     }
 
@@ -596,7 +600,8 @@ class KioskActivity : ComponentActivity() {
                             onSyncNow = { synchronizeNow() },
                             curatedLauncherEnabled = curatedLauncherEnabled,
                             onSetLauncherEnabled = { setStandaloneLauncherEnabled(it) },
-                            onOpenLauncher = { showDashboardInLauncherMode = false }
+                            onOpenLauncher = { showDashboardInLauncherMode = false },
+                            onLauncherAppsChanged = { refreshTick++ }
                         )
                     }
 
@@ -1025,6 +1030,13 @@ class KioskActivity : ComponentActivity() {
         if (activeKiosk) {
             policyManager.enterLockTask(this)
         }
+        MdmOverlayNotificationGuard.applyWindowOverlayProtection(
+            this,
+            prefs.blockMdmOverlaysAndNotifications && (activeKiosk || prefs.curatedLauncherEnabled)
+        )
+        if (prefs.blockMdmOverlaysAndNotifications && (activeKiosk || prefs.curatedLauncherEnabled)) {
+            MdmOverlayNotificationGuard.enforceAsync(this)
+        }
         render()
     }
 
@@ -1092,6 +1104,17 @@ class KioskActivity : ComponentActivity() {
         showAppsSectionState = false
         showDnsSectionState = false
         showDashboardInLauncherMode = !enabled
+        if (enabled) {
+            MdmOverlayNotificationGuard.applyWindowOverlayProtection(
+                this,
+                prefs.blockMdmOverlaysAndNotifications
+            )
+            if (prefs.blockMdmOverlaysAndNotifications) {
+                MdmOverlayNotificationGuard.enforceAsync(this)
+            }
+        } else {
+            MdmOverlayNotificationGuard.applyWindowOverlayProtection(this, false)
+        }
         if (enabled &&
             !policyManager.isDeviceOwner() &&
             !MultiBrandLauncherHelper.isDefaultHomeLauncher(this)

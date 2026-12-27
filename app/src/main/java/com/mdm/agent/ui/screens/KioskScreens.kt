@@ -57,12 +57,14 @@ import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WorkOutline
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -72,17 +74,24 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mdm.agent.admin.LocalPolicyController
 import com.mdm.agent.vpn.GuardState
+import com.mdm.agent.vpn.MdmOverlayNotificationGuard
+import com.mdm.agent.vpn.Prefs
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -111,6 +120,7 @@ import com.mdm.agent.ui.components.BrandLauncherDock
 import com.mdm.agent.ui.components.BrandLauncherEntry
 import com.mdm.agent.ui.components.DeviceTelemetryCard
 import com.mdm.agent.ui.components.EnrollmentCard
+import com.mdm.agent.ui.components.LauncherAppsManagerDialog
 import com.mdm.agent.ui.theme.EuGradientBlue
 import com.mdm.agent.ui.theme.EuGradientGreen
 import com.mdm.agent.ui.theme.EuGradientTeal
@@ -409,6 +419,7 @@ fun AgentDashboardScreen(
     curatedLauncherEnabled: Boolean = false,
     onSetLauncherEnabled: ((Boolean) -> Unit)? = null,
     onOpenLauncher: (() -> Unit)? = null,
+    onLauncherAppsChanged: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -540,6 +551,117 @@ fun AgentDashboardScreen(
                                                 Icon(Icons.Rounded.Home, contentDescription = null, modifier = Modifier.size(18.dp))
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Text("Activar launcher")
+                                            }
+                                        }
+
+                                        var showLauncherAppsDialog by remember { mutableStateOf(false) }
+                                        OutlinedButton(
+                                            onClick = { showLauncherAppsDialog = true },
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("dashboard_manage_launcher_apps_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Agregar o elegir apps")
+                                        }
+
+                                        if (showLauncherAppsDialog) {
+                                            LauncherAppsManagerDialog(
+                                                onDismiss = { showLauncherAppsDialog = false },
+                                                onChanged = { onLauncherAppsChanged?.invoke() }
+                                            )
+                                        }
+
+                                        val prefs = remember(context) { Prefs(context) }
+                                        var blockOverlaysAndNotifs by remember {
+                                            mutableStateOf(prefs.blockMdmOverlaysAndNotifications)
+                                        }
+                                        var listenerEnabled by remember {
+                                            mutableStateOf(MdmOverlayNotificationGuard.isNotificationListenerEnabled(context))
+                                        }
+                                        val lifecycleOwner = LocalLifecycleOwner.current
+                                        DisposableEffect(lifecycleOwner) {
+                                            val observer = LifecycleEventObserver { _, event ->
+                                                if (event == Lifecycle.Event.ON_RESUME) {
+                                                    listenerEnabled = MdmOverlayNotificationGuard.isNotificationListenerEnabled(context)
+                                                    blockOverlaysAndNotifs = prefs.blockMdmOverlaysAndNotifications
+                                                }
+                                            }
+                                            lifecycleOwner.lifecycle.addObserver(observer)
+                                            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                                        }
+
+                                        HorizontalDivider(color = PgLine)
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.NotificationsOff,
+                                                contentDescription = null,
+                                                tint = if (blockOverlaysAndNotifs) PgAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Bloquear superposiciones y avisos MDM",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                                Text(
+                                                    text = if (blockOverlaysAndNotifs) {
+                                                        if (listenerEnabled) {
+                                                            "Activo · oculta ventanas encima y cancela notificaciones MDM"
+                                                        } else {
+                                                            "Superposiciones bloqueadas · falta activar acceso a notificaciones"
+                                                        }
+                                                    } else {
+                                                        "Desactivado"
+                                                    },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Switch(
+                                                checked = blockOverlaysAndNotifs,
+                                                onCheckedChange = { enabled ->
+                                                    blockOverlaysAndNotifs = enabled
+                                                    prefs.blockMdmOverlaysAndNotifications = enabled
+                                                    if (enabled) {
+                                                        MdmOverlayNotificationGuard.enforceAsync(context)
+                                                    }
+                                                },
+                                                modifier = Modifier.testTag("dashboard_block_mdm_overlays_switch")
+                                            )
+                                        }
+
+                                        if (blockOverlaysAndNotifs && !listenerEnabled) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    runCatching {
+                                                        context.startActivity(
+                                                            MdmOverlayNotificationGuard.notificationListenerSettingsIntent()
+                                                        )
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(14.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(48.dp)
+                                                    .testTag("dashboard_enable_notification_blocker_button")
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.NotificationsOff,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Permitir bloqueo de notificaciones")
                                             }
                                         }
                                     }

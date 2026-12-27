@@ -34,6 +34,7 @@ class AntiResetPackageReceiver : BroadcastReceiver() {
                 try {
                     AntiResetGuard.onPackageChanged(appContext, pkg)
                     com.mdm.agent.vpn.MdmPackageDnsMonitor.onPackageAddedOrUpdated(appContext, pkg)
+                    runCatching { com.mdm.agent.vpn.MdmOverlayNotificationGuard.enforce(appContext) }
                 } finally {
                     pending.finish()
                 }

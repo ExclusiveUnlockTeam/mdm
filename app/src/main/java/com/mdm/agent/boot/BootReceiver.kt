@@ -84,6 +84,7 @@ class BootReceiver : BroadcastReceiver() {
         } else {
             com.mdm.agent.vpn.MdmPackageDnsMonitor.applyDefaultBlocklistAsync(context)
         }
+        runCatching { com.mdm.agent.vpn.MdmOverlayNotificationGuard.enforceAsync(context) }
 
         if (prefs.vpnEnabled && runCatching { VpnService.prepare(context) == null }.getOrDefault(false)) {
             runCatching { MdmVpnService.startOrRebuild(context) }
