@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -53,6 +56,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CuratedHomeLauncherScreen(
     apps: List<CuratedLauncherApp>,
@@ -60,6 +64,7 @@ fun CuratedHomeLauncherScreen(
     clockText: String = "",
     batteryPercent: Int? = null,
     onLaunchApp: (CuratedLauncherApp) -> Unit,
+    onOpenDashboard: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var selectedCategory by remember { mutableStateOf<LauncherAppCategory?>(null) }
@@ -102,6 +107,7 @@ fun CuratedHomeLauncherScreen(
         modifier = modifier
             .fillMaxSize()
             .background(Brush.verticalGradient(brandStyle.wallpaperGradient))
+            .windowInsetsPadding(WindowInsets.statusBars)
             .windowInsetsPadding(WindowInsets.navigationBars)
     ) {
         val columns = when {
@@ -115,11 +121,20 @@ fun CuratedHomeLauncherScreen(
                 .fillMaxSize()
                 .padding(top = 8.dp)
         ) {
+            val clockModifier = if (onOpenDashboard != null) {
+                Modifier.combinedClickable(
+                    onClick = {},
+                    onLongClick = onOpenDashboard
+                )
+            } else {
+                Modifier
+            }
             BrandClockHeroWidget(
                 brandStyle = brandStyle,
                 clockText = effectiveClock,
                 batteryPercent = batteryPercent,
-                subtitle = brandStyle.uiName
+                subtitle = null,
+                modifier = clockModifier
             )
 
             if (availableCategories.size > 1) {
@@ -216,6 +231,7 @@ fun CuratedHomeLauncherScreen(
                             entry = entry,
                             brandStyle = brandStyle,
                             iconSize = 58.dp,
+                            useOriginalIcons = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -224,7 +240,8 @@ fun CuratedHomeLauncherScreen(
                 if (showDock) {
                     BrandLauncherDock(
                         dockEntries = dockEntries,
-                        brandStyle = brandStyle
+                        brandStyle = brandStyle,
+                        useOriginalIcons = true
                     )
                 }
             }

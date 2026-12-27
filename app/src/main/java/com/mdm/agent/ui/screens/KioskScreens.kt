@@ -161,6 +161,8 @@ fun KioskTopHeader(
     onOpenDns: () -> Unit = {},
     onOpenEnrollment: (() -> Unit)? = null,
     onOpenDashboard: (() -> Unit)? = null,
+    curatedLauncherEnabled: Boolean = false,
+    onToggleLauncher: (() -> Unit)? = null,
     onRequestExit: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -340,6 +342,17 @@ fun KioskTopHeader(
                             modifier = Modifier.testTag("menu_enrollment_item")
                         )
                     }
+                    if (!kioskActive && onToggleLauncher != null) {
+                        DropdownMenuItem(
+                            text = { Text(if (curatedLauncherEnabled) "Abrir launcher" else "Activar launcher") },
+                            leadingIcon = { Icon(Icons.Rounded.Home, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onToggleLauncher()
+                            },
+                            modifier = Modifier.testTag("menu_standalone_launcher_item")
+                        )
+                    }
                     if (!kioskActive && onOpenDashboard != null) {
                         DropdownMenuItem(
                             text = { Text("Panel MDM-EU") },
@@ -393,6 +406,9 @@ fun AgentDashboardScreen(
     isSyncing: Boolean,
     onEnrollmentChanged: () -> Unit,
     onSyncNow: () -> Unit,
+    curatedLauncherEnabled: Boolean = false,
+    onSetLauncherEnabled: ((Boolean) -> Unit)? = null,
+    onOpenLauncher: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -422,6 +438,115 @@ fun AgentDashboardScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
+                        if (onSetLauncherEnabled != null) {
+                            item {
+                                Card(
+                                    shape = RoundedCornerShape(brandStyle.cardCorner),
+                                    colors = CardDefaults.cardColors(containerColor = PgSurface),
+                                    border = BorderStroke(
+                                        width = if (curatedLauncherEnabled) 1.5.dp else 1.dp,
+                                        color = if (curatedLauncherEnabled) PgAccent.copy(alpha = 0.55f) else PgLine
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .widthIn(max = 640.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Surface(
+                                                color = PgAccent.copy(alpha = 0.12f),
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier.size(40.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Home,
+                                                        contentDescription = null,
+                                                        tint = PgAccent,
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                }
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Launcher independiente",
+                                                    style = MaterialTheme.typography.titleMedium
+                                                )
+                                                Text(
+                                                    text = if (curatedLauncherEnabled) {
+                                                        "Activo · iconos originales · sin marca MDM"
+                                                    } else {
+                                                        "Sin modo kiosco · iconos originales · sin marca MDM"
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (curatedLauncherEnabled) PgAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = if (curatedLauncherEnabled) {
+                                                "Mantén presionado el reloj en el launcher para volver a este panel."
+                                            } else {
+                                                "Actívalo directamente sin modo kiosco. Los íconos de tus apps se muestran originales y sin logos ni textos del MDM."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        if (curatedLauncherEnabled) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                if (onOpenLauncher != null) {
+                                                    Button(
+                                                        onClick = onOpenLauncher,
+                                                        shape = RoundedCornerShape(14.dp),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(48.dp)
+                                                            .testTag("dashboard_open_launcher_button")
+                                                    ) {
+                                                        Icon(Icons.Rounded.Home, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text("Abrir launcher")
+                                                    }
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { onSetLauncherEnabled(false) },
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(48.dp)
+                                                        .testTag("dashboard_disable_launcher_button")
+                                                ) {
+                                                    Text("Desactivar")
+                                                }
+                                            }
+                                        } else {
+                                            Button(
+                                                onClick = { onSetLauncherEnabled(true) },
+                                                shape = RoundedCornerShape(14.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(48.dp)
+                                                    .testTag("dashboard_activate_launcher_button")
+                                            ) {
+                                                Icon(Icons.Rounded.Home, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Activar launcher")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         item {
                             val hasPendingQr = remember(context, enrollmentRecord) {
                                 enrollmentRecord == null && ProvisioningExtrasStore.load(context) != null

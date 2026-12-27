@@ -92,6 +92,7 @@ import com.mdm.agent.admin.PolicyManager
 import com.mdm.agent.core.AppContainer
 import com.mdm.agent.enrollment.EnrollmentManager
 import com.mdm.agent.kiosk.KioskActivity
+import com.mdm.agent.kiosk.MultiBrandLauncherHelper
 import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.sync.DeviceSyncManager
 import com.mdm.agent.ui.components.AntiBypassCard
@@ -270,6 +271,23 @@ class AdminActivity : ComponentActivity() {
                                     expanded = menuExpanded,
                                     onDismissRequest = { menuExpanded = false }
                                 ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            val enabled = remember(tick) { Prefs(this@AdminActivity).curatedLauncherEnabled }
+                                            Text(if (enabled) "Abrir launcher" else "Activar launcher")
+                                        },
+                                        leadingIcon = { Icon(Icons.Rounded.Home, contentDescription = null) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            val enabled = Prefs(this@AdminActivity).curatedLauncherEnabled
+                                            if (enabled) {
+                                                openStandaloneLauncher()
+                                            } else {
+                                                setStandaloneLauncherEnabled(true)
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("admin_menu_standalone_launcher_item")
+                                    )
                                     DropdownMenuItem(
                                         text = { Text(if (storage.hasEnrollment()) "Enrollment (Vinculado)" else "Enrollment") },
                                         leadingIcon = { Icon(Icons.Rounded.CloudQueue, contentDescription = null) },
@@ -595,6 +613,113 @@ class AdminActivity : ComponentActivity() {
                             style = MaterialTheme.typography.labelSmall,
                             color = PgOnAccentMuted
                         )
+                    }
+                }
+            }
+
+            item {
+                val brandStyle = LocalBrandStyle.current
+                val launcherEnabled = remember(tick) { prefs.curatedLauncherEnabled }
+                Card(
+                    shape = RoundedCornerShape(brandStyle.cardCorner),
+                    colors = CardDefaults.cardColors(containerColor = PgSurface),
+                    border = BorderStroke(
+                        width = if (launcherEnabled) 1.5.dp else 1.dp,
+                        color = if (launcherEnabled) PgAccent.copy(alpha = 0.55f) else PgLine
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                color = PgAccentSoft,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Home,
+                                        contentDescription = null,
+                                        tint = PgAccent,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Launcher independiente",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = if (launcherEnabled) {
+                                        "Activo · iconos originales · sin marca MDM"
+                                    } else {
+                                        "Sin modo kiosco · iconos originales · sin marca MDM"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (launcherEnabled) PgAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (launcherEnabled) {
+                                "Mantén presionado el reloj en el launcher para volver al panel."
+                            } else {
+                                "Actívalo directamente sin modo kiosco. Los íconos de tus apps se muestran originales y sin logos ni textos del MDM."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (launcherEnabled) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Button(
+                                    onClick = { openStandaloneLauncher() },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("admin_open_launcher_button")
+                                ) {
+                                    Icon(Icons.Rounded.Home, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Abrir launcher")
+                                }
+                                OutlinedButton(
+                                    onClick = { setStandaloneLauncherEnabled(false) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("admin_disable_launcher_button")
+                                ) {
+                                    Text("Desactivar")
+                                }
+                            }
+                        } else {
+                            Button(
+                                onClick = { setStandaloneLauncherEnabled(true) },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("admin_activate_launcher_button")
+                            ) {
+                                Icon(Icons.Rounded.Home, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Activar launcher")
+                            }
+                        }
                     }
                 }
             }
@@ -1062,6 +1187,40 @@ class AdminActivity : ComponentActivity() {
             showUnavailable("No se pudo abrir ajuste de batería: ${error.message}")
             if (isBatchPermissionFlow) onPermissionStepFinished()
         }
+    }
+
+    private fun setStandaloneLauncherEnabled(enabled: Boolean) {
+        Prefs(this).curatedLauncherEnabled = enabled
+        if (enabled && policyManager.isPaused()) {
+            runCatching { policyManager.resumeKiosk() }
+        }
+        policyManager.syncCuratedLauncherHome(enabled)
+        viewModel.bumpRefresh()
+        if (enabled) {
+            val homeSetupIntent = if (!policyManager.isDeviceOwner() && !MultiBrandLauncherHelper.isDefaultHomeLauncher(this)) {
+                MultiBrandLauncherHelper.buildDefaultHomeSetupIntent(this)
+            } else {
+                null
+            }
+            val launcherIntent = Intent(this, KioskActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra(KioskActivity.EXTRA_OPEN_LAUNCHER, true)
+            }
+            startActivity(launcherIntent)
+            homeSetupIntent?.let { runCatching { startActivity(it) } }
+            finish()
+        } else {
+            Toast.makeText(this, "Launcher independiente desactivado.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openStandaloneLauncher() {
+        val intent = Intent(this, KioskActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            putExtra(KioskActivity.EXTRA_OPEN_LAUNCHER, true)
+        }
+        startActivity(intent)
+        finish()
     }
 
     private fun showUnavailable(message: String) {

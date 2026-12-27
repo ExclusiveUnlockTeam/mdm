@@ -219,17 +219,22 @@ fun BrandClockHeroWidget(
                         style = MaterialTheme.typography.titleLarge.copy(shadow = textShadow),
                         color = Color.White
                     )
-                    Text(
-                        text = buildString {
-                            append("Hello UI")
-                            if (batteryPercent != null) append(" · $batteryPercent%")
-                            if (!subtitle.isNullOrBlank()) append(" · $subtitle")
-                        },
-                        style = MaterialTheme.typography.bodySmall.copy(shadow = textShadow),
-                        color = Color.White.copy(alpha = 0.85f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    val motoDetail = buildString {
+                        if (!subtitle.isNullOrBlank()) append(subtitle)
+                        if (batteryPercent != null) {
+                            if (isNotEmpty()) append(" · ")
+                            append("$batteryPercent%")
+                        }
+                    }
+                    if (motoDetail.isNotEmpty()) {
+                        Text(
+                            text = motoDetail,
+                            style = MaterialTheme.typography.bodySmall.copy(shadow = textShadow),
+                            color = Color.White.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -364,6 +369,7 @@ fun BrandLauncherAppTile(
     brandStyle: BrandStyleSpec,
     iconSize: Dp = 58.dp,
     showLabel: Boolean = true,
+    useOriginalIcons: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val iconShape = brandStyle.iconShape()
@@ -384,18 +390,22 @@ fun BrandLauncherAppTile(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Box(
-            modifier = Modifier
+        val iconBoxModifier = if (useOriginalIcons) {
+            Modifier.size(iconSize)
+        } else {
+            Modifier
                 .size(iconSize)
                 .shadow(elevation = 4.dp, shape = iconShape, clip = false)
-        ) {
+        }
+        Box(modifier = iconBoxModifier) {
             if (entry.packageName != null) {
                 AppIconImage(
                     packageName = entry.packageName,
                     contentDescription = entry.label,
                     size = iconSize,
                     shape = iconShape,
-                    backgroundColor = Color.White.copy(alpha = 0.18f)
+                    backgroundColor = if (useOriginalIcons) Color.Transparent else Color.White.copy(alpha = 0.18f),
+                    useOriginalIcon = useOriginalIcons
                 )
             } else {
                 BrandFileMimeIcon(
@@ -433,6 +443,7 @@ fun BrandLauncherAppTile(
 fun BrandLauncherDock(
     dockEntries: List<BrandLauncherEntry>,
     brandStyle: BrandStyleSpec,
+    useOriginalIcons: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     if (dockEntries.isEmpty()) return
@@ -476,6 +487,7 @@ fun BrandLauncherDock(
                         brandStyle = brandStyle,
                         iconSize = 54.dp,
                         showLabel = true,
+                        useOriginalIcons = useOriginalIcons,
                         modifier = Modifier.weight(1f)
                     )
                 }

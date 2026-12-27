@@ -220,7 +220,13 @@ class KioskActivity : ComponentActivity() {
         policyManager = PolicyManager(this)
         enrollmentManager = EnrollmentManager(this)
         val homeRequested = intent?.hasCategory(Intent.CATEGORY_HOME) == true
-        showLaunchSplashState = !splashAlreadyShown && !homeRequested
+        val openLauncherRequested = intent?.getBooleanExtra(EXTRA_OPEN_LAUNCHER, false) == true
+        showLaunchSplashState = !splashAlreadyShown && !homeRequested && !openLauncherRequested
+        if (openLauncherRequested) {
+            showAppsSectionState = false
+            showDnsSectionState = false
+            showDashboardInLauncherMode = false
+        }
         if (!homeRequested) {
             policyManager.resumeKiosk()
         }
@@ -370,11 +376,19 @@ class KioskActivity : ComponentActivity() {
                 }
             )
         } else {
+        val showCleanLauncher = !activeKiosk &&
+            curatedLauncherEnabled &&
+            !showDashboardInLauncherMode &&
+            !showAppsSectionState &&
+            !showDnsSectionState &&
+            !isProvisioningState
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(PgBg)
         ) {
+            if (!showCleanLauncher) {
             KioskTopHeader(
                 organizationName = policy?.organizationName.orEmpty(),
                 clockText = clockTextState,
@@ -431,8 +445,19 @@ class KioskActivity : ComponentActivity() {
                 } else {
                     null
                 },
+                curatedLauncherEnabled = curatedLauncherEnabled,
+                onToggleLauncher = {
+                    if (curatedLauncherEnabled) {
+                        showAppsSectionState = false
+                        showDnsSectionState = false
+                        showDashboardInLauncherMode = false
+                    } else {
+                        setStandaloneLauncherEnabled(true)
+                    }
+                },
                 onRequestExit = { showExitDialog() }
             )
+            }
 
             Box(
                 modifier = Modifier
@@ -466,7 +491,12 @@ class KioskActivity : ComponentActivity() {
                             brandFamily = brandFamily,
                             clockText = clockTextState,
                             batteryPercent = batteryPercentState,
-                            onLaunchApp = { launchCuratedLauncherApp(it) }
+                            onLaunchApp = { launchCuratedLauncherApp(it) },
+                            onOpenDashboard = {
+                                showAppsSectionState = false
+                                showDnsSectionState = false
+                                showDashboardInLauncherMode = true
+                            }
                         )
                     }
 
@@ -497,7 +527,10 @@ class KioskActivity : ComponentActivity() {
                                 renderedPolicy = null
                                 render()
                             },
-                            onSyncNow = { synchronizeNow() }
+                            onSyncNow = { synchronizeNow() },
+                            curatedLauncherEnabled = curatedLauncherEnabled,
+                            onSetLauncherEnabled = { setStandaloneLauncherEnabled(it) },
+                            onOpenLauncher = { showDashboardInLauncherMode = false }
                         )
                     }
 
@@ -516,7 +549,10 @@ class KioskActivity : ComponentActivity() {
                                 renderedPolicy = null
                                 render()
                             },
-                            onSyncNow = { synchronizeNow() }
+                            onSyncNow = { synchronizeNow() },
+                            curatedLauncherEnabled = curatedLauncherEnabled,
+                            onSetLauncherEnabled = { setStandaloneLauncherEnabled(it) },
+                            onOpenLauncher = { showDashboardInLauncherMode = false }
                         )
                     }
 
@@ -535,7 +571,10 @@ class KioskActivity : ComponentActivity() {
                                 renderedPolicy = null
                                 render()
                             },
-                            onSyncNow = { synchronizeNow() }
+                            onSyncNow = { synchronizeNow() },
+                            curatedLauncherEnabled = curatedLauncherEnabled,
+                            onSetLauncherEnabled = { setStandaloneLauncherEnabled(it) },
+                            onOpenLauncher = { showDashboardInLauncherMode = false }
                         )
                     }
 
@@ -554,7 +593,10 @@ class KioskActivity : ComponentActivity() {
                                 renderedPolicy = null
                                 render()
                             },
-                            onSyncNow = { synchronizeNow() }
+                            onSyncNow = { synchronizeNow() },
+                            curatedLauncherEnabled = curatedLauncherEnabled,
+                            onSetLauncherEnabled = { setStandaloneLauncherEnabled(it) },
+                            onOpenLauncher = { showDashboardInLauncherMode = false }
                         )
                     }
 
@@ -1025,7 +1067,8 @@ class KioskActivity : ComponentActivity() {
             finish()
             return
         }
-        if (homeRequested && prefs.curatedLauncherEnabled) {
+        val openLauncherRequested = intent.getBooleanExtra(EXTRA_OPEN_LAUNCHER, false)
+        if ((homeRequested || openLauncherRequested) && prefs.curatedLauncherEnabled) {
             showAppsSectionState = false
             showDnsSectionState = false
             showDashboardInLauncherMode = false
@@ -1038,6 +1081,26 @@ class KioskActivity : ComponentActivity() {
             }
         }
         if (intent.getBooleanExtra("request_exit", false)) showExitDialog()
+    }
+
+    private fun setStandaloneLauncherEnabled(enabled: Boolean) {
+        prefs.curatedLauncherEnabled = enabled
+        if (enabled && policyManager.isPaused()) {
+            runCatching { policyManager.resumeKiosk() }
+        }
+        policyManager.syncCuratedLauncherHome(enabled)
+        showAppsSectionState = false
+        showDnsSectionState = false
+        showDashboardInLauncherMode = !enabled
+        if (enabled &&
+            !policyManager.isDeviceOwner() &&
+            !MultiBrandLauncherHelper.isDefaultHomeLauncher(this)
+        ) {
+            MultiBrandLauncherHelper.buildDefaultHomeSetupIntent(this)?.let { intent ->
+                runCatching { startActivity(intent) }
+            }
+        }
+        refreshTick++
     }
 
     private fun launchCuratedLauncherApp(app: CuratedLauncherApp) {
@@ -1447,6 +1510,7 @@ class KioskActivity : ComponentActivity() {
     }
 
     companion object {
+        const val EXTRA_OPEN_LAUNCHER = "open_launcher"
         private const val CLOCK_REFRESH_MS = 30_000L
         private const val REQUEST_WIFI_SETTINGS = 2001
         private const val REQUEST_INSTALL_SOURCE_SETTINGS = 2003

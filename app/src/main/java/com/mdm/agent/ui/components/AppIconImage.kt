@@ -37,6 +37,7 @@ fun AppIconImage(
     size: Dp = 44.dp,
     shape: Shape = RoundedCornerShape(12.dp),
     backgroundColor: Color = PgAccentSoft,
+    useOriginalIcon: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -47,18 +48,24 @@ fun AppIconImage(
         }.getOrNull()
     }
 
-    Box(
-        modifier = modifier
+    val containerModifier = if (useOriginalIcon) {
+        modifier.size(size)
+    } else {
+        modifier
             .size(size)
             .clip(shape)
-            .background(backgroundColor),
+            .background(backgroundColor)
+    }
+
+    Box(
+        modifier = containerModifier,
         contentAlignment = Alignment.Center
     ) {
         if (bitmap != null) {
             Image(
                 bitmap = bitmap,
                 contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
+                contentScale = if (useOriginalIcon) ContentScale.Fit else ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
         } else {

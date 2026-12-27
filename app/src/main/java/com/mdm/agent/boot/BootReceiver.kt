@@ -56,7 +56,7 @@ class BootReceiver : BroadcastReceiver() {
         if (policy != null) {
             runCatching { manager.apply(policy, launchKiosk = false) }
                 .onFailure { MdmLogger.w("policy apply on boot failed: ${it.message}") }
-        } else {
+        } else if (!prefs.curatedLauncherEnabled) {
             runCatching { manager.clearPersistentHome() }
                 .onFailure { MdmLogger.w("clearPersistentHome on boot failed: ${it.message}") }
         }
