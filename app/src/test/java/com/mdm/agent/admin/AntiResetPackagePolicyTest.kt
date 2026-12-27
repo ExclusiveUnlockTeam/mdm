@@ -52,8 +52,7 @@ class AntiResetPackagePolicyTest {
             ),
             ownPackageName = ownPkg
         )
-        assertNotNull(adminThreat)
-        assertEquals(ResetThreatReason.RIVAL_DEVICE_ADMIN, adminThreat?.reason)
+        assertNull(adminThreat)
 
         val sigThreat = AntiResetPackagePolicy.inspect(
             PackageInspectionInput(

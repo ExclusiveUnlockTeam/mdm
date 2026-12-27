@@ -268,6 +268,7 @@ object MdmDnsThreatPolicy {
         val pkgLower = pkg.lowercase()
         if (pkgLower.isEmpty() || pkgLower == ownPackageName.trim().lowercase()) return false
         if (AntiResetPackagePolicy.isProtectedCorePackage(pkgLower, ownPackageName)) return false
+        if (hasDeviceAdminReceiver) return false
 
         val labelLower = appLabel.trim().lowercase()
         if (pkgLower in AntiResetPackagePolicy.KNOWN_RETAIL_DEMO_PACKAGES) return true
@@ -276,7 +277,6 @@ object MdmDnsThreatPolicy {
 
         val hasResetPerm = AntiResetPackagePolicy.PERM_MASTER_CLEAR in requestedPermissions ||
             AntiResetPackagePolicy.PERM_FACTORY_RESET in requestedPermissions
-        if (hasDeviceAdminReceiver && !isSystemApp) return true
         if (hasResetPerm && !isSystemApp) return true
         return false
     }

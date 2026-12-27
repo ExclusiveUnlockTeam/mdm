@@ -131,6 +131,13 @@ object MdmPackageDnsMonitor {
             DefaultBlocklistPolicy.toMap(DefaultBlocklistPolicy.load(appContext))[pkg]
         } else null
 
+        if (defaultEntry == null && pkg.isNotEmpty()) {
+            val dpm = appContext.getSystemService(DevicePolicyManager::class.java)
+            val activeAdmins = dpm?.activeAdmins?.map { it.packageName }.orEmpty().toSet()
+            val adminReceivers = queryDeviceAdminPackages(appContext.packageManager)
+            if (pkg in activeAdmins || pkg in adminReceivers) return null
+        }
+
         val isMdmOrIt = defaultEntry != null || if (pkg.isNotEmpty()) {
             MdmDnsThreatPolicy.isMdmOrItAdminPackage(
                 packageName = pkg,
@@ -174,7 +181,9 @@ object MdmPackageDnsMonitor {
         if (defaultEntry != null && pkg.isNotEmpty()) {
             prefs.addManualBlacklistPackage(pkg)
         }
-        val pkgBlocked = if (pkg.isNotEmpty()) blockPackageAcrossLayers(appContext, pkg) else false
+        val pkgBlocked = if (pkg.isNotEmpty()) {
+            blockPackageAcrossLayers(appContext, pkg)
+        } else false
         return MdmDnsLogStore.record(
             context = appContext,
             packageName = pkg.ifBlank { null },
@@ -257,7 +266,10 @@ object MdmPackageDnsMonitor {
             domains.addAll(MdmDnsThreatPolicy.scanApkDomains(appInfo.sourceDir, protectedHosts))
             allNewDomains.addAll(domains)
 
-            val pkgBlocked = blockPackageAcrossLayers(appContext, pkg)
+            val pkgBlocked = blockPackageAcrossLayers(
+                appContext = appContext,
+                packageName = pkg,
+            )
             val entry = MdmDnsLogStore.record(
                 context = appContext,
                 packageName = pkg,
@@ -374,7 +386,10 @@ object MdmPackageDnsMonitor {
         if (defaultEntry != null) {
             prefs.addManualBlacklistPackage(packageName)
         }
-        val pkgBlocked = blockPackageAcrossLayers(appContext, packageName)
+        val pkgBlocked = blockPackageAcrossLayers(
+            appContext = appContext,
+            packageName = packageName,
+        )
         MdmVpnService.rebuildIfActive(appContext)
         return MdmDnsLogStore.record(
             context = appContext,
@@ -400,6 +415,7 @@ object MdmPackageDnsMonitor {
     private fun blockPackageAcrossLayers(
         appContext: Context,
         packageName: String,
+        allowDeviceAdminBlock: Boolean = false,
     ): Boolean {
         if (AntiResetPackagePolicy.isProtectedCorePackage(packageName, appContext.packageName)) {
             return false
@@ -407,6 +423,14 @@ object MdmPackageDnsMonitor {
         val defaultLauncher = LocalPolicyController.resolveDefaultLauncherPackage(appContext)
         if (defaultLauncher != null && packageName == defaultLauncher) {
             return false
+        }
+        if (!allowDeviceAdminBlock) {
+            val dpmCheck = appContext.getSystemService(DevicePolicyManager::class.java)
+            val activeAdmins = dpmCheck?.activeAdmins?.map { it.packageName }.orEmpty().toSet()
+            val adminReceivers = queryDeviceAdminPackages(appContext.packageManager)
+            if (packageName in activeAdmins || packageName in adminReceivers) {
+                return false
+            }
         }
         val prefs = Prefs(appContext)
         prefs.setWifiBlocked(packageName, true)

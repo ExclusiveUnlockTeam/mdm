@@ -188,16 +188,10 @@ object AntiResetPackagePolicy {
             )
         }
 
-        if (isProtectedOemSystemPackage(input, pkgLower)) return null
+        // Never auto-block, suspend, or hide any Device Admin app automatically.
+        if (input.isActiveDeviceAdmin || input.hasDeviceAdminReceiver) return null
 
-        if (input.isActiveDeviceAdmin || (!input.isSystemApp && input.hasDeviceAdminReceiver)) {
-            return ResetPackageThreat(
-                packageName = pkg,
-                label = input.label.ifBlank { pkg },
-                reason = ResetThreatReason.RIVAL_DEVICE_ADMIN,
-                isSystemApp = input.isSystemApp
-            )
-        }
+        if (isProtectedOemSystemPackage(input, pkgLower)) return null
 
         val hasResetPermission = input.requestedPermissions.any {
             it == PERM_MASTER_CLEAR || it == PERM_FACTORY_RESET
@@ -565,8 +559,10 @@ object AntiResetGuard {
         val defaultLauncher = LocalPolicyController.resolveDefaultLauncherPackage(appContext)
         val blockedSuccessfully = mutableSetOf<String>()
         threats.forEach { threat ->
+            val isDeviceAdmin = threat.packageName in activeAdmins || threat.packageName in adminReceiverPkgs
             if (AntiResetPackagePolicy.isProtectedCorePackage(threat.packageName, appContext.packageName) ||
-                (defaultLauncher != null && threat.packageName == defaultLauncher)
+                (defaultLauncher != null && threat.packageName == defaultLauncher) ||
+                (isDeviceAdmin && threat.reason != ResetThreatReason.MANUAL_BLOCK)
             ) {
                 return@forEach
             }

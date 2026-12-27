@@ -140,7 +140,7 @@ class VpnAndRestrictionTest {
 
     @Test
     fun mdmDnsThreatPolicy_identifiesMdmAndItAdminPackagesWithoutFlaggingCoreOrSelf() {
-        assertTrue(
+        assertFalse(
             MdmDnsThreatPolicy.isMdmOrItAdminPackage(
                 packageName = "com.vendor.itadmin.dpc",
                 appLabel = "IT Admin Agent",
@@ -161,7 +161,7 @@ class VpnAndRestrictionTest {
                 isSystemApp = true,
             )
         )
-        assertTrue(
+        assertFalse(
             MdmDnsThreatPolicy.isMdmOrItAdminPackage(
                 packageName = "com.paytrigger.financelock",
                 appLabel = "Finance Lock",
