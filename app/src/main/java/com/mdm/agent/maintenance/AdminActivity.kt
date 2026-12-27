@@ -1,6 +1,5 @@
 package com.mdm.agent.maintenance
 
-import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.net.VpnService
@@ -38,10 +37,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
@@ -81,7 +78,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -106,7 +102,6 @@ import com.mdm.agent.ui.screens.DnsSectionTab
 import com.mdm.agent.ui.screens.RestrictionsTab
 import com.mdm.agent.ui.screens.CompactVpnDnsTopBar
 import com.mdm.agent.vpn.Prefs
-import com.mdm.agent.ui.theme.JetBrainsMonoFamily
 import com.mdm.agent.ui.theme.LocalBrandStyle
 import com.mdm.agent.ui.theme.MdmeuTheme
 import com.mdm.agent.ui.theme.PgAccent
@@ -114,8 +109,6 @@ import com.mdm.agent.ui.theme.PgAccentSoft
 import com.mdm.agent.ui.theme.PgBg
 import com.mdm.agent.ui.theme.PgDanger
 import com.mdm.agent.ui.theme.PgLine
-import com.mdm.agent.ui.theme.PgOk
-import com.mdm.agent.ui.theme.PgOkSoft
 import com.mdm.agent.ui.theme.PgOnAccent
 import com.mdm.agent.ui.theme.PgOnAccentMuted
 import com.mdm.agent.ui.theme.PgSurface

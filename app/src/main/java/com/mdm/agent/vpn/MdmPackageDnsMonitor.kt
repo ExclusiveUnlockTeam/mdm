@@ -1,6 +1,5 @@
 package com.mdm.agent.vpn
 
-import android.app.ActivityManager
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
@@ -17,7 +16,6 @@ import com.mdm.agent.admin.AppListCache
 import com.mdm.agent.admin.BlacklistAction
 import com.mdm.agent.admin.LocalPolicyController
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 object MdmPackageDnsMonitor {
     private val scanExecutor = Executors.newSingleThreadExecutor()

@@ -1,6 +1,5 @@
 package com.mdm.agent.admin
 
-import android.app.ActivityManager
 import android.app.PendingIntent
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName

@@ -14,7 +14,6 @@ import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
-import android.os.SystemClock
 import android.util.Log
 import com.mdm.agent.admin.PolicyManager
 import com.mdm.agent.api.MyMDMApi
