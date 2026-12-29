@@ -50,9 +50,11 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mdm.agent.admin.AntiResetGuard
+import com.mdm.agent.admin.DeviceAdminHelper
 import com.mdm.agent.admin.PermissionHelper
 import com.mdm.agent.admin.PolicyManager
 import com.mdm.agent.admin.ProvisioningExtrasStore
+import com.mdm.agent.api.models.Policy
 import com.mdm.agent.enrollment.EnrollmentManager
 import com.mdm.agent.enrollment.EnrollmentRecord
 import com.mdm.agent.enrollment.EnrollmentResult
@@ -103,28 +105,54 @@ fun EnrollmentCard(
     var isEnrolling by remember { mutableStateOf(false) }
     var enrollComplete by remember { mutableStateOf(false) }
     var pendingSuccessMessage by remember { mutableStateOf<String?>(null) }
+    var pendingEnrolledPolicy by remember { mutableStateOf<Policy?>(null) }
     var tokenError by remember { mutableStateOf<String?>(null) }
     var resultBanner by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var pendingManualCode by remember { mutableStateOf<String?>(null) }
+
+    val adminActivationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { _ ->
+        onEnrollmentChanged()
+    }
+
+    fun finishEnrollmentOrRequestAdmin(enrolledPolicy: Policy?) {
+        if (!DeviceAdminHelper.isDeviceOwner(context) && !DeviceAdminHelper.isAdminActive(context)) {
+            DeviceAdminHelper.recordPromptNow(context)
+            val launched = runCatching {
+                adminActivationLauncher.launch(
+                    DeviceAdminHelper.buildActivateIntent(context, enrolledPolicy)
+                )
+            }.isSuccess
+            if (!launched) {
+                onEnrollmentChanged()
+            }
+        } else {
+            onEnrollmentChanged()
+        }
+    }
 
     fun launchManualEnrollment(candidate: String) {
         tokenError = null
         isEnrolling = true
         enrollComplete = false
         pendingSuccessMessage = null
+        pendingEnrolledPolicy = null
         resultBanner = null
         scope.launch {
             val res = withContext(Dispatchers.IO) {
                 enrollmentManager.enrollWithToken(
                     rawServerUrl = EnrollmentManager.DEFAULT_SERVER_URL,
                     rawTokenOrPayload = candidate,
-                    fromProvisioning = false
+                    fromProvisioning = false,
+                    promptDeviceAdmin = false
                 )
             }
             when (res) {
                 is EnrollmentResult.Success -> {
                     secureStorage.markManualCodeUnlocked(candidate)
                     pendingSuccessMessage = res.message
+                    pendingEnrolledPolicy = res.policy
                     enrollComplete = true
                 }
                 is EnrollmentResult.Failure -> {
@@ -151,13 +179,15 @@ fun EnrollmentCard(
             isComplete = enrollComplete,
             statusText = if (enrollComplete) "Enrolamiento completado" else "Enrolando dispositivo…",
             onReachedHundred = {
+                val enrolledPolicy = pendingEnrolledPolicy
                 isEnrolling = false
                 enrollComplete = false
                 resultBanner = true to pendingSuccessMessage.orEmpty()
                 pendingSuccessMessage = null
+                pendingEnrolledPolicy = null
                 tokenInput = ""
                 tokenError = null
-                onEnrollmentChanged()
+                finishEnrollmentOrRequestAdmin(enrolledPolicy)
             }
         )
     }
@@ -275,18 +305,21 @@ fun EnrollmentCard(
                         isEnrolling = true
                         enrollComplete = false
                         pendingSuccessMessage = null
+                        pendingEnrolledPolicy = null
                         resultBanner = null
                         scope.launch {
                             val res = withContext(Dispatchers.IO) {
                                 enrollmentManager.enrollWithToken(
                                     rawServerUrl = initialExtras.serverUrl,
                                     rawTokenOrPayload = initialExtras.enrollmentToken,
-                                    fromProvisioning = true
+                                    fromProvisioning = true,
+                                    promptDeviceAdmin = false
                                 )
                             }
                             when (res) {
                                 is EnrollmentResult.Success -> {
                                     pendingSuccessMessage = res.message
+                                    pendingEnrolledPolicy = res.policy
                                     enrollComplete = true
                                 }
                                 is EnrollmentResult.Failure -> {

@@ -38,6 +38,14 @@ object DeviceAdminHelper {
         }
     }
 
+    fun recordPromptNow(context: Context) {
+        context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_LAST_PROMPT_MS, System.currentTimeMillis())
+            .apply()
+    }
+
     /**
      * Requests standard Device Admin activation when the app is neither Device Owner
      * nor already an active Device Admin (throttled when invoked from background contexts).
@@ -52,7 +60,7 @@ object DeviceAdminHelper {
         if (context !is Activity && (now - lastPrompt) < PROMPT_COOLDOWN_MS) {
             return false
         }
-        prefs.edit().putLong(KEY_LAST_PROMPT_MS, now).apply()
+        recordPromptNow(appContext)
 
         val launchIntent = buildActivateIntent(appContext, policy).apply {
             if (context !is Activity) {

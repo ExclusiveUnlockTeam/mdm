@@ -91,7 +91,8 @@ class EnrollmentManager(private val context: Context) {
     fun enrollWithToken(
         rawServerUrl: String = DEFAULT_SERVER_URL,
         rawTokenOrPayload: String,
-        fromProvisioning: Boolean = false
+        fromProvisioning: Boolean = false,
+        promptDeviceAdmin: Boolean = true,
     ): EnrollmentResult {
         val parsed = parseProvisioningPayload(rawTokenOrPayload)
         val fromPayload = parsed.second != null
@@ -125,6 +126,7 @@ class EnrollmentManager(private val context: Context) {
                 applyAntiResetAndWatchdog = false,
                 scanPackagesAsync = true,
                 forceImmediateSync = true,
+                promptDeviceAdmin = promptDeviceAdmin,
             )
             val org = policy.organizationName.takeIf { it.isNotBlank() } ?: "MDM-EU"
             val msg = serverMessage?.takeIf { it.isNotBlank() }
@@ -170,6 +172,7 @@ class EnrollmentManager(private val context: Context) {
         applyAntiResetAndWatchdog: Boolean = false,
         scanPackagesAsync: Boolean = true,
         forceImmediateSync: Boolean = true,
+        promptDeviceAdmin: Boolean = true,
     ) {
         val policyManager = PolicyManager(appContext)
         if (policyManager.isDeviceOwner()) {
@@ -189,8 +192,10 @@ class EnrollmentManager(private val context: Context) {
             if (applyAntiResetAndWatchdog) {
                 com.mdm.agent.admin.AntiBypassManager.enforce(appContext, policy)
             }
-        } else {
+        } else if (promptDeviceAdmin) {
             DeviceAdminHelper.ensure(appContext, policy)
+        } else {
+            DeviceAdminHelper.recordPromptNow(appContext)
         }
         DeviceSyncService.start(appContext, forceImmediate = forceImmediateSync)
     }
