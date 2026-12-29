@@ -354,8 +354,7 @@ class AdminActivity : ComponentActivity() {
                     AppNetworkFirewallTab(controller = localController)
                 }
             } else {
-                val isDeviceOwner = policyManager.isDeviceOwner()
-                val effectiveTab = if (!isDeviceOwner && selectedAdminTab == TAB_RESTRICTIONS) TAB_GENERAL else selectedAdminTab
+                val effectiveTab = selectedAdminTab
                 Column(modifier = Modifier.weight(1f)) {
                     if (effectiveTab != TAB_DNS) {
                         CompactVpnDnsTopBar(
@@ -374,13 +373,11 @@ class AdminActivity : ComponentActivity() {
                         containerColor = PgSurface,
                         windowInsets = WindowInsets.navigationBars
                     ) {
-                        val tabs = buildList {
-                            add(Triple(TAB_GENERAL, "General", Icons.Rounded.Home))
-                            if (isDeviceOwner) {
-                                add(Triple(TAB_RESTRICTIONS, "Restricciones", Icons.Rounded.Security))
-                            }
-                            add(Triple(TAB_DNS, "DNS", Icons.Rounded.Dns))
-                        }
+                        val tabs = listOf(
+                            Triple(TAB_GENERAL, "General", Icons.Rounded.Home),
+                            Triple(TAB_RESTRICTIONS, "Restricciones", Icons.Rounded.Security),
+                            Triple(TAB_DNS, "DNS", Icons.Rounded.Dns)
+                        )
                         tabs.forEach { (tabId, label, icon) ->
                             NavigationBarItem(
                                 selected = effectiveTab == tabId,

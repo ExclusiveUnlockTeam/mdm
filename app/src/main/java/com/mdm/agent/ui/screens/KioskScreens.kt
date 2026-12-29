@@ -438,9 +438,7 @@ fun AgentDashboardScreen(
     val context = LocalContext.current
     val controller = remember(context) { LocalPolicyController(context) }
     val brandStyle = LocalBrandStyle.current
-    val visibleTabs = remember(isDeviceOwner) {
-        if (isDeviceOwner) DashboardTab.entries else listOf(DashboardTab.HOME, DashboardTab.DNS)
-    }
+    val visibleTabs = remember { DashboardTab.entries }
     var selectedTab by remember { mutableStateOf(DashboardTab.HOME) }
     val activeTab = if (selectedTab in visibleTabs) selectedTab else DashboardTab.HOME
     val guardSnapshot by GuardState.snapshot.collectAsStateWithLifecycle()

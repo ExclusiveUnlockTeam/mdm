@@ -462,6 +462,52 @@ fun RestrictionsTab(
                     }
                 }
             }
+        } else {
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = PgSurface),
+                    border = BorderStroke(1.dp, PgWarn.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            color = PgWarnSoft,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.size(42.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Shield,
+                                contentDescription = null,
+                                tint = PgWarn,
+                                modifier = Modifier.padding(9.dp)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Bloqueo Anti-Restablecimiento QR",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "Para bloquear a nivel de sistema el restablecimiento de fábrica, Safe Boot y actualizaciones OTA, Android requiere Device Owner (aprovisionamiento QR o ADB). Las opciones de abajo se guardan en el perfil local y se aplicarán automáticamente al activarlo.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         feedbackMsg?.let { (ok, msg) ->
