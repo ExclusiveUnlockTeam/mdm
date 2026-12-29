@@ -3,12 +3,17 @@ package com.mdm.agent.maintenance
 import android.content.Context
 import android.os.SystemClock
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 import kotlin.math.ceil
 
 object PinVerifier {
+    const val DEFAULT_ITERATIONS = 120_000
+    const val DEFAULT_UNENROLL_PIN_HASH =
+        "pbkdf2-sha256:120000:WLbA/og6YTHJ2dG1kF6Gsg==:gGOhHywA2DuMt6IiTtT4sn1T/PYn2rF7/jmAj+ckFXg="
+
     fun verify(pin: String, encoded: String): Boolean = runCatching {
         val parts = encoded.split(':')
         if (parts.size != 4 || parts[0] != "pbkdf2-sha256") return@runCatching false
@@ -25,6 +30,35 @@ object PinVerifier {
             key.clearPassword()
         }
     }.getOrDefault(false)
+
+    fun hash(pin: String, iterations: Int = DEFAULT_ITERATIONS): String {
+        val salt = ByteArray(16)
+        SecureRandom().nextBytes(salt)
+        val key = PBEKeySpec(pin.toCharArray(), salt, iterations, 256)
+        val derived = try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(key).encoded
+        } finally {
+            key.clearPassword()
+        }
+        val encoder = Base64.getEncoder()
+        return "pbkdf2-sha256:$iterations:${encoder.encodeToString(salt)}:${encoder.encodeToString(derived)}"
+    }
+
+    /**
+     * Verifies the unenroll PIN against a custom hash if configured; otherwise falls back
+     * to the pre-hashed default unenroll PIN.
+     */
+    fun verifyUnenrollPin(pin: String, customEncodedHash: String?): Boolean {
+        val clean = pin.trim()
+        if (clean.isEmpty()) return false
+        val target = customEncodedHash?.takeIf { it.isNotBlank() } ?: DEFAULT_UNENROLL_PIN_HASH
+        return verify(clean, target)
+    }
+
+    fun isValidNewUnenrollPin(pin: String): Boolean {
+        val clean = pin.trim()
+        return clean.length in 4..12 && clean.all { it.isDigit() }
+    }
 }
 
 data class PinAttemptState(

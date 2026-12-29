@@ -38,7 +38,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
@@ -99,9 +101,11 @@ import com.mdm.agent.kiosk.MultiBrandLauncherHelper
 import com.mdm.agent.storage.SecureStorage
 import com.mdm.agent.sync.DeviceSyncManager
 import com.mdm.agent.ui.components.AntiBypassCard
+import com.mdm.agent.ui.components.ChangeUnenrollPinDialog
 import com.mdm.agent.ui.components.EnrollmentCard
 import com.mdm.agent.ui.components.LauncherAppsManagerDialog
 import com.mdm.agent.ui.components.PermissionStatusCard
+import com.mdm.agent.ui.components.UnenrollPinDialog
 import com.mdm.agent.ui.screens.AppNetworkFirewallTab
 import com.mdm.agent.ui.screens.DnsSectionTab
 import com.mdm.agent.ui.screens.RestrictionsTab
@@ -137,6 +141,8 @@ class AdminActivity : ComponentActivity() {
     private var activeSettingsRequest = REQUEST_NONE
     private var permissionBatchQueue by mutableStateOf<List<PermissionStep>>(emptyList())
     private var isBatchPermissionFlow by mutableStateOf(false)
+    private var showUnenrollDialog by mutableStateOf(false)
+    private var showChangeUnenrollPinDialog by mutableStateOf(false)
 
     private val foregroundPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -307,6 +313,15 @@ class AdminActivity : ComponentActivity() {
                                         },
                                         modifier = Modifier.testTag("admin_menu_enrollment_item")
                                     )
+                                    DropdownMenuItem(
+                                        text = { Text("Desenrolar con PIN") },
+                                        leadingIcon = { Icon(Icons.Rounded.LockOpen, contentDescription = null) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            showUnenrollDialog = true
+                                        },
+                                        modifier = Modifier.testTag("admin_menu_unenroll_item")
+                                    )
                                 }
                             }
                         }
@@ -410,6 +425,32 @@ class AdminActivity : ComponentActivity() {
                     ) {
                         Text("Cerrar")
                     }
+                }
+            )
+        }
+
+        if (showUnenrollDialog) {
+            UnenrollPinDialog(
+                isDeviceOwner = policyManager.isDeviceOwner(),
+                onDismiss = { showUnenrollDialog = false },
+                onAuthorized = { clearDeviceOwner ->
+                    showUnenrollDialog = false
+                    performUnenroll(clearDeviceOwner)
+                }
+            )
+        }
+
+        if (showChangeUnenrollPinDialog) {
+            ChangeUnenrollPinDialog(
+                onDismiss = { showChangeUnenrollPinDialog = false },
+                onPinUpdated = {
+                    showChangeUnenrollPinDialog = false
+                    viewModel.bumpRefresh()
+                    Toast.makeText(
+                        this@AdminActivity,
+                        "PIN de desenrolamiento actualizado.",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             )
         }
@@ -1094,6 +1135,82 @@ class AdminActivity : ComponentActivity() {
             }
 
             item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = PgSurface),
+                    border = BorderStroke(1.dp, PgLine),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                color = PgAccentSoft,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LockOpen,
+                                        contentDescription = null,
+                                        tint = PgAccent,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Desenrolamiento con PIN",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = if (storage.unenrollPinHash().isNullOrBlank()) {
+                                        "PIN predeterminado activo · puedes cambiarlo aquí"
+                                    } else {
+                                        "PIN personalizado activo"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = { showUnenrollDialog = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = PgDanger),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("admin_unenroll_pin_button")
+                        ) {
+                            Icon(Icons.Rounded.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Desenrolar con PIN")
+                        }
+                        OutlinedButton(
+                            onClick = { showChangeUnenrollPinDialog = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("admin_change_unenroll_pin_button")
+                        ) {
+                            Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Cambiar PIN de desenrolamiento")
+                        }
+                    }
+                }
+            }
+
+            item {
                 AntiBypassCard(
                     status = antiBypassStatus,
                     onToggleMaster = { enabled ->
@@ -1329,6 +1446,42 @@ class AdminActivity : ComponentActivity() {
         }
         startActivity(intent)
         finish()
+    }
+
+    private fun performUnenroll(clearDeviceOwner: Boolean) {
+        policyManager.exitLockTask(this)
+        MdmOverlayNotificationGuard.applyWindowOverlayProtection(this, false)
+        thread {
+            val result = enrollmentManager.unenrollDevice(clearDeviceOwner = clearDeviceOwner)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess {
+                    viewModel.bumpRefresh()
+                    KioskActivity.refreshCurrent()
+                    Toast.makeText(
+                        this,
+                        if (clearDeviceOwner) {
+                            "Dispositivo desenrolado y Device Owner eliminado."
+                        } else {
+                            "Dispositivo desenrolado correctamente."
+                        },
+                        Toast.LENGTH_LONG
+                    ).show()
+                    if (clearDeviceOwner) {
+                        MultiBrandLauncherHelper.findOriginalHomeIntent(this)?.let { originalHome ->
+                            runCatching { startActivity(originalHome) }
+                        }
+                        finish()
+                    }
+                }.onFailure { err ->
+                    Toast.makeText(
+                        this,
+                        "No se pudo completar el desenrolamiento: ${err.message}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
     }
 
     private fun showUnavailable(message: String) {

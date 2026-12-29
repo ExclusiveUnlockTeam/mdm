@@ -74,6 +74,9 @@ class SecureStorage(context: Context) {
     fun manualLicenseRef(): String? = prefs.getString("manual_license_ref", null)
     fun savePendingUpdateCommand(id: String?) = prefs.edit().putString("pending_update_command", id).commit()
     fun pendingUpdateCommand(): String? = prefs.getString("pending_update_command", null)
+    fun unenrollPinHash(): String? = prefs.getString("unenroll_pin_hash", null)
+    fun saveUnenrollPinHash(encodedHash: String): Boolean =
+        prefs.edit().putString("unenroll_pin_hash", encodedHash).commit()
 
     fun clearEnrollment() {
         check(prefs.edit()

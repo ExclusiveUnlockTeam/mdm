@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
@@ -173,6 +174,7 @@ fun KioskTopHeader(
     onOpenDashboard: (() -> Unit)? = null,
     curatedLauncherEnabled: Boolean = false,
     onToggleLauncher: (() -> Unit)? = null,
+    onRequestUnenroll: (() -> Unit)? = null,
     onRequestExit: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -382,6 +384,17 @@ fun KioskTopHeader(
                                 menuExpanded = false
                                 onRequestExit()
                             }
+                        )
+                    }
+                    if (onRequestUnenroll != null) {
+                        DropdownMenuItem(
+                            text = { Text("Desenrolar con PIN") },
+                            leadingIcon = { Icon(Icons.Rounded.LockOpen, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onRequestUnenroll()
+                            },
+                            modifier = Modifier.testTag("menu_unenroll_item")
                         )
                     }
                 }

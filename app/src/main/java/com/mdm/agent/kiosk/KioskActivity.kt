@@ -108,6 +108,7 @@ import androidx.compose.runtime.LaunchedEffect
 import com.mdm.agent.ui.components.BrandEnrollmentLoadingScreen
 import com.mdm.agent.ui.components.BrandLaunchSplashScreen
 import com.mdm.agent.ui.components.EnrollmentCard
+import com.mdm.agent.ui.components.UnenrollPinDialog
 import com.mdm.agent.ui.components.UnifiedPermissionsDialog
 import com.mdm.agent.ui.screens.AgentDashboardScreen
 import com.mdm.agent.ui.screens.AppsFirewallSubScreen
@@ -169,6 +170,7 @@ class KioskActivity : ComponentActivity() {
     private var showAppsSectionState by mutableStateOf(false)
     private var showDnsSectionState by mutableStateOf(false)
     private var showEnrollmentDialogState by mutableStateOf(false)
+    private var showUnenrollDialogState by mutableStateOf(false)
     private var showDashboardInLauncherMode by mutableStateOf(false)
     private var permissionBatchQueue by mutableStateOf<List<PermissionStep>>(emptyList())
     private var isBatchPermissionFlow by mutableStateOf(false)
@@ -456,6 +458,7 @@ class KioskActivity : ComponentActivity() {
                         setStandaloneLauncherEnabled(true)
                     }
                 },
+                onRequestUnenroll = { showUnenrollDialogState = true },
                 onRequestExit = { showExitDialog() }
             )
             }
@@ -705,6 +708,17 @@ class KioskActivity : ComponentActivity() {
                     onFinished = { showLaunchSplashState = false }
                 )
             }
+        }
+
+        if (showUnenrollDialogState) {
+            UnenrollPinDialog(
+                isDeviceOwner = isDeviceOwner,
+                onDismiss = { showUnenrollDialogState = false },
+                onAuthorized = { clearDeviceOwner ->
+                    showUnenrollDialogState = false
+                    performUnenroll(clearDeviceOwner)
+                }
+            )
         }
 
         if (showExitDialogState) {
@@ -1232,6 +1246,48 @@ class KioskActivity : ComponentActivity() {
                         policyManager.enterLockTask(this)
                         exitPinError = "No se pudo salir: ${e.message}"
                     }
+                }
+            }
+        }
+    }
+
+    private fun performUnenroll(clearDeviceOwner: Boolean) {
+        exiting = true
+        policyManager.exitLockTask(this)
+        MdmOverlayNotificationGuard.applyWindowOverlayProtection(this, false)
+        thread {
+            val result = enrollmentManager.unenrollDevice(clearDeviceOwner = clearDeviceOwner)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess {
+                    exiting = false
+                    renderedPolicy = null
+                    showAppsSectionState = false
+                    showDnsSectionState = false
+                    showDashboardInLauncherMode = false
+                    refreshTick++
+                    Toast.makeText(
+                        this,
+                        if (clearDeviceOwner) {
+                            "Dispositivo desenrolado y Device Owner eliminado."
+                        } else {
+                            "Dispositivo desenrolado correctamente."
+                        },
+                        Toast.LENGTH_LONG
+                    ).show()
+                    if (clearDeviceOwner) {
+                        MultiBrandLauncherHelper.findOriginalHomeIntent(this)?.let { originalHome ->
+                            runCatching { startActivity(originalHome) }
+                        }
+                    }
+                    render()
+                }.onFailure { err ->
+                    exiting = false
+                    Toast.makeText(
+                        this,
+                        "No se pudo completar el desenrolamiento: ${err.message}",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             }
         }

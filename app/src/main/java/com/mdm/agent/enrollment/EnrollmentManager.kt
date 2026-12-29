@@ -2,11 +2,16 @@ package com.mdm.agent.enrollment
 
 import android.app.admin.DevicePolicyManager
 import android.content.Context
+import android.content.Intent
+import android.os.Build
 import com.mdm.agent.BuildConfig
+import com.mdm.agent.admin.AdminReceiver
+import com.mdm.agent.admin.AntiBypassManager
 import com.mdm.agent.admin.AntiResetGuard
 import com.mdm.agent.admin.DeviceAdminHelper
 import com.mdm.agent.admin.PolicyManager
 import com.mdm.agent.admin.ProvisioningExtrasStore
+import com.mdm.agent.vpn.Prefs
 import com.mdm.agent.api.MyMDMApi
 import com.mdm.agent.api.ServerHttpException
 import com.mdm.agent.api.models.Policy
@@ -205,6 +210,34 @@ class EnrollmentManager(private val context: Context) {
         runCatching { DeviceSyncManager.cancelScheduled(appContext) }
         runCatching { AntiResetGuard.deactivateForCancelledEnrollment(appContext) }
         runCatching { PolicyManager(appContext).clearConfigurationOnCancelledEnrollment() }
+    }
+
+    /**
+     * Fully unenrolls the device after PIN authorization: clears credentials, stops sync
+     * and watchdog services, disables kiosk and standalone launcher, lifts restrictions
+     * and uninstall/force-stop blocks, and optionally clears Device Owner.
+     */
+    fun unenrollDevice(clearDeviceOwner: Boolean = false): Result<Unit> = runCatching {
+        runCatching { Prefs(appContext).curatedLauncherEnabled = false }
+        runCatching { storage.clearEnrollment() }
+        runCatching { ProvisioningExtrasStore.clear(appContext) }
+        runCatching { DeviceSyncManager.cancelScheduled(appContext) }
+        runCatching { appContext.stopService(Intent(appContext, DeviceSyncService::class.java)) }
+        runCatching { AntiBypassManager.cancelWatchdog(appContext) }
+        runCatching { AntiResetGuard.deactivateForCancelledEnrollment(appContext) }
+        runCatching { PolicyManager(appContext).clearConfigurationOnCancelledEnrollment() }
+        if (clearDeviceOwner) {
+            val dpm = appContext.getSystemService(DevicePolicyManager::class.java)
+            if (dpm != null && dpm.isDeviceOwnerApp(appContext.packageName)) {
+                val admin = AdminReceiver.getComponentName(appContext)
+                runCatching { dpm.setUninstallBlocked(admin, appContext.packageName, false) }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    runCatching { dpm.setUserControlDisabledPackages(admin, emptyList()) }
+                }
+                @Suppress("DEPRECATION")
+                dpm.clearDeviceOwnerApp(appContext.packageName)
+            }
+        }
     }
 
     companion object {
